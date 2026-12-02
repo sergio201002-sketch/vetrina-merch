@@ -968,6 +968,7 @@ function folderImages() {
   Object.entries(window.FOTO_SITO || {}).forEach(([k, p]) => { if (!IMG[k]) IMG[k] = encodeURI(p); });
   Object.keys(FOTO).forEach(k => { if (!IMG[k]) IMG[k] = folderURL(k); });
   Object.entries(window.FOTO_Z || {}).forEach(([k, p]) => { if (!IMG[k]) IMG[k] = encodeURI(p); });   // foto per formato
+  if (typeof nvCodePhotos === 'function') nvCodePhotos();   // novità: le foto del sito Emilgroup per codice
   updateImgCount();
 }
 async function loadImages() {
@@ -2245,7 +2246,7 @@ function renderImages() {
       <button class="btn ${IMG[k] ? '' : 'red'}" onclick="pickImage('${esc(k).replace(/'/g, "\\'")}')">${IMG[k] ? 'Cambia' : '<svg class="ic"><use href="#i-camera"/></svg> Carica'}</button></div>`;
   }).join('') + (keys.length > 300 ? `<div class="mfoot">Altri ${keys.length - 300}: usa la ricerca.</div>` : '');
 }
-const normTxt = s => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const normTxt = s => s.toLowerCase().replace(/ø/g, 'o').replace(/æ/g, 'ae').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
 async function bulkUpload(files) {
   const idx = IMG_KEYS.map(k => { const [b, s, c] = k.split('|'); return { k, s: normTxt(s), c: normTxt(c), b: normTxt(b) }; });
   const byCode = {};
@@ -2288,7 +2289,7 @@ async function exportBackup() {
    account: il file lo legge build_sito.py. Niente clienti né composizioni */
 async function exportSito() {
   toast('Preparo foto e novità…');
-  const folder = new Set([...Object.values(FOTO), ...Object.values(window.FOTO_Z || {}), ...Object.values(window.FOTO_SITO || {})].map(p => encodeURI(p)));
+  const folder = new Set([...Object.values(FOTO), ...Object.values(window.FOTO_Z || {}), ...Object.values(window.FOTO_SITO || {}), ...Object.values(window.FOTO_COD || {})].map(p => encodeURI(p)));
   const images = {};
   for (const [k, u] of Object.entries(IMG)) {
     if (!u || folder.has(u)) continue;

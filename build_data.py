@@ -542,11 +542,23 @@ def photo_sizes():
     return out
 
 
+def code_photos(samples):
+    """Foto dei prodotti non ancora a listino (le novità), per codice: foto/EP10_CONCEPTSTONE_Nativa_Grey.avif -> EP10.
+    Nel sito il colore di una novità con quel codice prende questa foto (novita.js)."""
+    folder, known, out = os.path.join(HERE, 'foto'), {k.upper() for s in samples for k in s['k']}, {}
+    for fn in sorted(os.listdir(folder)):
+        m = re.match(r'([A-Za-z0-9]{4})_', fn)
+        if m and fn.lower().endswith(IMG_EXT) and m.group(1).upper() not in known:
+            out[m.group(1).upper()] = 'foto/' + fn
+    return out
+
+
 def main():
     samples = build_samples(load_products())
     display_images()
     photos, photos_z, unmatched = match_photos(samples)
     borrowed = borrow_photos(samples, photos)
+    photos_cod = code_photos(samples)
     out = os.path.join(HERE, 'data.js')
     with open(out, 'w', encoding='utf-8') as f:
         f.write('// Generato da build_data.py — non modificare a mano\n')
@@ -555,6 +567,7 @@ def main():
         f.write('window.SAMPLE_ALIAS = ' + json.dumps(SAMPLE_ALIAS, ensure_ascii=False, separators=(',', ':')) + ';\n')
         f.write('window.FOTO = ' + json.dumps(photos, ensure_ascii=False) + ';\n')
         f.write('window.FOTO_Z = ' + json.dumps(photos_z, ensure_ascii=False) + ';\n')
+        f.write('window.FOTO_COD = ' + json.dumps(photos_cod, ensure_ascii=False, separators=(',', ':')) + ';\n')
         f.write('window.FOTO_WH = ' + json.dumps(photo_sizes(), ensure_ascii=False, separators=(',', ':')) + ';\n')
         minis = make_thumbs()
         f.write('window.FOTO_MINI = ' + json.dumps(minis, ensure_ascii=False, separators=(',', ':')) + ';\n')
@@ -569,6 +582,9 @@ def main():
         print('Colori senza foto propria, con la foto di un colore uguale della stessa serie:')
         for ik, src in sorted(borrowed.items()):
             print('   ', ik.split('|', 1)[1], '<-', src.split('|')[2])
+    if photos_cod:
+        print(len(photos_cod), 'foto per codice di prodotti non a listino (novità):', ' '.join(sorted(photos_cod)))
+    unmatched = [fn for fn in unmatched if 'foto/' + fn not in photos_cod.values()]
     if unmatched:
         print('Foto NON abbinate (metti il codice prodotto o "Serie Colore" nel nome):', unmatched)
     missing = [d['id'] for d in DISPLAYS if 'img' not in d]

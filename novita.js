@@ -79,6 +79,20 @@ const nvColFmts = (p, col) => {
   return [...(p.fmts || []).filter(fm => !(col.off || []).includes(nvZ(fm.z)) && !own.includes(nvZ(fm.z))), ...(col.extra || [])];
 };
 function saveNovita() { LS.set('vm_novita_v1', novita); applyNovita(); markDirty(); }
+/* finitura con uno spessore diverso da quello del formato, scritto in fondo: "Naturale R11 Rett. · 20 mm"
+   (il 20 mm nello stesso formato del 9 mm, come a listino: un campione con una variante per finitura e spessore) */
+const nvFinT = f => { const m = /\s*·\s*(\d+(?:[,.]\d+)?)\s*mm$/i.exec(f); return m ? { f: f.slice(0, m.index).trim(), t: m[1].replace('.', ',') } : { f, t: '' }; };
+/* foto del sito Emilgroup per codice (foto/EP10_CONCEPTSTONE_Nativa_Grey.avif, FOTO_COD da build_data.py): il colore prende quella
+   del primo suo codice che ce l'ha, nell'ordine dei formati, anche al posto di una caricata prima (è più nitida);
+   una foto caricata dopo dalla modifica della novità (col.own) resta la sua */
+function nvCodePhotos() {
+  const fc = window.FOTO_COD || {};
+  Object.values(novita || {}).forEach(p => nvColors(p).forEach(col => {
+    if (col.own) return;
+    const k = nvColFmts(p, col).flatMap(fm => (fm.fins || []).map(x => String((col.codes || {})[nvZ(fm.z) + '|' + String(x.f || '').trim()] || '').toUpperCase())).find(k => fc[k]);
+    if (k) IMG[nvColIk(p, col)] = encodeURI(fc[k]);
+  }));
+}
 
 /* le novità diventano campioni: uno per colore e formato; con più finiture una variante per finitura, come il listino */
 function applyNovita() {
@@ -87,13 +101,13 @@ function applyNovita() {
   Object.keys(FIN_VAR).forEach(k => { if (k.startsWith('NEW|')) delete FIN_VAR[k]; });
   Object.values(novita || {}).forEach(p => nvColors(p).forEach(col => nvColFmts(p, col).forEach(fm => {
     const z = nvZ(fm.z), name = nvColName(col); if (!parseSize(z) || !name) return;
-    const fins = (fm.fins || []).filter(x => x.f && x.f.trim()).map(x => ({ f: x.f.trim(), k: String((col.codes || {})[z + '|' + x.f.trim()] || x.k || '').trim().toUpperCase() }));
-    const key = `NEW|${p.id}|${col.id}|${z}`;
+    const fins = (fm.fins || []).filter(x => x.f && x.f.trim()).map(x => Object.assign(nvFinT(x.f.trim()), { k: String((col.codes || {})[z + '|' + x.f.trim()] || x.k || '').trim().toUpperCase() }));
+    const key = `NEW|${p.id}|${col.id}|${z}`, t0 = String(fm.t || '').trim().replace('.', ',');
     const s = { b: p.b || 'Novità', s: String(p.s || '').trim().toUpperCase(), c: name, z, f: fins.map(x => x.f), k: fins.map(x => x.k).filter(Boolean),
-      t: fm.t ? [String(fm.t).trim().replace('.', ',')] : [], key, ik: nvColIk(p, col), nuovo: true };
+      t: [...new Set([t0, ...fins.map(x => x.t)].filter(Boolean))], key, ik: nvColIk(p, col), nuovo: true };
     if (SAMPLE[key]) return;                                    // stesso formato due volte nello stesso colore
     SAMPLES.push(s); SAMPLE[key] = s;
-    if (fins.length > 1) FIN_VAR[key] = fins.map((x, i) => { const v = Object.assign({}, s, { f: [x.f], k: x.k ? [x.k] : [], key: key + '#' + (x.k || 'f' + i), base: key, pkey: key, fv: true }); SAMPLE[v.key] = v; return v; });
+    if (fins.length > 1) FIN_VAR[key] = fins.map((x, i) => { const v = Object.assign({}, s, { f: [x.f], k: x.k ? [x.k] : [], t: [x.t || t0].filter(Boolean), key: key + '#' + (x.k || 'f' + i), base: key, pkey: key, fv: true }); SAMPLE[v.key] = v; return v; });
   })));
   // campioni messi con la prima versione (chiave NEW|id|formato): diventano del colore "c1"
   let moved = false;
@@ -103,6 +117,7 @@ function applyNovita() {
   }));
   if (moved) LS.set('vm_comps_v1', comps);
   if (typeof CODE_IDX !== 'undefined') CODE_IDX = null;   // i codici delle novità si possono incollare
+  nvCodePhotos();
 }
 applyNovita();
 
@@ -310,7 +325,7 @@ function nvEdit(id) {
       box.querySelector('[data-cc]').oninput = e => { col.c = e.target.value; };
       box.querySelector('[data-cv]').oninput = e => { col.v = e.target.value; };
       box.querySelectorAll('[data-cph]').forEach(x => x.onclick = () => pickPhotos(false, async ([f]) => {
-        if (!f) return; toast('Carico la foto…'); await setImage(nvColIk(p, col), f);
+        if (!f) return; toast('Carico la foto…'); await setImage(nvColIk(p, col), f); col.own = 1;
         if (!String(col.c || '').trim()) { const nm = nvNameFromFile(f.name, p); col.c = nm.c; if (!String(col.v || '').trim()) col.v = nm.v; }
         draw();
       }));
@@ -342,7 +357,7 @@ function nvEdit(id) {
           col.c = (nvFindColor(p, nm, new Set(), true) || nm).c; col.v = nm.v;   // "Siena" → "Rosso Siena" come nell'altra variante
         }
         taken.add(col);
-        await setImage(nvColIk(p, col), f);
+        await setImage(nvColIk(p, col), f); col.own = 1;
       }
       nvFixVariants(p, bv);
       draw();
