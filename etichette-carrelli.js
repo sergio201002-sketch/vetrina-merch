@@ -38,6 +38,11 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .ec-card.miss { border-color: #e7b8b8; }
 .ec-card .ec-miss { font-size: 11.5px; color: var(--red); font-weight: 600; }
 .ec-card .ec-miss:empty { display: none; }
+.ec-card .ec-alts { display: flex; gap: 4px; flex-wrap: wrap; }
+.ec-card .ec-alts[hidden] { display: none; }
+.ec-card .ec-alts button { border: 1px solid #e3b25a; background: #fff8ea; color: #7a4d00; border-radius: 6px; padding: 4px 9px; font: 700 11.5px var(--font-body); cursor: pointer; }
+.ec-card .ec-alt { font-size: 11.5px; color: #9a6200; font-weight: 600; }
+.ec-card .ec-alt:empty { display: none; }
 </style>`);
 
 const EC_W = 40, EC_H = 30, EC_FINS = ['R9', 'R10', 'R11', 'Lappato', 'Lappato Antique'];
@@ -67,17 +72,14 @@ function ecW(t, p, bold) {
 }
 let ecCtx = null, ecOff = new Set();                    // cliente scelto ('' = espositori senza cliente); carrelli tolti dalla stampa ('id|n')
 
-/* finitura per l'etichetta: solo la sigla R9 / R10 / R11, oppure Lappato / Lappato Antique.
-   Più finiture diverse (campione messo senza scegliere il codice) o nessuna sigla: '' = da scegliere */
-function ecFin(s) {
-  const v = [...new Set((s.f || []).map(f => /lappato antique/i.test(f) ? 'Lappato Antique' : /lappat/i.test(f) ? 'Lappato' : ((/\bR(9|10|11)\b/.exec(f) || [])[0] || '')))];
-  return v.length === 1 ? v[0] : '';
-}
+/* finiture per l'etichetta: solo la sigla R9 / R10 / R11, oppure Lappato / Lappato Antique.
+   Campione messo senza scegliere il codice, con più finiture: sull'etichetta tutte ("R10 / R11") finché non si tocca quella giusta */
+const ecFins = s => EC_FINS.filter(x => (s.f || []).some(f => (/lappato antique/i.test(f) ? 'Lappato Antique' : /lappat/i.test(f) ? 'Lappato' : ((/\bR(9|10|11)\b/.exec(f) || [])[0] || '')) === x));
 /* un lato del carrello: il campione del posto, con la correzione ricordata per quel campione */
 function ecSide(c, i) {
   const k = c.slots[i], s = k && SAMPLE[k]; if (!s) return null;
-  const my = (ui.ecTxt || {})[k];
-  return { k, i, s: my ? my.s : String(s.s || '').toUpperCase(), c: my ? my.c : String(s.c || ''), f: my ? my.f : ecFin(s), mod: !!my };
+  const my = (ui.ecTxt || {})[k], fs = ecFins(s), f = my ? my.f : fs.join(' / ');
+  return { k, i, s: my ? my.s : String(s.s || '').toUpperCase(), c: my ? my.c : String(s.c || ''), f, mod: !!my, alt: fs.length > 1 && f === fs.join(' / ') ? fs : [] };
 }
 const ecSwing = c => { const d = c && DISP[c.disp]; return !!d && d.mode === 'swing' && d.sides === 2; };
 /* i carrelli con almeno un campione: il posto N del lato A a sinistra, il posto N del lato B a destra */
@@ -235,16 +237,28 @@ function renderCarrelli(only) {
   const sel = document.getElementById('ecCtx');
   if (sel) sel.addEventListener('change', () => { ecCtx = sel.value; ui.ecCtx = ecCtx; saveUI(); renderCarrelli(); });
   const byId = Object.fromEntries(ecAll().map(x => [x.id, x]));
+  // la correzione vale per il campione: si aggiornano tutti i carrelli dove c'è (campi, anteprima, avvisi)
+  const refresh = k => v.querySelectorAll('.ec-card').forEach(card => {
+    const x = byId[card.dataset.id]; let ch = false;
+    ['l', 'r'].forEach(sk => {
+      if (!x[sk] || x[sk].k !== k) return;
+      x[sk] = ecSide(x.c, x[sk].i); ch = true;
+      card.querySelectorAll(`[data-side="${sk}"]`).forEach(el => { if (el !== document.activeElement) el.value = x[sk][el.dataset.f]; });
+    });
+    if (ch) { ecDraw(card.querySelector('canvas'), x); ecMark(card, x); }
+  });
   v.querySelectorAll('.ec-card').forEach(card => {
-    let cart = byId[card.dataset.id]; const cv = card.querySelector('canvas');
+    const cart = byId[card.dataset.id], cv = card.querySelector('canvas');
     ecDraw(cv, cart);
     card.querySelectorAll('[data-side]').forEach(el => el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', () => {
-      const sd = cart[el.dataset.side], box = card.querySelector(`.ec-side[data-s="${el.dataset.side}"]`);
+      const sd = byId[card.dataset.id][el.dataset.side], box = card.querySelector(`.ec-side[data-s="${el.dataset.side}"]`);
       const val = f => box.querySelector(`[data-f="${f}"]`).value;
       ui.ecTxt = Object.assign({}, ui.ecTxt, { [sd.k]: { s: val('s').toUpperCase(), c: val('c'), f: val('f') } });   // ricordata per il campione
-      saveUI();
-      cart = byId[card.dataset.id] = Object.assign({}, cart, { [el.dataset.side]: ecSide(cart.c, sd.i) });
-      ecDraw(cv, cart); ecMark(card, cart);
+      saveUI(); refresh(sd.k);
+    }));
+    card.querySelectorAll('[data-alt]').forEach(b => b.addEventListener('click', ev => {   // la finitura giusta con un tocco
+      ev.stopPropagation(); const sel = card.querySelector(`select[data-side="${b.dataset.alt}"]`);
+      sel.value = b.dataset.v; sel.dispatchEvent(new Event('change'));
     }));
     card.querySelectorAll('[data-reset]').forEach(b => b.addEventListener('click', ev => {
       ev.stopPropagation(); const t = Object.assign({}, ui.ecTxt); delete t[cart[b.dataset.reset].k]; ui.ecTxt = t; saveUI(); renderCarrelli();
@@ -268,22 +282,27 @@ function ecCardHTML(x, d) {
     return `<div class="ec-side" data-s="${k}"><div class="t">${lbl} · ${esc(slotName(d, i, n, x.c))}${sd.mod ? `<button data-reset="${k}" title="Torna ai dati del campione">↺</button>` : ''}</div>
       <input data-side="${k}" data-f="s" value="${esc(sd.s)}" placeholder="Serie">
       <input data-side="${k}" data-f="c" value="${esc(sd.c)}" placeholder="Colore">
-      <select data-side="${k}" data-f="f"><option value=""${!sd.f ? ' selected' : ''}>Finitura da scegliere</option>${fins.map(f => `<option${f === sd.f ? ' selected' : ''}>${esc(f)}</option>`).join('')}<option value="-"${sd.f === '-' ? ' selected' : ''}>Nessuna finitura</option></select></div>`;
+      <select data-side="${k}" data-f="f"><option value=""${!sd.f ? ' selected' : ''}>Finitura da scegliere</option>${fins.map(f => `<option${f === sd.f ? ' selected' : ''}>${esc(f)}</option>`).join('')}<option value="-"${sd.f === '-' ? ' selected' : ''}>Nessuna finitura</option></select>
+      ${sd.alt.length ? `<div class="ec-alts">${sd.alt.map(f => `<button data-alt="${k}" data-v="${esc(f)}">${esc(f)}</button>`).join('')}</div>` : ''}</div>`;
   };
   return `<div class="card et-card ec-card" data-id="${esc(x.id)}">
     <label class="et-sel"><input type="checkbox" data-on> Carrello ${x.h + 1}</label><canvas title="Tocca per sceglierlo o toglierlo"></canvas>
-    <div class="ec-sides">${side('l', x.h, '◀ Sinistra')}${side('r', x.h + L, 'Destra ▶')}</div><div class="ec-miss"></div></div>`;
+    <div class="ec-sides">${side('l', x.h, '◀ Sinistra')}${side('r', x.h + L, 'Destra ▶')}</div><div class="ec-miss"></div><div class="ec-alt"></div></div>`;
 }
 /* dati che mancano: in rosso (si stampa lo stesso, senza quella parte) */
 function ecMark(card, cart) {
-  const miss = [];
+  const miss = [], alt = [];
   ['l', 'r'].forEach(k => {
-    const m = ecMissing(cart[k]), box = card.querySelector(`.ec-side[data-s="${k}"]`);
+    const m = ecMissing(cart[k]), box = card.querySelector(`.ec-side[data-s="${k}"]`), many = !!(cart[k] && cart[k].alt.length);
     box.querySelectorAll('[data-f]').forEach(el => el.classList.toggle('bad', m.includes({ s: 'serie', c: 'colore', f: 'finitura' }[el.dataset.f])));
     if (m.length) miss.push((k === 'l' ? 'sinistra' : 'destra') + ': ' + m.join(', '));
+    const ch = box.querySelector('.ec-alts'); if (ch) ch.hidden = !many;
+    if (many) alt.push(k === 'l' ? 'sinistra' : 'destra');
   });
   card.classList.toggle('miss', !!miss.length);
   card.querySelector('.ec-miss').textContent = miss.length ? 'Manca ' + miss.join(' · ') : '';
+  // più finiture: si stampano tutte, ma conviene toccare quella del campione
+  card.querySelector('.ec-alt').textContent = alt.length ? `Più finiture a ${alt.join(' e ')}: sull'etichetta ci sono tutte, tocca quella del campione` : '';
 }
 function ecSync() {
   const v = document.getElementById('viewEtichette'), all = ecAll(), sel = all.filter(x => !ecOff.has(x.id));
