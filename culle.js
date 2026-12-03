@@ -104,6 +104,16 @@ function cuSerie(sk) {
   const s = CU.series[sk]; if (!s || typeof SAMPLES === 'undefined') return '';
   const x = SAMPLES.find(x => x.b === s.b && cuKey(x.s) === s.key); return x ? x.b + '|' + x.s : '';
 }
+/* Pannelli sinottici 100×200 negli espositori con d.panels (Fly, Megaesp Fly), al posto delle piastrelle posate.
+   Ogni pannello è un campione "PAN|<codice>" con la foto ritagliata dal catalogo (merch/) su tutto il posto; la serie è
+   quella del listino, così lo trovano la ricerca e le schede. sp: non è un colore della serie (gallerie, mancanti) */
+const PANNELLI = CU.items.filter(it => it.cat === 'sinottici' && it.img && (it.codes || []).length).map(it => {
+  const se = CU.series[it.s] || {}, ls = cuSerie(it.s), key = 'PAN|' + it.codes[0].c;
+  const p = { b: se.b, s: ls ? ls.split('|')[1] : String(se.n || '').toUpperCase(), c: it.t, z: '100x200', f: ['Pannello sinottico' + (it.slabs ? ' slabs' : '')],
+    k: [it.codes[0].c], t: [], key, ik: key, pan: it.id, sp: 1, price: it.price || '' };
+  SAMPLE[key] = p; IMG[key] = encodeURI(cuImg(it, true)); FOTO_MINI[IMG[key]] = encodeURI(cuImg(it));
+  return p;
+});
 
 function renderCulle(k) {
   cuClose();

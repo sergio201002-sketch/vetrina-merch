@@ -42,6 +42,7 @@ CAT_DIR = os.path.join(ROOT, 'catalogo-prodotti')
 #         {"tozzetto": [w, h]}   qualsiasi serie, tagliata a tozzetto
 #         {"small": n}           piccoli formati (lato max <= n cm)
 #         "thick": [...]         filtra per spessore (mm)
+# panels: nei posti vanno anche i pannelli sinottici 100×200 del catalogo Merchandising (campioni PAN|codice, culle.js)
 DISPLAYS = [
   # GIREVOLI
   dict(id='PLY', code='00000PLY', name='Espositore girevole 60×120', family='Girevoli', mode='swing',
@@ -58,10 +59,10 @@ DISPLAYS = [
        slots=8, sides=2, face=[160, 160], geo={'w': 187.2, 'd': 50.7, 'h': 168.4, 'ext': 357}, accept={'sizes': ['160x160']},
        dims='L187,2/357 × P50,7 × H168,4 cm', price=1118, spec='8 pezzi 160×160 (5 piastrelle + 3 forex)'),
   # PANNELLI / SLABS
-  dict(id='PMF', code='00000PMF', name='Fly', family='Pannelli e slabs', mode='book',
+  dict(id='PMF', code='00000PMF', name='Fly', family='Pannelli e slabs', mode='book', panels=True,
        slots=14, sides=1, face=[100, 200], accept={'fit': [100, 200]},
        dims='L230 × P125 × H234 cm', price=1701, spec='14 pannelli 100×200 cm (posa di qualsiasi formato che ci sta)'),
-  dict(id='PM0', code='00000PM0', name='Megaesp Fly', family='Pannelli e slabs', mode='book',
+  dict(id='PM0', code='00000PM0', name='Megaesp Fly', family='Pannelli e slabs', mode='book', panels=True,
        slots=12, sides=1, face=[120, 240], accept={'fit': [120, 240]},
        dims='L260 × P115,2 × H239 cm', price=2084, spec='12 pannelli 120×220/240 cm'),
   dict(id='PMH', code='00000PMH', name='Flipper', family='Pannelli e slabs', mode='book',

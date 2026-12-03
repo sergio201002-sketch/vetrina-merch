@@ -170,6 +170,11 @@ aside.side { background: var(--white); border-left: 1px solid var(--border); dis
 .filters button { border: 1px solid var(--border); background: var(--white); border-radius: 14px; padding: 4px 10px; font-size: 11.5px; font-weight: 600; cursor: pointer; }
 .filters button.on { background: var(--dark); color: #fff; border-color: var(--dark); }
 .count { font-size: 11px; color: var(--mid); margin-top: 8px; }
+.pickmode { display: flex; gap: 4px; margin-bottom: 8px; background: var(--bg); border-radius: 10px; padding: 3px; }
+.pickmode button { flex: 1; border: none; background: none; border-radius: 8px; padding: 7px 8px; font: 700 12.5px var(--font-body); color: var(--mid); cursor: pointer; }
+.pickmode button.on { background: var(--white); color: var(--dark); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.pickmode small { font-weight: 600; opacity: .6; }
+.srow .sw.pan { background-size: contain; background-repeat: no-repeat; background-color: #fff; }
 .srow { display: flex; gap: 10px; align-items: center; padding: 8px 14px; border-bottom: 1px solid #f0eee9; cursor: pointer; }
 .srow:hover { background: var(--bg); }
 .srow.used { background: #f3fbf6; }
@@ -682,6 +687,7 @@ const fmt = z => String(z).replace('x', '×');
 
 function accepts(d, s) {
   const a = d.accept;
+  if (s.pan) return !!d.panels;                            // pannello sinottico 100×200 (culle.js): solo Fly e Megaesp Fly
   if (a.thick && !s.t.some(t => a.thick.includes(t))) return false;
   if (a.noThick && s.t.length && s.t.every(t => a.noThick.includes(t))) return false;   // es. tozzetti: tutto tranne il 20 mm
   if (a.tozzetto) return !!s.toz;
@@ -720,6 +726,7 @@ function acceptLabel(d, c) {
   if (a.any) out.push('tutti i formati, posati');
   if (a.thick) out.push('spessore ' + a.thick.join(' / ') + ' mm');
   if (a.noThick) out.push('escluso spessore ' + a.noThick.join(' / ') + ' mm');
+  if (d.panels) out.push('pannelli sinottici');
   return out;
 }
 
@@ -742,7 +749,7 @@ if (!Object.keys(novita).length && window.NOVITA_SITO) novita = Object.fromEntri
 const markDirty = () => { if (window.Sync) Sync.dirty(); };      // salvataggio su disco (salva.js)
 const saveClients = () => { LS.set('vm_clients_v1', clients); markDirty(); };
 const saveScenes = () => { LS.set('vm_scenes_v1', scenes); markDirty(); };
-let selSlot = 0, bookPage = 0, lastBook = {},brandFilter = '', onlyPhoto = false, searchQ = '', surfFilter = '', thickFilter = '', fmtFilter = '', pickFiltOpen = false;
+let selSlot = 0, bookPage = 0, lastBook = {},brandFilter = '', onlyPhoto = false, searchQ = '', surfFilter = '', thickFilter = '', fmtFilter = '', pickFiltOpen = false, pickPan = false;
 
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const saveComps = () => { LS.set('vm_comps_v1', comps); LS.set('vm_current_v1', current); markDirty(); };
@@ -978,7 +985,7 @@ async function loadImages() {
   try { if (typeof diskPhotos === 'function') Object.entries(await within(diskPhotos(), 8000, {})).forEach(([k, url]) => { IMG[k] = encodeURI(url); }); } catch (e) {}
   folderImages();
   // foto caricate dal browser: se ne misura solo la forma, una alla volta (le altre sono già in FOTO_WH)
-  for (const k of Object.keys(IMG)) if (!dimOf(k)) await orient(k);
+  for (const k of Object.keys(IMG)) if (!dimOf(k) && !k.startsWith('PAN|')) await orient(k);   // i pannelli sinottici: niente
   updateImgCount();
 }
 /* Forma delle foto (verticale/orizzontale): se la foto è orizzontale e la piastrella verticale (o viceversa)
@@ -1123,7 +1130,7 @@ function photoLayer(s, faceW, faceH, tiled, r = FACE_RES) {
 /* misure (cm) della piastrella del campione posata su una faccia faceW×faceH */
 function tileDims(s, faceW, faceH, tiled) {
   let tw = faceW, th = faceH;
-  if (tiled) {
+  if (tiled && !s.pan) {                                   // pannello sinottico: una foto sola su tutto il posto
     const sz = parseSize(s.toz ? '19.5x29.5' : s.z);
     if (sz) {
       const [a, b] = sorted2(sz);
@@ -1193,7 +1200,7 @@ function backStyle(fw, fh, s) {
 function tileBody(d, c, i, fw, fh, tiled, k) {
   const s = c && SAMPLE[c.slots[i]];
   if (!s && LITE3D) return '';                             // posto vuoto in sala mostra: niente piastrella
-  const back = s ? backStyle(fw, fh, s) : 'background:#e6e3dc;';
+  const back = s ? (s.pan ? 'background:#dcd9d2;' : backStyle(fw, fh, s)) : 'background:#e6e3dc;';
   return thickHTML(fw * k, fh * k, Math.max(0.5, tileThickCm(d, c, i)) * k, back);
 }
 function slotName(d, i, n, c) {
@@ -1210,7 +1217,7 @@ function faceHTML(d, c, i, faceW, faceH, tiled, extraCls = '', style = '') {
   return `<div class="face${sel} ${extraCls}" data-slot="${i}" style="${style}">${photoLayer(s, faceW, faceH, tiled)}
     <div class="sheen"></div>
     <span class="slotno">${esc(slotName(d, i, n))}</span>
-    <div class="lbl"><b>${esc(s.s)}</b> ${esc(s.c)} · ${esc(fmt(s.toz ? tozFmt(d, c) : s.z) + tozFrom(s))}${s.toz && !s.a4 && usesA4(d, c) ? ' <span class="nofoto">· non è un tozzetto A4</span>' : ''}${hasPhoto(s) ? '' : ' <span class="nofoto">· senza foto</span>'}</div>
+    <div class="lbl"><b>${esc(s.s)}</b> ${esc(s.c)} · ${esc(s.pan ? 'pannello sinottico' : fmt(s.toz ? tozFmt(d, c) : s.z) + tozFrom(s))}${s.toz && !s.a4 && usesA4(d, c) ? ' <span class="nofoto">· non è un tozzetto A4</span>' : ''}${hasPhoto(s) ? '' : ' <span class="nofoto">· senza foto</span>'}</div>
   </div>`;
 }
 
@@ -2055,7 +2062,10 @@ function renderPicker(full) {
   // resta dove sei: posizione della lista e cursore nella ricerca
   const keepTop = pane ? pane.scrollTop : 0, keepY = window.scrollY, ae = document.activeElement;
   const caret = ae && ae.id === 'pickSearch' ? ae.selectionStart : -1;
-  let list = compatibleFor(c);
+  // Fly e Megaesp Fly: si sceglie tra i campioni (piastrelle posate) e i pannelli sinottici 100×200 (culle.js)
+  const pans = d.panels && typeof PANNELLI !== 'undefined' && PANNELLI.length ? PANNELLI : null;
+  if (!pans) pickPan = false;
+  let list = pickPan ? pans : compatibleFor(c);
   const brands = [...new Set(list.map(s => s.b))];
   if (brandFilter && !brands.includes(brandFilter)) brandFilter = '';
   const q = searchQ.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -2072,11 +2082,13 @@ function renderPicker(full) {
   let shown = list.filter(s => (!brandFilter || s.b === brandFilter) && (!onlyPhoto || hasPhoto(s)) && (!fmtFilter || fmtOf(s) === fmtFilter) &&
     (!surfFilter || surfOf(s).includes(surfFilter)) && (!thickFilter || s.t.includes(thickFilter)) &&
     q.every(w => (s.b + ' ' + s.s + ' ' + s.c + ' ' + s.z + ' ' + s.f.join(' ') + ' ' + s.k.join(' ')).toLowerCase().includes(w)));
-  if (full || !document.getElementById('pickList')) {
+  if (full || !document.getElementById('pickList') || pane.dataset.pan !== String(pickPan)) {
+    pane.dataset.pan = String(pickPan);
     pane.innerHTML = `<div class="pickhead">
       <div class="target" id="pickTarget"></div>
-      <div class="fmt">${acceptLabel(d, c).map(x => `<span>${esc(x)}</span>`).join('')}</div>
-      <input class="search" id="pickSearch" placeholder="Cerca serie, colore, finitura, codice…" value="${esc(searchQ)}">
+      ${pans ? `<div class="pickmode"><button class="${pickPan ? '' : 'on'}" onclick="pickPan=false; renderPicker(true)">Campioni</button><button class="${pickPan ? 'on' : ''}" onclick="pickPan=true; renderPicker(true)">Pannelli sinottici <small>${pans.length}</small></button></div>` : ''}
+      <div class="fmt">${pickPan ? '<span>pannelli sinottici 100×200</span>' : acceptLabel(d, c).map(x => `<span>${esc(x)}</span>`).join('')}</div>
+      <input class="search" id="pickSearch" placeholder="${pickPan ? 'Cerca serie, pannello, codice…' : 'Cerca serie, colore, finitura, codice…'}" value="${esc(searchQ)}">
       <div class="pfbar"><button class="pftog" id="pickFiltTog" onclick="pickFiltOpen=!pickFiltOpen; renderPicker(false)"></button><span class="pfsum" id="pickFiltSum"></span>
         <button class="pfclr" id="pickFiltClr" onclick="brandFilter=''; onlyPhoto=false; surfFilter=''; thickFilter=''; fmtFilter=''; renderPicker(false)">Azzera</button></div>
       <div class="filters" id="pickFilters"></div>
@@ -2084,7 +2096,7 @@ function renderPicker(full) {
     </div><div id="pickList"></div>`;
     document.getElementById('pickSearch').addEventListener('input', e => { searchQ = e.target.value; renderPicker(false); });
   }
-  document.getElementById('pickTarget').innerHTML = `Posto selezionato: <b>${esc(slotName(d, selSlot, n, comp()))}</b> — clicca un campione per inserirlo`;
+  document.getElementById('pickTarget').innerHTML = `Posto selezionato: <b>${esc(slotName(d, selSlot, n, comp()))}</b> — clicca ${pickPan ? 'un pannello' : 'un campione'} per inserirlo`;
   // filtri dentro la tendina "Filtri": chiusa di base, si apre solo per sceglierli (più spazio per la lista dei campioni)
   const fmtLbl = z => z === 'toz' ? 'Tozzetti' : fmt(z);
   const act = [brandFilter, fmtFilter && fmtLbl(fmtFilter), surfFilter, thickFilter && thickFilter + ' mm', onlyPhoto && 'con foto'].filter(Boolean);
@@ -2104,16 +2116,16 @@ function renderPicker(full) {
         `<button class="${surfFilter === v ? 'on' : ''}" onclick="surfFilter='${v}'; renderPicker(false)">${l} <small>${list.filter(s => !v || surfOf(s).includes(v)).length}</small></button>`).join('') : '') +
     (thicks.length > 1 ? `<span class="fsep">Spessore</span>` + [['', 'Tutti']].concat(thicks.map(v => [v, v + ' mm'])).map(([v, l]) =>
         `<button class="${thickFilter === v ? 'on' : ''}" onclick="thickFilter='${v}'; renderPicker(false)">${l} <small>${list.filter(s => !v || s.t.includes(v)).length}</small></button>`).join('') : '');
-  document.getElementById('pickCount').textContent = `${shown.length} campioni compatibili` + (shown.length !== list.length ? ` (su ${list.length})` : '');
+  document.getElementById('pickCount').textContent = `${shown.length} ${pickPan ? (shown.length === 1 ? 'pannello' : 'pannelli') : 'campioni compatibili'}` + (shown.length !== list.length ? ` (su ${list.length})` : '');
   const LIMIT = 5000;                                   // tutti i campioni compatibili
   document.getElementById('pickList').innerHTML = shown.slice(0, LIMIT).map(s => `
     <div class="srow${used.has(s.key) ? ' used' : ''}" data-k="${esc(s.key)}">
-      <div class="sw" style="${swatchStyle(s)}"></div>
+      <div class="sw${s.pan ? ' pan' : ''}" style="${swatchStyle(s)}"></div>
       <div class="info"><div class="brand">${s.nuovo ? '<span class="nwb">NOVITÀ</span> ' : ''}${esc(s.b)}</div><div class="ser">${esc(s.s)} <span class="col">${esc(s.c)}</span></div>
-      <div class="meta">${s.a4 ? `<b>${esc(s.v)}</b>${s.t[0] !== '6,5' ? ' · ' + esc(s.t[0] + ' mm') : ''} · cod. ${esc(s.k[0])}` : `${esc(s.toz ? 'tozzetto ' + fmt(tozFmt(d, c)) + ' · da ' + s.from.map(fmt).join(', ') : fmt(s.z))} · ${esc(s.t.map(t => t + ' mm').join('/'))}${s.f.length ? ' · ' + esc(s.f.join(', ')) : ''}`}</div></div>
-      <button class="cam${hasPhoto(s) ? ' has' : ''}" title="${hasPhoto(s) ? 'Cambia foto' : 'Carica foto'}" data-ik="${esc(s.ik)}">${hasPhoto(s) ? '<svg class="ic"><use href="#i-check"/></svg>' : '<svg class="ic"><use href="#i-camera"/></svg>'}</button>
+      <div class="meta">${s.pan ? `${esc(s.f[0])} 100×200 · cod. ${esc(s.k[0])}${s.price ? ' · € ' + esc(s.price) : ''}` : s.a4 ? `<b>${esc(s.v)}</b>${s.t[0] !== '6,5' ? ' · ' + esc(s.t[0] + ' mm') : ''} · cod. ${esc(s.k[0])}` : `${esc(s.toz ? 'tozzetto ' + fmt(tozFmt(d, c)) + ' · da ' + s.from.map(fmt).join(', ') : fmt(s.z))} · ${esc(s.t.map(t => t + ' mm').join('/'))}${s.f.length ? ' · ' + esc(s.f.join(', ')) : ''}`}</div></div>
+      ${s.pan ? '' : `<button class="cam${hasPhoto(s) ? ' has' : ''}" title="${hasPhoto(s) ? 'Cambia foto' : 'Carica foto'}" data-ik="${esc(s.ik)}">${hasPhoto(s) ? '<svg class="ic"><use href="#i-check"/></svg>' : '<svg class="ic"><use href="#i-camera"/></svg>'}</button>`}
     </div>`).join('') + (shown.length > LIMIT ? `<div class="count" style="padding:12px 14px">Altri ${shown.length - LIMIT}: usa la ricerca per restringere.</div>` : '') +
-    (!shown.length ? `<div class="count" style="padding:20px 14px">Nessun campione compatibile con questi filtri.</div>` : '') + otherFormatsNote(d, q, shown);
+    (!shown.length ? `<div class="count" style="padding:20px 14px">${pickPan ? 'Nessun pannello con questi filtri.' : 'Nessun campione compatibile con questi filtri.'}</div>` : '') + (pickPan ? '' : otherFormatsNote(d, q, shown));
   if (pane) pane.scrollTop = keepTop;
   if (Math.abs(window.scrollY - keepY) > 2) window.scrollTo(0, keepY);
   if (caret >= 0) { const si = document.getElementById('pickSearch'); if (si && document.activeElement !== si) { si.focus({ preventScroll: true }); si.setSelectionRange(caret, caret); } }
@@ -2149,6 +2161,7 @@ function showSlot(i) {
 }
 function selectSlot(i, reveal) {
   selSlot = i; if (reveal) showSlot(i);
+  const cur = SAMPLE[comp().slots[i]]; if (cur) pickPan = !!cur.pan;   // Fly: la lista dei pannelli se nel posto c'è un pannello
   // box: una superficie vuota apre i materiali; una già posata resta in vista (i materiali dal pulsante "Cambia materiale")
   if (disp().mode === 'box' && typeof bxDrawer === 'function') { bxF = null; bxDrawer(!comp().slots[i] || document.body.classList.contains('bxpick')); }
   renderStage(); renderStrip(); if (ui.tab === 'pick') renderPicker(false); else setTab('pick');
@@ -2292,7 +2305,7 @@ async function exportSito() {
   const folder = new Set([...Object.values(FOTO), ...Object.values(window.FOTO_Z || {}), ...Object.values(window.FOTO_SITO || {}), ...Object.values(window.FOTO_COD || {})].map(p => encodeURI(p)));
   const images = {};
   for (const [k, u] of Object.entries(IMG)) {
-    if (!u || folder.has(u)) continue;
+    if (!u || folder.has(u) || k.startsWith('PAN|')) continue;   // pannelli sinottici: le foto sono già nel sito (merch/)
     try { images[k] = /^data:/.test(u) ? decodeURI(u) : await blobToDataURL(await (await fetch(u)).blob()); } catch (e) {}
   }
   const nov = Object.fromEntries(Object.entries(novita).map(([k, p]) => { const o = Object.assign({}, p); delete o.sito; return [k, o]; }));
