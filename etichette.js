@@ -97,7 +97,7 @@ function etPaint(cv, e, img, S) {
   if (L.logo) { g.imageSmoothingQuality = 'high'; g.drawImage(img, L.logo.x * S, L.logo.y * S, L.logo.w * S, L.logo.h * S); }
   g.fillStyle = '#000'; g.textBaseline = 'alphabetic';
   L.texts.forEach(t => {
-    g.font = `bold ${t.f * 0.3528 * S}px Helvetica, Arial, sans-serif`;
+    g.font = `bold ${t.f * 0.3528 * S}px Arial, Helvetica, sans-serif`;
     let x = t.x * S; for (const ch of t.t) { g.fillText(ch, x, t.y * S); x += g.measureText(ch).width + t.cs * S; }
   });
 }
@@ -224,7 +224,7 @@ async function etJPEG() {
   cv.width = cv.height = 0;
   etShare(files);
 }
-function etShare(files) {
+function etShare(files, title) {   // title: il titolo del riquadro sul telefono (se no "N etichette in JPEG")
   const n = files.length, mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Mac/.test(navigator.platform));
   const download = () => files.forEach((f, i) => setTimeout(() => {
     const u = URL.createObjectURL(f), a = document.createElement('a'); a.href = u; a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
@@ -235,7 +235,7 @@ function etShare(files) {
   const o = document.createElement('div');
   o.style.cssText = 'position:fixed;inset:0;z-index:700;background:rgba(10,10,12,.82);display:flex;align-items:center;justify-content:center;padding:20px';
   o.innerHTML = `<div style="background:#fff;border-radius:18px;padding:22px 20px;max-width:360px;width:100%;text-align:center;font-family:var(--font-body)">
-      <div style="font:700 18px var(--font-display);margin-bottom:6px">${n === 1 ? 'Etichetta' : n + ' etichette'} in JPEG</div>
+      <div style="font:700 18px var(--font-display);margin-bottom:6px">${esc(title || (n === 1 ? 'Etichetta' : n + ' etichette') + ' in JPEG')}</div>
       <div style="font-size:13px;color:#666;margin-bottom:16px">Tocca <b>Condividi</b> e scegli l'app della stampante di etichette, o <b>Salva immagini</b>.</div>
       <button class="btn red" id="etShareGo" style="width:100%;padding:13px;font-size:15px;justify-content:center"><svg class="ic"><use href="#i-download"/></svg> Condividi</button>
       <button class="btn" id="etShareDl" style="width:100%;margin-top:8px;justify-content:center">Scarica</button>

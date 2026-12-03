@@ -6,8 +6,8 @@
    Per ogni campione: la SERIE (maiuscolo, grassetto 8,6 pt) e sotto il colore (grassetto 8 pt) · la finitura (normale, grigia),
    solo R9 / R10 / R11 / Lappato / Lappato Antique. Niente marchio, formato, spessore o numero del carrello.
    Serie, colore e finitura vengono dai campioni negli espositori; si correggono nella scheda del carrello (la correzione resta
-   ricordata per quel campione, ui.ecTxt). Sfondo bianco o nero. PDF: foglio A4 da ritagliare (4 × 9, centrato, bordo di taglio)
-   oppure una pagina 40 × 30 mm per etichetta (stampante di etichette).
+   ricordata per quel campione, ui.ecTxt). Sfondo bianco o nero. Foglio A4 da ritagliare (4 × 9, centrato, bordo di taglio)
+   oppure un'etichetta 40 × 30 mm per pagina (stampante di etichette), in PDF o in JPEG.
    Anteprima e PDF si disegnano dalla stessa lista di elementi (ecLayout), così sono identici.
    ════════════════════════════════════════════════════════════ */
 document.head.insertAdjacentHTML('beforeend', `<style>
@@ -171,16 +171,21 @@ function ecHalf(out, sd, half, T) {
 /* la stessa lista disegnata su un canvas (S = pixel per mm) e nel PDF (ox, oy = angolo dell'etichetta nella pagina, mm) */
 function ecPaint(cv, els, S) {
   cv.width = Math.round(EC_W * S); cv.height = Math.round(EC_H * S);
-  const g = cv.getContext('2d'); g.textBaseline = 'alphabetic';
+  ecPaintAt(cv.getContext('2d'), els, S, 0, 0);
+}
+/* su un canvas già pronto, con l'angolo dell'etichetta in (ox, oy) mm: il foglio A4 in JPEG */
+function ecPaintAt(g, els, S, ox, oy) {
+  g.save(); g.translate(ox * S, oy * S); g.textBaseline = 'alphabetic';
   els.forEach(e => {
     if (e.k === 'rect') { g.fillStyle = e.col; g.fillRect(e.x * S, e.y * S, e.w * S, e.h * S); }
     else if (e.k === 'line') { g.strokeStyle = e.col; g.lineWidth = e.w * S; g.beginPath(); g.moveTo(e.x1 * S, e.y1 * S); g.lineTo(e.x2 * S, e.y2 * S); g.stroke(); }
     else if (e.k === 'tri') { g.fillStyle = e.col; g.beginPath(); e.p.forEach(([x, y], i) => i ? g.lineTo(x * S, y * S) : g.moveTo(x * S, y * S)); g.closePath(); g.fill(); }
     else {   // stirato alla larghezza che avrà nel PDF
-      g.fillStyle = e.col; g.font = `${e.b ? 'bold ' : ''}${e.p * EC_PT * S}px Helvetica, Arial, sans-serif`;
+      g.fillStyle = e.col; g.font = `${e.b ? 'bold ' : ''}${e.p * EC_PT * S}px Arial, Helvetica, sans-serif`;   // Arial prima: ha le misure di Helvetica e il grassetto vero anche dove è installata una Helvetica solo normale
       const m = g.measureText(e.t).width; g.save(); g.translate(e.x * S, e.y * S); if (m > 0) g.scale(ecW(e.t, e.p, e.b) * S / m, 1); g.fillText(e.t, 0, 0); g.restore();
     }
   });
+  g.restore();
 }
 const ecRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
 function ecPdfDraw(pdf, els, ox, oy) {
@@ -212,15 +217,17 @@ function renderCarrelli(only) {
   const list = ecComps(ecCtx), seg = (k, val, lbl) => `<button class="${(ui[k] || (k === 'ecTheme' ? 'w' : 'a4')) === val ? 'on' : ''}" onclick="ecSet('${k}', '${val}')">${lbl}</button>`;
   v.innerHTML = `<div class="vwrap">
     <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>Etichette carrelli</h2>
-      ${list.length ? `<button class="btn red" id="ecPdf" onclick="ecPDF()" title="Il PDF a misura reale delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
+      ${list.length ? `<button class="btn" id="ecJpg" onclick="ecJPEG()" title="Le etichette scelte in JPEG: un'immagine per foglio A4 (300 dpi) o una per etichetta 40 × 30 mm (600 dpi)"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
+      <button class="btn red" id="ecPdf" onclick="ecPDF()" title="Il PDF a misura reale delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
     ${ecModes('carrelli')}
     <div class="et-intro">Un'etichetta 40 × 30 mm per ogni carrello degli espositori girevoli: sopra il campione di <b>sinistra</b> (lato A),
       sotto quello di <b>destra</b> (lato B). Serie, colore e finitura vengono dai campioni negli espositori: quello che manca è in rosso,
-      correggilo sotto l'anteprima (resta ricordato per quel campione). Tocca l'anteprima per togliere o rimettere un carrello.</div>
+      correggilo sotto l'anteprima (resta ricordato per quel campione). Tocca l'anteprima per togliere o rimettere un carrello.
+      Il foglio A4 o le etichette singole si scaricano in PDF o in JPEG.</div>
     ${ctxs.length ? `<div class="ec-bar">
       <label>Espositori di<select id="ecCtx">${ctxs.map(x => `<option value="${esc(x.id)}"${x.id === ecCtx ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <span class="ec-seg">Sfondo <span>${seg('ecTheme', 'w', 'Bianco')}${seg('ecTheme', 'n', 'Nero')}</span></span>
-      <span class="ec-seg">PDF <span>${seg('ecFmt', 'a4', 'Foglio A4 (4 × 9)')}${seg('ecFmt', 'lab', 'Stampante etichette')}</span></span></div>
+      <span class="ec-seg">Stampa su <span>${seg('ecFmt', 'a4', 'Foglio A4 (4 × 9)')}${seg('ecFmt', 'lab', 'Stampante etichette')}</span></span></div>
     <div class="et-bar"><b id="ecTot"></b><span id="ecCp"></span>
       <button class="btn" onclick="ecPick(true)"><svg class="ic"><use href="#i-select"/></svg> Tutti</button><button class="btn" onclick="ecPick(false)"><svg class="ic"><use href="#i-square"/></svg> Nessuno</button></div>`
     : `<div class="card" style="padding:18px">Nessun espositore girevole con campioni. Metti i campioni in un girevole (60×120, 100×100, 120×120, 160×160 o slabs 120×278) e torna qui.</div>`}
@@ -292,17 +299,19 @@ function ecSync() {
   });
   const a4 = ui.ecFmt !== 'lab', pages = a4 ? Math.ceil(sel.length / 36) : sel.length;
   const t = v.querySelector('#ecTot'); if (t) t.textContent = `${sel.length} di ${all.length} ${all.length === 1 ? 'carrello scelto' : 'carrelli scelti'}`;
-  const c = v.querySelector('#ecCp'); if (c) c.textContent = sel.length ? `· nel PDF ${pages} ${a4 ? (pages === 1 ? 'foglio A4' : 'fogli A4') : (pages === 1 ? 'pagina 40 × 30' : 'pagine 40 × 30')}` : '· nessuno da stampare';
-  const b = v.querySelector('#ecPdf'); if (b) { b.disabled = !sel.length; b.querySelector('.et-c').textContent = sel.length ? `(${sel.length})` : ''; }
+  const c = v.querySelector('#ecCp'); if (c) c.textContent = sel.length ? `· nel PDF ${pages} ${a4 ? (pages === 1 ? 'foglio A4' : 'fogli A4') : (pages === 1 ? 'pagina 40 × 30' : 'pagine 40 × 30')}, in JPEG ${pages} ${pages === 1 ? 'immagine' : 'immagini'}` : '· nessuno da stampare';
+  ['#ecPdf', '#ecJpg'].forEach(id => { const b = v.querySelector(id); if (b) { b.disabled = !sel.length; b.querySelector('.et-c').textContent = sel.length ? `(${sel.length})` : ''; } });
 }
 function ecPick(all) { ecAll().forEach(x => { if (all) ecOff.delete(x.id); else ecOff.add(x.id); }); ecSync(); }
-function ecSet(k, val) {   // sfondo (bianco / nero) e tipo di PDF (foglio A4 / stampante di etichette)
+function ecSet(k, val) {   // sfondo (bianco / nero) e formato (foglio A4 / stampante di etichette)
   ui[k] = val; saveUI();
   const v = document.getElementById('viewEtichette');
   v.querySelectorAll(`.ec-seg button[onclick*="'${k}'"]`).forEach(b => b.classList.toggle('on', b.getAttribute('onclick').includes(`'${val}'`)));
   if (k === 'ecTheme') { const byId = Object.fromEntries(ecAll().map(x => [x.id, x])); v.querySelectorAll('.ec-card').forEach(card => ecDraw(card.querySelector('canvas'), byId[card.dataset.id])); }
   ecSync();
 }
+const ecSlug = t => String(t).toLowerCase().replace(/[^\w]+/g, '-').replace(/^-|-$/g, '');
+const ecWho = () => ecSlug(ecCtx ? (clients[ecCtx] || {}).name || 'cliente' : 'senza-cliente');   // nel nome dei file
 /* il PDF a misura reale: foglio A4 con la griglia 4 × 9 centrata (bordo grigio di taglio attorno a ogni etichetta)
    oppure una pagina 40 × 30 mm per etichetta */
 async function ecPDF() {
@@ -324,6 +333,41 @@ async function ecPDF() {
     pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: [EC_W, EC_H], compress: true });
     list.forEach((cart, i) => { if (i) pdf.addPage([EC_W, EC_H], 'landscape'); ecPdfDraw(pdf, ecLayout(cart, th), 0, 0); });
   }
-  const who = ecCtx ? (clients[ecCtx] || {}).name || 'cliente' : 'senza-cliente';
-  schDeliver(pdf, `etichette-carrelli-${String(who).toLowerCase().replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')}.pdf`, list.length === 1 ? 'Etichetta carrello' : list.length + ' etichette carrelli');
+  schDeliver(pdf, `etichette-carrelli-${ecWho()}.pdf`, list.length === 1 ? 'Etichetta carrello' : list.length + ' etichette carrelli');
+}
+/* in JPEG: un'immagine per foglio A4 (2480 × 3508 pixel, 300 dpi) oppure una per etichetta (945 × 709 pixel = 40 × 30 mm
+   a 600 dpi), disegnate come l'anteprima; i dpi sono scritti nel file, così si apre e si stampa alla misura giusta */
+async function ecJPEG() {
+  const list = ecSel();
+  if (!list.length) return toast('Nessun carrello scelto: scegline almeno uno');
+  const th = ecTheme(), a4 = ui.ecFmt !== 'lab', dpi = a4 ? 300 : 600, S = dpi / 25.4, cv = document.createElement('canvas'), files = [];
+  const jpg = async name => {
+    const b = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.95))).arrayBuffer());
+    // densità nell'intestazione JFIF: unità pollici, dpi × dpi
+    if (b[2] === 0xFF && b[3] === 0xE0 && String.fromCharCode(...b.slice(6, 11)) === 'JFIF\0') { b[13] = 1; b[14] = dpi >> 8; b[15] = dpi & 255; b[16] = dpi >> 8; b[17] = dpi & 255; }
+    files.push(new File([b], name, { type: 'image/jpeg' }));
+  };
+  if (a4) {
+    const C = 4, R = 9, x0 = (210 - C * EC_W) / 2, y0 = (297 - R * EC_H) / 2, n = Math.ceil(list.length / (C * R));
+    cv.width = Math.round(210 * S); cv.height = Math.round(297 * S);
+    const g = cv.getContext('2d');
+    for (let p = 0; p < n; p++) {
+      g.fillStyle = '#ffffff'; g.fillRect(0, 0, cv.width, cv.height);
+      list.slice(p * C * R, (p + 1) * C * R).forEach((cart, j) => {
+        const ox = x0 + (j % C) * EC_W, oy = y0 + Math.floor(j / C) * EC_H;
+        ecPaintAt(g, ecLayout(cart, th), S, ox, oy);
+        g.strokeStyle = '#c8c8c8'; g.lineWidth = 0.1 * S; g.strokeRect(ox * S, oy * S, EC_W * S, EC_H * S);
+      });
+      await jpg(`etichette-carrelli-${ecWho()}${n > 1 ? '-foglio-' + (p + 1) : ''}.jpg`);
+    }
+  } else {
+    const used = {};
+    for (const cart of list) {
+      ecPaint(cv, ecLayout(cart, th), S);
+      const base = `${ecSlug(cart.c.name) || 'espositore'}-carrello-${cart.h + 1}`, k = used[base] = (used[base] || 0) + 1;
+      await jpg(base + (k > 1 ? '-' + k : '') + '.jpg');
+    }
+  }
+  cv.width = cv.height = 0;
+  etShare(files, a4 ? (files.length === 1 ? 'Foglio A4' : files.length + ' fogli A4') + ' in JPEG' : '');
 }

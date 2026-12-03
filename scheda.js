@@ -484,9 +484,10 @@ function schLayoutAsk(cb, list, key, ex = {}) {
 /* Formato reale (come l'esempio della mobile teca): riquadri con le proporzioni del campione, ATTACCATI in orizzontale,
    righe distribuite su tutta l'altezza del foglio; la fascia con i dati prende i posti che avanzano nella prima riga
    (teca da 42: 8 per riga, fascia su 6 posti + 2 tozzetti, poi 5 righe da 8). Spazio utile 190 × 276 mm. */
-/* misura del testo con le larghezze di Helvetica (Arial ha le stesse), il carattere del PDF; mm per un testo a f pt */
+/* misura del testo con le larghezze di Helvetica (Arial ha le stesse), il carattere del PDF; mm per un testo a f pt.
+   Arial per prima: su alcuni PC c'è una Helvetica installata solo normale e il grassetto verrebbe misurato come normale */
 const SCH_CTX = document.createElement('canvas').getContext('2d');
-function schTextW(t, f, bold) { SCH_CTX.font = `${bold ? 'bold ' : ''}100px Helvetica, Arial, sans-serif`; return SCH_CTX.measureText(t).width / 100 * f * 0.3528; }
+function schTextW(t, f, bold) { SCH_CTX.font = `${bold ? 'bold ' : ''}100px Arial, Helvetica, sans-serif`; return SCH_CTX.measureText(t).width / 100 * f * 0.3528; }
 /* righe che servono a un testo andando a capo tra le parole (larghezza in mm) */
 function schLinesOf(t, f, bold, w, measure, indent = 0) {   // indent: spazio già occupato all'inizio della prima riga
   const words = String(t || '').split(/\s+/).filter(Boolean); if (!words.length) return [];
