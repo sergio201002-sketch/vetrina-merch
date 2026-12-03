@@ -20,10 +20,19 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .ec-seg span { display: inline-flex; background: #efece6; border-radius: 9px; padding: 2px; }
 .ec-seg button { border: none; background: none; border-radius: 7px; padding: 6px 10px; font: 700 12.5px var(--font-body); color: var(--mid); cursor: pointer; }
 .ec-seg button.on { background: #fff; color: #1d1d20; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-.ec-disp { display: flex; align-items: center; gap: 10px; margin: 22px 0 10px; flex-wrap: wrap; }
-.ec-disp label { display: flex; align-items: center; gap: 8px; font: 700 16px var(--font-display); color: #1d1d20; cursor: pointer; }
-.ec-disp input { width: 18px; height: 18px; margin: 0; accent-color: var(--red); }
-.ec-disp span { font-size: 12.5px; color: var(--mid); }
+.ec-grp { background: #fff; border: 1px solid #e4e0d8; border-radius: 12px; margin: 0 0 10px; }
+.ec-disp { display: flex; align-items: center; gap: 12px; padding: 6px 14px; }
+.ec-disp input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--red); cursor: pointer; }
+.ec-tog { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px 10px; flex-wrap: wrap; border: none; background: none; padding: 8px 0; cursor: pointer; text-align: left; font: inherit; color: inherit; }
+.ec-tog .ic { flex: none; transition: transform .15s; color: var(--mid); }
+.ec-grp.open .ec-tog .ic { transform: rotate(90deg); }
+.ec-tog b { font: 700 16px var(--font-display); color: #1d1d20; }
+.ec-tog .ec-sub { font-size: 12.5px; color: var(--mid); }
+.ec-tog .ec-cnt { margin-left: auto; font-size: 12.5px; font-weight: 600; color: var(--mid); }
+.ec-tog .ec-cnt .r { color: var(--red); }
+.ec-tog .ec-cnt .a { color: #9a6200; }
+.ec-grp > .ec-list { padding: 4px 14px 14px; }
+.ec-grp:not(.open) > .ec-list { display: none; }
 .ec-list { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 .ec-card canvas { aspect-ratio: 4 / 3; max-width: 280px; margin: 0 auto 4px; }
 .ec-card .ec-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
@@ -71,6 +80,7 @@ function ecW(t, p, bold) {
   return u / 1000 * p * EC_PT;
 }
 let ecCtx = null, ecOff = new Set();                    // cliente scelto ('' = espositori senza cliente); carrelli tolti dalla stampa ('id|n')
+let ecOpen = new Set();                                  // espositori aperti (la pagina parte con l'elenco chiuso)
 
 /* finiture per l'etichetta: solo la sigla R9 / R10 / R11, oppure Lappato / Lappato Antique.
    Campione messo senza scegliere il codice, con più finiture: sull'etichetta tutte ("R10 / R11") finché non si tocca quella giusta */
@@ -208,10 +218,13 @@ function renderCarrelli(only) {
   if (only && comps[only]) {
     ecCtx = comps[only].client || '';
     ecOff = new Set(ecComps(ecCtx).filter(c => c.id !== only).flatMap(c => ecCarts(c).map(x => x.id)));
+    ecOpen = new Set([only]);
     history.replaceState(null, '', '#/etichette/carrelli');
   }
   if (ecCtx == null || !ctxs.some(x => x.id === ecCtx)) ecCtx = ctxs.some(x => x.id === ui.ecCtx) ? ui.ecCtx : ctxs.length ? ctxs[0].id : '';
-  const list = ecComps(ecCtx), seg = (k, val, lbl) => `<button class="${(ui[k] || (k === 'ecTheme' ? 'w' : 'a4')) === val ? 'on' : ''}" onclick="ecSet('${k}', '${val}')">${lbl}</button>`;
+  const list = ecComps(ecCtx);
+  if (list.length === 1) ecOpen.add(list[0].id);         // un espositore solo: già aperto
+  const seg = (k, val, lbl) => `<button class="${(ui[k] || (k === 'ecTheme' ? 'w' : 'a4')) === val ? 'on' : ''}" onclick="ecSet('${k}', '${val}')">${lbl}</button>`;
   v.innerHTML = `<div class="vwrap">
     <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>Etichette carrelli</h2>
       ${list.length ? `<button class="btn" id="ecJpg" onclick="ecJPEG()" title="Un'immagine per ogni etichetta scelta, solo l'etichetta 40 × 30 mm (600 dpi), per l'app della stampante"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
@@ -219,19 +232,24 @@ function renderCarrelli(only) {
     ${ecModes('carrelli')}
     <div class="et-intro">Un'etichetta 40 × 30 mm per ogni carrello degli espositori girevoli: sopra il campione di <b>sinistra</b> (lato A),
       sotto quello di <b>destra</b> (lato B). Serie, colore e finitura vengono dai campioni negli espositori: quello che manca è in rosso,
-      correggilo sotto l'anteprima (resta ricordato per quel campione). Tocca l'anteprima per togliere o rimettere un carrello.
+      correggilo sotto l'anteprima (resta ricordato per quel campione). Tocca un espositore per aprire i suoi carrelli; tocca l'anteprima per togliere o rimettere un carrello.
       Il PDF è il foglio A4 da ritagliare o una pagina per etichetta; in JPEG esce un'immagine per ogni etichetta, solo l'etichetta.</div>
     ${ctxs.length ? `<div class="ec-bar">
       <label>Espositori di<select id="ecCtx">${ctxs.map(x => `<option value="${esc(x.id)}"${x.id === ecCtx ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <span class="ec-seg">Sfondo <span>${seg('ecTheme', 'w', 'Bianco')}${seg('ecTheme', 'n', 'Nero')}</span></span>
       <span class="ec-seg">PDF <span>${seg('ecFmt', 'a4', 'Foglio A4 (4 × 9)')}${seg('ecFmt', 'lab', 'Stampante etichette')}</span></span></div>
     <div class="et-bar"><b id="ecTot"></b><span id="ecCp"></span>
-      <button class="btn" onclick="ecPick(true)"><svg class="ic"><use href="#i-select"/></svg> Tutti</button><button class="btn" onclick="ecPick(false)"><svg class="ic"><use href="#i-square"/></svg> Nessuno</button></div>`
+      <button class="btn" onclick="ecPick(true)"><svg class="ic"><use href="#i-select"/></svg> Tutti</button><button class="btn" onclick="ecPick(false)"><svg class="ic"><use href="#i-square"/></svg> Nessuno</button>
+      <button class="btn" id="ecOpenAll" onclick="ecOpenAll()"></button></div>`
     : `<div class="card" style="padding:18px">Nessun espositore girevole con campioni. Metti i campioni in un girevole (60×120, 100×100, 120×120, 160×160 o slabs 120×278) e torna qui.</div>`}
     ${list.map(c => {
       const d = DISP[c.disp], carts = ecCarts(c);
-      return `<div class="ec-disp"><label><input type="checkbox" data-comp="${esc(c.id)}"> ${esc(c.name)}</label><span>${esc(d.name)} · ${carts.length} ${carts.length === 1 ? 'carrello' : 'carrelli'}</span></div>
-      <div class="et-list ec-list">${carts.map(x => ecCardHTML(x, d)).join('')}</div>`;
+      const open = ecOpen.has(c.id);
+      return `<section class="ec-grp${open ? ' open' : ''}" data-grp="${esc(c.id)}">
+        <div class="ec-disp"><input type="checkbox" data-comp="${esc(c.id)}" title="Stampa tutti i carrelli di questo espositore">
+          <button class="ec-tog" aria-expanded="${open}"><svg class="ic"><use href="#i-cright"/></svg><b>${esc(c.name)}</b>
+            <span class="ec-sub">${esc(d.name)} · ${carts.length} ${carts.length === 1 ? 'carrello' : 'carrelli'}</span><span class="ec-cnt"></span></button></div>
+        <div class="et-list ec-list">${carts.map(x => ecCardHTML(x, d)).join('')}</div></section>`;
     }).join('')}
   </div>`;
   const sel = document.getElementById('ecCtx');
@@ -254,7 +272,7 @@ function renderCarrelli(only) {
       const sd = byId[card.dataset.id][el.dataset.side], box = card.querySelector(`.ec-side[data-s="${el.dataset.side}"]`);
       const val = f => box.querySelector(`[data-f="${f}"]`).value;
       ui.ecTxt = Object.assign({}, ui.ecTxt, { [sd.k]: { s: val('s').toUpperCase(), c: val('c'), f: val('f') } });   // ricordata per il campione
-      saveUI(); refresh(sd.k);
+      saveUI(); refresh(sd.k); ecSync();
     }));
     card.querySelectorAll('[data-alt]').forEach(b => b.addEventListener('click', ev => {   // la finitura giusta con un tocco
       ev.stopPropagation(); const sel = card.querySelector(`select[data-side="${b.dataset.alt}"]`);
@@ -268,6 +286,11 @@ function renderCarrelli(only) {
     cv.addEventListener('click', () => set(ecOff.has(cart.id)));
     ecMark(card, cart);
   });
+  v.querySelectorAll('.ec-tog').forEach(b => b.addEventListener('click', () => {
+    const g = b.closest('.ec-grp'), id = g.dataset.grp, open = !ecOpen.has(id);
+    if (open) ecOpen.add(id); else ecOpen.delete(id);
+    g.classList.toggle('open', open); b.setAttribute('aria-expanded', open); ecSync();
+  }));
   v.querySelectorAll('input[data-comp]').forEach(ck => ck.addEventListener('change', () => {
     ecCarts(comps[ck.dataset.comp]).forEach(x => { if (ck.checked) ecOff.delete(x.id); else ecOff.add(x.id); }); ecSync();
   }));
@@ -308,13 +331,24 @@ function ecSync() {
   const v = document.getElementById('viewEtichette'), all = ecAll(), sel = all.filter(x => !ecOff.has(x.id));
   v.querySelectorAll('.ec-card').forEach(c => { const on = !ecOff.has(c.dataset.id); c.classList.toggle('off', !on); c.querySelector('input[data-on]').checked = on; });
   v.querySelectorAll('input[data-comp]').forEach(ck => {
-    const ids = ecCarts(comps[ck.dataset.comp]).map(x => x.id), n = ids.filter(id => !ecOff.has(id)).length;
-    ck.checked = n === ids.length; ck.indeterminate = n > 0 && n < ids.length;
+    const carts = all.filter(x => x.c.id === ck.dataset.comp), n = carts.filter(x => !ecOff.has(x.id)).length;
+    ck.checked = n === carts.length; ck.indeterminate = n > 0 && n < carts.length;
+    // da chiuso si vede quanti carrelli si stampano e dove manca qualcosa o ci sono più finiture
+    const miss = carts.filter(x => ecMissing(x.l).length || ecMissing(x.r).length).length, alt = carts.filter(x => [x.l, x.r].some(sd => sd && sd.alt.length)).length;
+    const cnt = ck.parentNode.querySelector('.ec-cnt');
+    if (cnt) cnt.innerHTML = `${n} da stampare` + (miss ? ` · <span class="r">${miss} da completare</span>` : '') + (alt ? ` · <span class="a">${alt} con più finiture</span>` : '');
   });
+  const oa = v.querySelector('#ecOpenAll'), allOpen = v.querySelectorAll('.ec-grp').length === v.querySelectorAll('.ec-grp.open').length;
+  if (oa) oa.innerHTML = allOpen ? '<svg class="ic"><use href="#i-cup"/></svg> Chiudi tutti' : '<svg class="ic"><use href="#i-cdown"/></svg> Apri tutti';
   const a4 = ui.ecFmt !== 'lab', pages = a4 ? Math.ceil(sel.length / 36) : sel.length;
   const t = v.querySelector('#ecTot'); if (t) t.textContent = `${sel.length} di ${all.length} ${all.length === 1 ? 'carrello scelto' : 'carrelli scelti'}`;
   const c = v.querySelector('#ecCp'); if (c) c.textContent = sel.length ? `· nel PDF ${pages} ${a4 ? (pages === 1 ? 'foglio A4' : 'fogli A4') : (pages === 1 ? 'pagina 40 × 30' : 'pagine 40 × 30')}, in JPEG ${sel.length} ${sel.length === 1 ? 'immagine' : 'immagini'}` : '· nessuno da stampare';
   ['#ecPdf', '#ecJpg'].forEach(id => { const b = v.querySelector(id); if (b) { b.disabled = !sel.length; b.querySelector('.et-c').textContent = sel.length ? `(${sel.length})` : ''; } });
+}
+function ecOpenAll() {   // apre tutte le tendine, o le chiude se sono già tutte aperte
+  const v = document.getElementById('viewEtichette'), gs = [...v.querySelectorAll('.ec-grp')], open = gs.some(g => !g.classList.contains('open'));
+  gs.forEach(g => { g.classList.toggle('open', open); g.querySelector('.ec-tog').setAttribute('aria-expanded', open); if (open) ecOpen.add(g.dataset.grp); else ecOpen.delete(g.dataset.grp); });
+  ecSync();
 }
 function ecPick(all) { ecAll().forEach(x => { if (all) ecOff.delete(x.id); else ecOff.add(x.id); }); ecSync(); }
 function ecSet(k, val) {   // sfondo (bianco / nero) e formato (foglio A4 / stampante di etichette)
