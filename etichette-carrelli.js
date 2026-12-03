@@ -41,9 +41,10 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 </style>`);
 
 const EC_W = 40, EC_H = 30, EC_FINS = ['R9', 'R10', 'R11', 'Lappato', 'Lappato Antique'];
-const EC_PT = 0.3528, EC_CAP = 0.718;                  // mm per punto; altezza delle maiuscole di Helvetica
-const EC_M = 1.4, EC_AW = 1.9, EC_AH = 2.9, EC_AG = 1.2;   // margine, freccia (larga, alta), spazio freccia-testo (mm)
-const EC_TH = { w: { bg: '#ffffff', fg: '#111111', fin: '#555555', line: '#9a9a9a' }, n: { bg: '#121212', fg: '#ffffff', fin: '#bdbdbd', line: '#8c8c8c' } };
+const EC_PT = 0.3528;                                   // mm per punto
+// misure del codice di riferimento (layoutD4 / drawD4): margine, inizio del testo dopo la freccia, margine verticale di ogni metà (mm)
+const EC_PAD = 1.6, EC_AX = 4.4, EC_VP = 1.3;
+const EC_TH = { w: { bg: '#ffffff', fg: '#111111', fin: '#555555', line: '#999999' }, n: { bg: '#111111', fg: '#ffffff', fin: '#c4c4c4', line: '#8a8a8a' } };
 /* larghezze dei caratteri di Helvetica e Helvetica-Bold (millesimi di em, metriche Adobe, da spazio a ~): quelle con cui il PDF
    scrive i testi. Il browser misura con il suo carattere (Arial, o un grassetto finto più stretto): le posizioni si calcolano da
    qui e nell'anteprima ogni testo si stira alla sua larghezza vera, così anteprima e PDF coincidono */
@@ -94,62 +95,78 @@ function ecCtxs() {
 }
 const ecMissing = sd => sd ? [!String(sd.s || '').trim() && 'serie', !String(sd.c || '').trim() && 'colore', !sd.f && 'finitura'].filter(Boolean) : [];
 
-/* ── impaginazione in mm (y dei testi = linea di base): { k: 'rect' | 'line' | 'tri' | 't' } ── */
+/* ── impaginazione in mm (y dei testi = linea di base): { k: 'rect' | 'line' | 'tri' | 't' }.
+   Misure e calcolo della dimensione del testo come layoutD4 / drawD4 del codice di riferimento ── */
 function ecLayout(cart, th) {
   const T = EC_TH[th] || EC_TH.w, out = [{ k: 'rect', x: 0, y: 0, w: EC_W, h: EC_H, col: T.bg }];
-  out.push({ k: 'line', x1: 1.5, y1: EC_H / 2, x2: EC_W - 1.5, y2: EC_H / 2, w: 0.2, col: T.line });
+  out.push({ k: 'line', x1: EC_PAD, y1: EC_H / 2, x2: EC_W - EC_PAD, y2: EC_H / 2, w: 0.15, col: T.line });
   [cart.l, cart.r].forEach((sd, half) => { if (sd) ecHalf(out, sd, half, T); });
   return out;
 }
-/* metà etichetta: sopra (half 0) il campione di sinistra, sotto (half 1) quello di destra */
+/* il testo in righe larghe al massimo w mm (non più di max): senza force null se una parola non ci sta o servono più righe;
+   con force la parola si spezza e l'ultima riga finisce con … */
+function ecWrap(text, p, b, w, max, force) {
+  const tw = t => ecW(t, p, b), words = text.split(/\s+/).filter(Boolean), lines = [];
+  let cur = '';
+  for (let wd of words) {
+    if (tw(wd) > w) {
+      if (!force) return null;
+      while (tw(wd) > w && wd.length > 1) { let k = wd.length - 1; while (k > 1 && tw(wd.slice(0, k)) > w) k--; if (cur) { lines.push(cur); cur = ''; } lines.push(wd.slice(0, k)); wd = wd.slice(k); }
+    }
+    const tr = cur ? cur + ' ' + wd : wd;
+    if (tw(tr) <= w) cur = tr; else { lines.push(cur); cur = wd; }
+  }
+  if (cur) lines.push(cur);
+  if (lines.length > max) {
+    if (!force) return null;
+    const l = lines.slice(0, max); let last = l[max - 1] + '…';
+    while (tw(last) > w && last.length > 2) last = last.slice(0, -2) + '…';
+    l[max - 1] = last; return l;
+  }
+  return lines;
+}
+/* metà etichetta: sopra (half 0) il campione di sinistra, sotto (half 1) quello di destra.
+   Serie 8,6 pt, su due righe quando non sta su una; colore · finitura 8 pt (non più della serie), che si rimpicciolisce
+   fino a circa due terzi e poi va a capo (colore e finitura su righe loro). Se il blocco non sta nella metà, si riduce tutto. */
 function ecHalf(out, sd, half, T) {
-  const right = half === 1, x0 = right ? EC_M : EC_M + EC_AW + EC_AG, x1 = right ? EC_W - EC_M - EC_AW - EC_AG : EC_W - EC_M, W = x1 - x0;
+  const right = half === 1, w = EC_W - EC_PAD - EC_AX, hh = EC_H / 2 - 2 * EC_VP, y0 = half * EC_H / 2;
   const ser = String(sd.s || '').toUpperCase().trim(), col = String(sd.c || '').trim(), fin = sd.f && sd.f !== '-' ? sd.f : '';
-  const toks = col.split(/\s+/).filter(Boolean).map(t => ({ t, b: 1 }));
-  if (fin) toks.push({ t: (toks.length ? '· ' : '') + fin, b: 0 });      // "Colore · Finitura": il puntino va con la finitura
-  const tw = (tk, p) => ecW(tk.t, p, !!tk.b), sw = p => ecW(' ', p, false);
-  const lineW = (ln, p) => ln.reduce((a, tk, i) => a + tw(tk, p) + (i ? sw(p) : 0), 0);
-  const wrap = p => { const ls = []; let cur = []; toks.forEach(tk => { if (cur.length && lineW(cur.concat(tk), p) > W) { ls.push(cur); cur = [tk]; } else cur.push(tk); }); if (cur.length) ls.push(cur); return ls; };
-  const lay = k => {   // k: riduzione (1 = misure piene), se il blocco non sta in altezza
-    // serie: una riga, che si rimpicciolisce fino a 6,5 pt; se non basta, due righe spezzate il più possibile a metà
-    let sp = 8.6 * k, sl = ser ? [ser] : [];
+  const runW = r => r.reduce((a, q) => a + ecW(q.t, q.p, q.b), 0);
+  let rows = [], h = 0;
+  for (let g = 1; g >= 0.4; g -= 0.03) {
+    const force = g < 0.43;
+    let y = 0, sp = 8.6 * g, ls = null;
+    rows = [];
     if (ser) {
-      sp = Math.min(8.6 * k, 8.6 * W / ecW(ser, 8.6, true));
-      const ws = ser.split(/\s+/);
-      if (sp < 6.5 * k && ws.length > 1) {
-        let best = null;
-        for (let i = 1; i < ws.length; i++) { const a = ws.slice(0, i).join(' '), b = ws.slice(i).join(' '), m = Math.max(ecW(a, 8.6, true), ecW(b, 8.6, true)); if (!best || m < best.m) best = { m, l: [a, b] }; }
-        sl = best.l; sp = Math.min(8.6 * k, 8.6 * W / best.m);
-      }
+      let s = 1;
+      while (s > 0.45 && !(ls = ecWrap(ser, sp * s, 1, w, 2, false))) s -= 0.03;
+      if (!ls) ls = ecWrap(ser, sp * s, 1, w, 2, true);
+      sp *= s;
+      ls.forEach(t => { rows.push({ y, r: [{ t, p: sp, b: 1, col: T.fg }] }); y += sp * EC_PT * 1.12; });
+      y += 0.5;
     }
-    // colore · finitura: una riga (rimpicciolita fino a 7 pt), se no a capo tra le parole
-    let cp = 8 * k, cl = toks.length ? [toks] : [];
-    if (toks.length && lineW(toks, cp) > W) {
-      const p1 = cp * W / lineW(toks, cp);
-      if (p1 >= 7 * k) cp = p1;
-      else { cl = wrap(cp); const wm = Math.max(...cl.map(l => lineW(l, cp))); if (wm > W) { cp = Math.max(4.5, cp * W / wm); cl = wrap(cp); } }
+    let ip = Math.min(8 * g, ser ? sp * 0.95 : 99);
+    if (col || fin) {
+      const one = () => [col && { t: col, p: ip, b: 1, col: T.fg }, col && fin && { t: ' · ', p: ip, b: 0, col: T.fin }, fin && { t: fin, p: ip, b: 0, col: T.fin }].filter(Boolean);
+      for (let s = 1; s > 0.6 && runW(one()) > w; s -= 0.03) ip *= 0.97;
+      if (runW(one()) <= w) { rows.push({ y, r: one() }); y += ip * EC_PT * 1.15; }
+      else [[col, 1, T.fg], [fin, 0, T.fin]].forEach(([t, b, c]) => {
+        if (t) ecWrap(t, ip, b, w, 2, true).forEach(l => { rows.push({ y, r: [{ t: l, p: ip, b, col: c }] }); y += ip * EC_PT * 1.15; });
+      });
     }
-    const lsS = sp * EC_PT * 1.18, gap = cp * EC_PT * 1.31, lsC = cp * EC_PT * 1.18, capS = sp * EC_PT * EC_CAP, capC = cp * EC_PT * EC_CAP;
-    const h = (sl.length ? capS + (sl.length - 1) * lsS + (cl.length ? gap + (cl.length - 1) * lsC : 0) : cl.length ? capC + (cl.length - 1) * lsC : 0);
-    return { sp, sl, cp, cl, lsS, gap, lsC, capS, capC, h };
-  };
-  let L = lay(1);
-  if (L.h > 12.6) L = lay(12.6 / L.h);                  // non sta nella metà (15 mm meno i margini): tutto più piccolo
-  // il blocco (dall'alto delle maiuscole della prima riga alla base dell'ultima) centrato nella sua metà
-  const top = half * EC_H / 2 + (EC_H / 2 - L.h) / 2;
-  let y = top + (L.sl.length ? L.capS : L.capC);
-  const ya = L.sl.length ? top + (L.capS + (L.sl.length - 1) * L.lsS) / 2 : top + L.capC / 2;   // freccia: a metà della serie
-  out.push({ k: 'tri', col: T.fg, p: right ? [[EC_W - EC_M, ya], [EC_W - EC_M - EC_AW, ya - EC_AH / 2], [EC_W - EC_M - EC_AW, ya + EC_AH / 2]]
-    : [[EC_M, ya], [EC_M + EC_AW, ya - EC_AH / 2], [EC_M + EC_AW, ya + EC_AH / 2]] });
-  L.sl.forEach((t, i) => {
-    if (i) y += L.lsS;
-    out.push({ k: 't', t, x: right ? x1 - ecW(t, L.sp, true) : x0, y, p: L.sp, b: 1, col: T.fg });
+    h = y;
+    if (y <= hh || force) break;
+  }
+  // il blocco centrato nella metà; la freccia a metà della prima riga
+  const oy = y0 + EC_VP + Math.max(0, (hh - h) / 2), x = right ? EC_W - EC_AX : EC_AX;
+  let mid = y0 + EC_H / 4;
+  rows.forEach((row, j) => {
+    const p = row.r[0].p, base = oy + row.y + p * EC_PT * 0.92;
+    if (!j) mid = base - p * EC_PT * 0.36;
+    let xx = right ? x - runW(row.r) : x;
+    row.r.forEach(q => { out.push({ k: 't', t: q.t, x: xx, y: base, p: q.p, b: q.b, col: q.col }); xx += ecW(q.t, q.p, q.b); });
   });
-  L.cl.forEach((ln, i) => {
-    y += i ? L.lsC : L.sl.length ? L.gap : 0;
-    let x = right ? x1 - lineW(ln, L.cp) : x0;
-    ln.forEach(tk => { out.push({ k: 't', t: tk.t, x, y, p: L.cp, b: tk.b, col: tk.b ? T.fg : T.fin }); x += tw(tk, L.cp) + sw(L.cp); });
-  });
+  out.push({ k: 'tri', col: T.fg, p: right ? [[EC_W - 1.3, mid], [EC_W - 3.3, mid - 1.5], [EC_W - 3.3, mid + 1.5]] : [[1.3, mid], [3.3, mid - 1.5], [3.3, mid + 1.5]] });
 }
 /* la stessa lista disegnata su un canvas (S = pixel per mm) e nel PDF (ox, oy = angolo dell'etichetta nella pagina, mm) */
 function ecPaint(cv, els, S) {
@@ -301,7 +318,7 @@ async function ecPDF() {
       const j = i % (C * R); if (i && !j) pdf.addPage('a4', 'portrait');
       const ox = x0 + (j % C) * EC_W, oy = y0 + Math.floor(j / C) * EC_H;
       ecPdfDraw(pdf, ecLayout(cart, th), ox, oy);
-      pdf.setDrawColor(170, 170, 170); pdf.setLineWidth(0.1); pdf.rect(ox, oy, EC_W, EC_H, 'S');
+      pdf.setDrawColor(200, 200, 200); pdf.setLineWidth(0.1); pdf.rect(ox, oy, EC_W, EC_H, 'S');
     });
   } else {
     pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: [EC_W, EC_H], compress: true });
