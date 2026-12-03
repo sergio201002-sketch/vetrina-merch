@@ -122,6 +122,7 @@ function renderEtichette() {
     <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>Etichette campioni</h2>
       ${etList.length ? `<button class="btn" id="etJpg" onclick="etJPEG()" title="Un'immagine 40 × 20 mm (600 dpi) per ogni etichetta scelta, per l'app della stampante"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
         <button class="btn red" id="etPdf" onclick="etPDF()" title="Una pagina 40 × 20 mm per ogni copia delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
+    ${typeof ecModes === 'function' ? ecModes('campioni') : ''}
     <div class="et-intro">Scrivi o incolla i codici dei campioni: ogni etichetta è 40 × 20 mm, con il logo del marchio, il codice, la serie e la descrizione.
       Se serve correggi serie e descrizione (la correzione resta ricordata per quel codice), scegli quali stampare con la casella <b>Stampa</b>
       (o toccando l'anteprima), poi <b>Crea PDF</b> (una pagina per etichetta)

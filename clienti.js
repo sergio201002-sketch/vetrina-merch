@@ -49,7 +49,7 @@ function route() {
   if (a === 'novita') { document.body.dataset.view = 'novita'; renderNovita(); return; }
   if (a === 'culle') { let k = ''; try { k = decodeURIComponent(id || ''); } catch (e) {} document.body.dataset.view = 'culle'; renderCulle(k); return; }
   if (a === 'serie') { let k = ''; try { k = decodeURIComponent(id || ''); } catch (e) {} document.body.dataset.view = 'serie'; renderSerie(k); return; }
-  if (a === 'etichette') { document.body.dataset.view = 'etichette'; renderEtichette(); return; }
+  if (a === 'etichette') { document.body.dataset.view = 'etichette'; if (id === 'carrelli' && typeof renderCarrelli === 'function') renderCarrelli(sub); else renderEtichette(); return; }
   if (a === 'ricerca') { document.body.dataset.view = 'ricerca'; renderRicerca(); return; }
   if (a === 'ambiente' && scenes[id]) { document.body.dataset.view = 'room'; openRoom(id); return; }
   if (a === 'salamostra' && clients[id]) {
@@ -150,7 +150,7 @@ function renderHome() {
       <div class="card ccard" onclick="go('#/ricerca')"><h3><svg class="ic"><use href="#i-zoom"/></svg> Ricerca campioni</h3>
         <div class="sub">Scrivi un codice o la serie e il colore: vedi i clienti che hanno quel campione, in quali espositori e con che formati</div></div>
       <div class="card ccard" onclick="go('#/etichette')"><h3><svg class="ic"><use href="#i-tag"/></svg> Etichette</h3>
-        <div class="sub">Le etichette dei campioni 40 × 20 mm col logo del marchio: scrivi i codici e crea il PDF da stampare</div></div>
+        <div class="sub">Le etichette dei campioni 40 × 20 mm col logo del marchio e quelle dei carrelli dei girevoli 40 × 30 mm: crea il PDF da stampare</div></div>
       <div class="card ccard" onclick="openVersions()"><h3><svg class="ic"><use href="#i-history"/></svg> Versioni salvate</h3>
         <div class="sub">Tutto si salva da solo su disco. Qui puoi tornare a una versione precedente.</div></div>
       <div class="card ccard" onclick="openImages()"><h3><svg class="ic"><use href="#i-camera"/></svg> Foto campioni</h3>

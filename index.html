@@ -534,6 +534,7 @@ textarea { font-family: inherit; }
       <button class="tb" onclick="clearComp()">Svuota</button>
       <button class="tb" onclick="exportSchedaPDF()" title="Scheda PDF: render dell'espositore e tutti i prodotti che contiene"><svg class="ic"><use href="#i-download"/></svg> Scheda PDF</button>
       <button class="tb" onclick="copyCodes()" title="Copia l'elenco dei codici per l'ordine"><svg class="ic"><use href="#i-copy"/></svg> Copia codici ordine</button>
+      <button class="tb" id="ecBtn" onclick="go('#/etichette/carrelli/' + comp().id)" title="Le etichette 40 × 30 mm dei carrelli: campione di sinistra e di destra, da stampare"><svg class="ic"><use href="#i-tag"/></svg> Etichette carrelli</button>
       <button class="tb" onclick="compToPackDialog()" title="Salva una copia di questo espositore in un pacchetto (le tue proposte per i prossimi clienti)"><svg class="ic"><use href="#i-box"/></svg> Aggiungi a pacchetto</button>
       <button class="tb on" onclick="compPlaceDialog()" title="Copia questo espositore nella sala mostra di un cliente a scelta"><svg class="ic"><use href="#i-store"/></svg> Metti in sala mostra</button>
     </div>
@@ -2017,6 +2018,7 @@ function renderToolbar() {
   const noPhoto = c.slots.filter(k => k && SAMPLE[k] && !hasPhoto(SAMPLE[k])).length;
   document.getElementById('fillInfo').innerHTML = `<b>${filled}</b> / ${c.slots.length} posti occupati` + (noPhoto ? ` · <span style="color:var(--red)">${noPhoto} senza foto</span>` : '');
   document.getElementById('lblBtn').classList.toggle('on', ui.labels);
+  document.getElementById('ecBtn').style.display = d.mode === 'swing' && d.sides === 2 ? '' : 'none';   // girevoli: etichette dei carrelli
 }
 function renderStrip() {
   const d = disp(), c = comp(), n = c.slots.length;
@@ -2390,6 +2392,6 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>/* sempre l'ultima versione del programma (niente copie vecchie rimaste nel browser) */
-['salva.js', 'clienti.js', 'ambiente.js', 'espositori3d.js', 'campioni.js', 'render.js', 'galleria.js', 'roomgl.js', 'galleria2.js', 'misure.js', 'pacchetti.js', 'box.js', 'metticampioni.js', 'scheda.js', 'novita.js', 'serie.js', 'merch_data.js', 'culle.js', 'etichette.js', 'ricerca.js'].forEach(f => document.write('<script src="' + f + '?v=' + APPV + '"><\/script>'));</script>
+['salva.js', 'clienti.js', 'ambiente.js', 'espositori3d.js', 'campioni.js', 'render.js', 'galleria.js', 'roomgl.js', 'galleria2.js', 'misure.js', 'pacchetti.js', 'box.js', 'metticampioni.js', 'scheda.js', 'novita.js', 'serie.js', 'merch_data.js', 'culle.js', 'etichette.js', 'etichette-carrelli.js', 'ricerca.js'].forEach(f => document.write('<script src="' + f + '?v=' + APPV + '"><\/script>'));</script>
 </body>
 </html>
