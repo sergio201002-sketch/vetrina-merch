@@ -51,7 +51,7 @@ const ET_FIN = [[/silktech plus/i, 'SK+'], [/silktech/i, 'SK'], [/full lappato/i
 const etFin = f => { const m = ET_FIN.find(([re]) => re.test(f || '')); return [m ? m[1] : '', /rett/i.test(f || '') ? 'R' : ''].filter(Boolean).join(' '); };
 /* il campione di un codice (anche il codice d'ordine 00XXXX01): il prodotto, se no il tozzetto */
 function etFind(t) {
-  const idx = codeIndex(), k = idx[t] ? t : /^00[A-Z0-9]{6}$/.test(t) && idx[t.slice(2, 6)] ? t.slice(2, 6) : null;
+  const idx = codeIndex(), k = idx[t] && !idx[t][0].pan ? t : /^00[A-Z0-9]{6}$/.test(t) && idx[t.slice(2, 6)] ? t.slice(2, 6) : null;   // pannelli sinottici: niente etichetta
   return k ? { code: k, s: idx[k].find(x => !x.toz) || idx[k][0] } : null;
 }
 function etFrom(code, s) {

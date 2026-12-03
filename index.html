@@ -841,6 +841,9 @@ function codeIndex() {
     CODE_IDX = {}; expandFin(SAMPLES).concat(TOZ_A4, TOZ_SAMPLES).forEach(s => (s.k || []).forEach(k => { (CODE_IDX[k.toUpperCase()] = CODE_IDX[k.toUpperCase()] || []).push(s); }));
     // tozzetti A4: il codice è di 8 caratteri (0000ILDB); vale anche scritto senza gli zeri davanti (ILDB)
     TOZ_A4.forEach(s => (s.k || []).forEach(k => { const sh = k.toUpperCase().replace(/^0+/, ''); if (sh.length >= 4 && !CODE_IDX[sh]) CODE_IDX[sh] = [s]; }));
+    // pannelli sinottici (culle.js, anche No Logo): vanno solo nel Fly e nel Megaesp Fly; anche senza gli zeri davanti (IJVA)
+    if (typeof PAN_ALL !== 'undefined') PAN_ALL.forEach(s => { const k = s.k[0].toUpperCase(), sh = k.replace(/^0+/, '');
+      (CODE_IDX[k] = CODE_IDX[k] || []).push(s); if (sh.length >= 4 && !CODE_IDX[sh]) CODE_IDX[sh] = [s]; });
   }
   return CODE_IDX;
 }
@@ -910,7 +913,7 @@ function fillWithCodes(targets, text, all) {
       if (taken.has(j) || (!all && c.slots[tg.i])) continue;
       c.slots[tg.i] = s.key; c.upd = Date.now(); taken.add(j); out.put++; return;
     }
-    if (fits) out.over.push(r.code); else out.bad.push(r.code + ' (' + fmt(r.samples[0].z) + ')');
+    if (fits) out.over.push(r.code); else out.bad.push(r.code + ' (' + (r.samples[0].pan ? 'pannello sinottico: va nel Fly o nel Megaesp Fly' : fmt(r.samples[0].z)) + ')');
   });
   saveComps();
   return out;
@@ -919,7 +922,7 @@ function pasteReport(o) {
   const L = [`Inseriti ${o.put} campioni.` + (o.fixed ? ` Finitura scelta col codice su ${o.fixed} campioni che c'erano già.` : '')];
   if (o.bad.length) L.push(`\nNon entrano negli espositori scelti (formato) — ${o.bad.length}: ${o.bad.join(', ')}`);
   if (o.over.length) L.push(`\nPosti finiti negli espositori adatti, restano fuori ${o.over.length}: ${o.over.join(', ')}`);
-  if (o.missing.length) L.push(`\nCodici che non trovo nel listino né tra i tozzetti A4 (${o.missing.length}):\n` + o.missing.slice(0, 40).join(o.missing.every(l => l.length <= 14) ? ', ' : '\n') + (o.missing.length > 40 ? ' …' : ''));
+  if (o.missing.length) L.push(`\nCodici che non trovo nel listino, tra i tozzetti A4 né tra i pannelli sinottici (${o.missing.length}):\n` + o.missing.slice(0, 40).join(o.missing.every(l => l.length <= 14) ? ', ' : '\n') + (o.missing.length > 40 ? ' …' : ''));
   if (o.disp.length) L.push(`\nCodici di espositori, saltati (non sono campioni): ${o.disp.join(', ')}`);
   if (o.bad.length || o.over.length || o.missing.length || o.disp.length) say(L.join('\n')); else toast(L[0]);
 }

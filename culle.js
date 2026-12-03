@@ -106,14 +106,23 @@ function cuSerie(sk) {
 }
 /* Pannelli sinottici 100×200 negli espositori con d.panels (Fly, Megaesp Fly), al posto delle piastrelle posate.
    Ogni pannello è un campione "PAN|<codice>" con la foto ritagliata dal catalogo (merch/) su tutto il posto; la serie è
-   quella del listino, così lo trovano la ricerca e le schede. sp: non è un colore della serie (gallerie, mancanti) */
-const PANNELLI = CU.items.filter(it => it.cat === 'sinottici' && it.img && (it.codes || []).length).map(it => {
-  const se = CU.series[it.s] || {}, ls = cuSerie(it.s), key = 'PAN|' + it.codes[0].c;
-  const p = { b: se.b, s: ls ? ls.split('|')[1] : String(se.n || '').toUpperCase(), c: it.t, z: '100x200', f: ['Pannello sinottico' + (it.slabs ? ' slabs' : '')],
-    k: [it.codes[0].c], t: [], key, ik: key, pan: it.id, sp: 1, price: it.price || '' };
-  SAMPLE[key] = p; IMG[key] = encodeURI(cuImg(it, true)); FOTO_MINI[IMG[key]] = encodeURI(cuImg(it));
-  return p;
+   quella del listino, così lo trovano la ricerca e le schede. sp: non è un colore della serie (gallerie, mancanti).
+   PANNELLI = quelli della lista (il primo codice); PAN_ALL = anche gli altri codici e i No Logo, per incollare i codici */
+const PANNELLI = [], PAN_ALL = [];
+CU.items.filter(it => it.cat === 'sinottici' && it.img && (it.codes || []).length).forEach(it => {
+  const se = CU.series[it.s] || {}, ls = cuSerie(it.s), f = 'Pannello sinottico' + (it.slabs ? ' slabs' : '');
+  const one = (code, nl, price) => {
+    const key = 'PAN|' + code, p = { b: se.b, s: ls ? ls.split('|')[1] : String(se.n || '').toUpperCase(), c: it.t, z: '100x200', f: [f + (nl ? ' · No Logo' : '')],
+      k: [code], t: [], key, ik: key, pan: it.id, sp: 1, price: price || '' };
+    SAMPLE[key] = p; IMG[key] = encodeURI(cuImg(it, true)); FOTO_MINI[IMG[key]] = encodeURI(cuImg(it)); PAN_ALL.push(p);
+    return p;
+  };
+  it.codes.forEach((x, i) => {
+    if (x.c) { const p = one(x.c, false, it.price); if (!i) PANNELLI.push(p); }
+    if (x.nl) one(x.nl, true, x.nlp);
+  });
 });
+CODE_IDX = null;   // i codici dei pannelli si possono incollare (codeIndex)
 
 function renderCulle(k) {
   cuClose();
