@@ -455,6 +455,10 @@ body[data-view="config"] .hbtn[data-nav="config"], body[data-view="gallery"] .hb
 .btn.dark, .tb.on { background: #18181b; border-color: #18181b; color: #fff; }
 .btn.dark:hover { background: #2a2a2e; }
 .btn:disabled, .tb:disabled { opacity: .45; cursor: default; }
+.places { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--mid); margin-left: 6px; }
+.places .tb { padding: 5px 12px; font-size: 15px; line-height: 1; }
+.places b { color: var(--dark); }
+.places a { cursor: pointer; text-decoration: underline; }
 .tb { background: var(--white); }
 /* superfici */
 .card { border-radius: 14px; box-shadow: var(--shadow-sm); border-color: var(--border); }
@@ -526,6 +530,7 @@ textarea { font-family: inherit; }
     </div>
     <div class="toolbar" style="padding-top:6px;padding-bottom:6px">
       <span style="font-size:12px;color:var(--mid)" id="fillInfo"></span>
+      <span class="places" id="placesCtl" style="display:none"></span>
       <div class="sp"></div>
       <button class="tb on" id="lblBtn" onclick="toggleLabels()">Etichette</button>
       <button class="tb on" onclick="openMettiCampioni()" title="Scegli la serie e i colori da mettere, vedendo quelli che il cliente ha già"><svg class="ic"><use href="#i-grid"/></svg> Metti campioni</button>
@@ -807,7 +812,7 @@ const showCopy = (msg, txt) => ask(msg, { text: txt, readOnly: true, alert: true
 
 function disp() { return DISP[ui.disp] || DISPLAYS[0]; }
 const defVariant = d => d.variantDefault || d.variants[d.variants.length - 1];
-function slotCount(d, c) { return d.variants ? (c && c.variant) || defVariant(d) : d.mode === 'box' && c ? Math.max(d.slots, c.slots.length) : d.slots; }   // box: in più i posti delle fasce
+function slotCount(d, c) { return d.variants ? (c && c.variant) || defVariant(d) : d.mode === 'box' && c ? Math.max(d.slots, c.slots.length) : (c && c.n) || d.slots; }   // box: in più i posti delle fasce; c.n: posti scelti dall'utente
 const ctxClient = () => (ui.client && clients[ui.client]) ? ui.client : '';
 const curKey = d => (ctxClient() ? ctxClient() + '|' : '') + d.id;
 const sameCtx = x => (x.client || '') === ctxClient();
@@ -1283,7 +1288,8 @@ let swing = { holder: 0, pose: 'in', side: 'A' }, lastSwing = {}, swingToken = 0
 function swingDims(d, c, k) {
   const n = c.slots.length, L = Math.ceil(n / 2), [fw, fh] = d.face;
   const geo = d.geo || { w: fw + 37, d: L * 12.9, h: fh + 30, ext: fw * 2 + 50 };
-  const W = geo.w * k, D = geo.d * k, Ht = geo.h * k, w = fw * k, h = fh * k;
+  const gd = d.geo ? geo.d * L / Math.ceil(d.slots / 2) : geo.d;   // carrelli aggiunti o tolti (c.n): la fila si allunga o si accorcia
+  const W = geo.w * k, D = gd * k, Ht = geo.h * k, w = fw * k, h = fh * k;
   const yb = Math.max(4, geo.h - fh) * k;              // altezza da terra del piede delle piastrelle
   // lungo il carrello: [telaio a sbarre interno] [piastrella] [montante esterno a filo con l'estremità, lato d'uscita]
   const post = 3 * k, gap = 0.6 * k, zone = Math.max(10 * k, W - w - post - 2 * gap);
@@ -1292,7 +1298,7 @@ function swingDims(d, c, k) {
     trayH: Math.max(10, Math.min(33, geo.h - fh + 3)) * k,   // vasca nera chiusa: copre il piede delle piastrelle (come nelle foto del catalogo)
     baseH: 15 * k,
     hingeY: Ht * 0.66,                                    // cima dei montanti = cerniera della posizione "a tavolo" (≈ 1 m da terra)
-    post, postD: Math.min(geo.d / L * 0.54, 6.5) * k, prof: 1.5 * k };   // barre piatte dei carrelli: 6,5 cm di larghezza (una per carrello), 3 cm di spessore
+    post, postD: Math.min(gd / L * 0.54, 6.5) * k, prof: 1.5 * k };   // barre piatte dei carrelli: 6,5 cm di larghezza (una per carrello), 3 cm di spessore
 }
 const swingZ = (g, i) => g.D / 2 - g.pitch / 2 - i * g.pitch;    // centro del portapannello i (0 = davanti)
 /* Carrelli + vasca di base. faceFn(i, retro, transform) disegna la faccia del posto i.
@@ -2017,6 +2023,10 @@ function renderToolbar() {
   const filled = c.slots.filter(Boolean).length;
   const noPhoto = c.slots.filter(k => k && SAMPLE[k] && !hasPhoto(SAMPLE[k])).length;
   document.getElementById('fillInfo').innerHTML = `<b>${filled}</b> / ${c.slots.length} posti occupati` + (noPhoto ? ` · <span style="color:var(--red)">${noPhoto} senza foto</span>` : '');
+  const pc = document.getElementById('placesCtl'), st = placeStep(d), u = c.slots.length / st, u0 = d.slots / st, [one, many, art] = placeUnit(d);
+  pc.style.display = canPlaces(d) ? '' : 'none';
+  if (canPlaces(d)) pc.innerHTML = `<button class="tb" onclick="setPlaces(${u - 1})"${u <= 1 ? ' disabled' : ''} title="Togli ${art} ${one} (in fondo)">−</button><span><b>${u}</b> ${u === 1 ? one : many}</span><button class="tb" onclick="setPlaces(${u + 1})"${u >= 40 ? ' disabled' : ''} title="Aggiungi ${art} ${one} in fondo">+</button>`
+    + (u !== u0 ? `<a onclick="setPlaces(${u0})" title="Torna al numero del modello">di serie ${u0}</a>` : '');
   document.getElementById('lblBtn').classList.toggle('on', ui.labels);
   document.getElementById('ecBtn').style.display = d.mode === 'swing' && d.sides === 2 ? '' : 'none';   // girevoli: etichette dei carrelli
 }
@@ -2043,7 +2053,7 @@ function renderSheet() {
   document.getElementById('pane').innerHTML = `<div class="sheet">
     <img src="${d.img}" alt="${esc(d.name)}">
     <dl><dt>Codice</dt><dd>${esc(d.code)}</dd><dt>Dimensioni</dt><dd>${esc(d.dims)}</dd>
-    <dt>Capienza</dt><dd>${esc(d.spec)}</dd><dt>Formati</dt><dd>${esc(acceptLabel(d).join(', '))}</dd>
+    <dt>Capienza</dt><dd>${esc(d.spec)}${comp().n ? `<br><b>In questa composizione: ${comp().slots.length / placeStep(d)} ${placeUnit(d)[1]}</b>` : ''}</dd><dt>Formati</dt><dd>${esc(acceptLabel(d).join(', '))}</dd>
     <dt>Prezzo</dt><dd>€ ${esc(d.price)}</dd></dl>
     ${/da verificare/.test(d.spec) ? `<div class="note"><svg class="ic"><use href="#i-alert"/></svg> ${esc(d.spec)}</div>` : ''}
     ${d.sheet ? `<p style="font-size:12px;color:var(--mid);margin:14px 0 6px">Pagina del catalogo Showroom Displays 2026:</p><a href="${d.sheet}" target="_blank"><img src="${d.sheet}" alt="Scheda catalogo"></a>` : ''}
@@ -2185,6 +2195,26 @@ function assign(key) {
   if (disp().mode === 'box' && typeof bxDrawer === 'function') bxDrawer(false);
   else if (any >= 0) { selSlot = any; }
   renderAll(); renderList();
+}
+/* Posti in più o in meno del modello (es. un Fly con 18 pannelli invece di 14): c.n nella composizione.
+   Nei girevoli si aggiunge un carrello intero = 2 posti, lato A in fondo ai lati A e lato B in fondo ai lati B. */
+const canPlaces = d => !d.variants && !d.system && ['swing', 'book', 'slide', 'slide45', 'rack', 'drawers'].includes(d.mode);
+const placeStep = d => d.mode === 'swing' && d.sides === 2 ? 2 : 1;
+const placeUnit = d => d.mode === 'swing' ? ['carrello', 'carrelli', 'un'] : d.face[1] >= 270 ? ['lastra', 'lastre', 'una']
+  : d.mode === 'book' ? ['pannello', 'pannelli', 'un'] : d.mode === 'drawers' ? ['cassetto', 'cassetti', 'un'] : ['posto', 'posti', 'un'];
+async function setPlaces(u) {
+  const d = disp(), c = comp(), st = placeStep(d), cur = c.slots.length / st;
+  u = Math.max(1, Math.min(40, Math.round(u))); if (u === cur) return;
+  const parts = st === 2 ? [c.slots.slice(0, cur), c.slots.slice(cur)] : [c.slots];
+  const lost = parts.flatMap(a => a.slice(u)).filter(k => k && SAMPLE[k]).length;
+  const [one, many, art] = placeUnit(d), gone = cur - u, f = art === 'una';
+  if (lost && !await ask(`Togliendo ${gone === 1 ? (f ? "l'ultima " : "l'ultimo ") + one : (f ? 'le ultime ' : 'gli ultimi ') + gone + ' ' + many} togli anche ${lost === 1 ? '1 campione' : lost + ' campioni'}. Continuare?`, { ok: 'Togli' })) return;
+  c.slots = parts.flatMap(a => { a = a.slice(0, u); while (a.length < u) a.push(null); return a; });
+  if (c.slots.length === d.slots) delete c.n; else c.n = c.slots.length;
+  touch(); bookPage = 0;
+  if (u > cur) { selSlot = u - 1; showSlot(u - 1); } else { selSlot = Math.min(selSlot, c.slots.length - 1); swing.holder = Math.min(swing.holder, u - 1); }
+  renderAll(); renderList();
+  toast(`${d.name}: ${u} ${u === 1 ? one : many}` + (c.n ? ` (di serie ${d.slots / st})` : ''));
 }
 function setVariant(v) { const c = comp(); c.variant = v; touch(); if (selSlot >= v) selSlot = 0; renderAll(); }
 function selectComp(id) { current[curKey(disp())] = id; saveComps(); selSlot = 0; bookPage = 0; renderAll(); renderList(); }

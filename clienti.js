@@ -31,7 +31,7 @@ function fixSampleAlias() {
     while (c.slots.length > v) { const extra = c.slots.pop(); const e = c.slots.indexOf(null); if (e >= 0) c.slots[e] = extra; }
   });
   // espositori che hanno più posti di prima (es. cassettiera 60×120 da 18 a 21 cassetti): le composizioni salvate si allungano
-  Object.values(comps).forEach(c => { const d = DISP[c.disp]; if (d && !d.variants && c.slots && c.slots.length < d.slots) while (c.slots.length < d.slots) c.slots.push(null); });
+  Object.values(comps).forEach(c => { const d = DISP[c.disp]; if (d && !d.variants && !c.n && c.slots && c.slots.length < d.slots) while (c.slots.length < d.slots) c.slots.push(null); });   // c.n: posti scelti dall'utente
 }
 function route() {
   fixSampleAlias();

@@ -106,6 +106,7 @@ async function packNew() {
 function packNewComp(p, d, from) {
   const c = { id: uid(), disp: d.id, name: from ? from.name : d.name, slots: from ? from.slots.slice() : Array(d.variants ? defVariant(d) : d.slots).fill(null), upd: Date.now(), pack: p.id, explicit: true };
   if (d.variants) c.variant = from && from.variant || defVariant(d);
+  if (from && from.n) c.n = from.n;
   comps[c.id] = c; p.items.push({ id: uid(), comp: c.id }); return c;
 }
 function packAddDisp(pid, dispId) {
@@ -189,6 +190,7 @@ function placeComps(list, cid, rid, pack) {
     const d = DISP[c.disp]; if (!d) return;
     const nc = { id: uid(), disp: c.disp, name: c.name, slots: c.slots.slice(), client: cid, explicit: true, upd: Date.now() };
     if (c.variant) nc.variant = c.variant;
+    if (c.n) nc.n = c.n;
     if (pack) nc.fromPack = pack.id;
     comps[nc.id] = nc;
     const it = { id: uid(), comp: nc.id, disp: c.disp, x: 0, z: 0, rot: 0 }, m = roomModel(it);
