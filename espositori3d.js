@@ -428,12 +428,13 @@ function boxQty(c, s) {
   return ps.length ? ps.reduce((q, p) => ({ m2: q.m2 + p.w * H / 10000, n: q.n + boxPieces(p.w, H, l.tw, l.th, l.off, false, false, l.mid).length }), { m2: 0, n: 0 }) : null;
 }
 /* pezzi della posa su una superficie W×H: file da sotto (bottom) o da sopra, colonne da destra (right) o da sinistra,
-   oppure (mid) con un pezzo intero al centro e i tagli uguali ai due lati;
+   oppure (mid) con un pezzo intero al centro e i tagli uguali ai due lati (midY: lo stesso in altezza);
    ox, oy = dove comincia la parte che si vede di un pezzo tagliato (per la posa continua) */
-function boxPieces(W, H, tw, th, off, bottom, right, mid) {
-  const out = [], rows = Math.ceil(H / th - 1e-6), b0 = mid ? ((W - tw) / 2) % tw : 0, x0 = b0 > 0.01 ? b0 - tw : b0;
+function boxPieces(W, H, tw, th, off, bottom, right, mid, midY) {
+  const out = [], b0 = mid ? ((W - tw) / 2) % tw : 0, x0 = b0 > 0.01 ? b0 - tw : b0;
+  const c0 = midY ? ((H - th) / 2) % th : 0, y00 = c0 > 0.01 ? c0 - th : c0, rows = Math.ceil((H - y00) / th - 1e-6);
   for (let r = 0; r < rows; r++) {
-    const y0 = bottom ? H - (r + 1) * th : r * th, y1 = y0 + th, sh = off ? ((r * off) % 1) * tw : 0;
+    const y0 = midY ? y00 + r * th : bottom ? H - (r + 1) * th : r * th, y1 = y0 + th, sh = off ? ((r * off) % 1) * tw : 0;
     for (let k = 0, x = x0 - sh; x < W - 0.01; k++, x += tw) {
       let a = Math.max(0, x), b = Math.min(W, x + tw);
       const c0 = Math.max(0, y0), c1 = Math.min(H, y1);
@@ -452,23 +453,35 @@ function boxSurfaceHTML(c, i, W, H, tf, bottom, right, sel, salt) {
   const box = (cls, inner, st) => `<div class="bx${cls}" data-slot="${i}" style="width:${rn(W)}px;height:${rn(H)}px;transform:${tf};transform-style:preserve-3d;${st || ''}">${inner}</div>`;
   const ring = sel ? `<div class="bx" style="width:${rn(W)}px;height:${rn(H)}px;box-shadow:inset 0 0 0 ${Math.max(1.2, L / 200)}px rgba(200,16,46,.9);transform:translateZ(0.5px)"></div>` : '';
   if (!s) return LITE3D ? '' : box(' empty boxghost', `<span>${i >= 4 ? 'Fascia' : esc(slotName(DISP.BOX || {}, i, 4))}<br><small>scegli la mattonella</small></span>${ring}`);
-  const lay = boxLay(c, i), { tw, th } = lay, k = photoKey(s), url = hasPhoto(s) ? imgFor(k) : null;
-  const t = backTint(s), cont = lay.cont, grout = t ? `rgb(${cont ? t : t.split(',').map(v => Math.round(v * 0.72)).join(',')})` : '#a9a49b';
-  // posa continua: la foto si gira solo se il foglio è posato di traverso rispetto alla foto, anche se è quasi quadrata
-  const wh = cont && url && dimOf(k), turn = wh ? Math.abs(wh[0] - wh[1]) > 1 && (wh[1] > wh[0]) !== (th > tw) : !!url && photoTurn(k, th > tw);
-  const r = LITE3D ? ROOM_RES : FACE_RES, g = cont ? 0 : BOX_GAP / 2;
+  const lay = boxLay(c, i), grout = posaGrout(s, lay.cont);
   const seed = boxOf(c).seed, hash = (a, b) => { let x = Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ Math.imul(seed * 7 + i + 1 + (salt || 0) * 131, 83492791); x = Math.imul(x ^ (x >>> 13), 1274126177); return (x ^ (x >>> 16)) >>> 0; };
   // dove va l'avanzo, se l'hai scelto (altrimenti come dice chi disegna la superficie: dall'angolo o dal bordo della fascia)
   const R = lay.cx === 'l' ? true : lay.cx === 'r' ? false : right, B = !lay.cy ? bottom : i === 1 ? lay.cy === 'b' : lay.cy !== 'b';
-  let ps = boxPieces(W, H, tw, th, lay.off, B, R, lay.mid);
-  if (ps.length > 600) return box('', '', `background-color:${grout};${faceBg(s, W, H, true)}`);   // formati piccolissimi: posa ripetuta, senza variare i pezzi
+  const ps = posaPiecesHTML(s, W, H, lay, B, R, hash, LITE3D ? ROOM_RES : FACE_RES, grout);
+  if (ps == null) return box('', '', `background-color:${grout};${faceBg(s, W, H, true)}`);   // formati piccolissimi: posa ripetuta, senza variare i pezzi
+  return box('', ps + ring, `background-color:${grout}`);
+}
+/* colore della fuga: quello della piastrella, più scuro (posa continua: lo stesso, il disegno prosegue) */
+function posaGrout(s, cont) { const t = backTint(s); return t ? `rgb(${cont ? t : t.split(',').map(v => Math.round(v * 0.72)).join(',')})` : '#a9a49b'; }
+/* i pezzi di una posa su una superficie W×H (box in posa e pannelli posati): lay = { tw, th, off, cont, mid, sq, col };
+   B / R = file da sotto / colonne da destra; hash(r, k) sceglie la grafica di ogni pezzo; r = risoluzione delle foto.
+   col: sfalsate le colonne in altezza invece delle file di lato (pezzi in verticale: si sfalsa lungo il lato lungo).
+   null se i pezzi sono più di max (formati piccolissimi) */
+function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
+  const { tw, th, cont } = lay, k = photoKey(s), url = hasPhoto(s) ? imgFor(k) : null, col = lay.col && lay.off && !cont;
+  // posa continua: la foto si gira solo se il foglio è posato di traverso rispetto alla foto, anche se è quasi quadrata
+  const wh = cont && url && dimOf(k), turn = wh ? Math.abs(wh[0] - wh[1]) > 1 && (wh[1] > wh[0]) !== (th > tw) : !!url && photoTurn(k, th > tw);
+  const g = cont ? 0 : BOX_GAP / 2, ps = !col ? boxPieces(W, H, tw, th, lay.off, B, R, lay.mid)
+    : boxPieces(H, W, th, tw, lay.off, false, B, false, lay.mid).map(p => ({ r: p.r, k: p.k, x: p.y, y: p.x, w: p.h, h: p.w, ox: p.oy, oy: p.ox, full: p.full }));   // colonne: la posa girata e poi rimessa dritta
+  if (ps.length > max) return null;
+  const [MX, MY] = col ? ['scaleY(-1)', 'scaleX(-1)'] : ['scaleX(-1)', 'scaleY(-1)'];   // colonne: il pezzo prima nella colonna sta sopra, non a fianco
   // ogni pezzo: mai uguale al pezzo accanto e a quello della fila prima, e mai il loro specchio sulla fuga in comune
   // (si vedrebbe la "V" delle venature che si specchiano); conta come appare davvero (anche la foto girata di 90°)
   const got = new Map(), out = [], TM = BOX_M[turn ? 'rotate(90deg)' : ''];
   ps.forEach(p => {
     const vars = p.full && lay.sq ? BOX_VAR_SQ : BOX_VAR, lf = got.get(p.r + '|' + (p.k - 1)), dn = got.get((p.r - 1) + '|' + p.k), bad = new Set();
-    if (lf) bad.add(lf.join()).add(mmul(BOX_M['scaleX(-1)'], lf).join());
-    if (dn) bad.add(dn.join()).add(mmul(BOX_M['scaleY(-1)'], dn).join());
+    if (lf) bad.add(lf.join()).add(mmul(BOX_M[MX], lf).join());
+    if (dn) bad.add(dn.join()).add(mmul(BOX_M[MY], dn).join());
     let v = cont ? 0 : hash(p.r, p.k) % vars.length;   // continua: tutti i fogli uguali, il disegno prosegue
     for (let n = 0; !cont && n < vars.length && bad.has(mmul(TM, BOX_M[vars[v]]).join()); n++) v = (v + 1) % vars.length;
     got.set(p.r + '|' + p.k, mmul(TM, BOX_M[vars[v]]));
@@ -479,7 +492,71 @@ function boxSurfaceHTML(c, i, W, H, tf, bottom, right, sel, salt) {
       : `background:${rgb(placeholderRGB(s), (hash(p.k, p.r) % 15) - 7)}`;
     out.push(`<div class="bx" style="width:${rn(ew * r)}px;height:${rn(eh * r)}px;${bg};transform:translate3d(${rn(p.x + g)}px,${rn(p.y + g)}px,0.1px) scale(${(1 / r).toFixed(5)}) translate(${rn(w * r / 2)}px,${rn(h * r / 2)}px)${turn ? ' rotate(90deg)' : ''} ${vars[v]} translate(${rn(-ew * r / 2)}px,${rn(-eh * r / 2)}px)"></div>`);
   });
-  return box('', out.join('') + ring, `background-color:${grout}`);
+  return out.join('');
+}
+/* ── Pannelli posati (Fly, Megaesp Fly, Flipper, cassettiera 120×240: espositori con d.accept.fit) ──
+   la piastrella sul pannello pezzo per pezzo come nel box, con la posa scelta per il posto: c.posa[i] = { o: 'v' / 'h', off: 0 / ½ / ⅓ }.
+   Di serie: lato lungo come il pannello, dritta; pezzi interi da sotto e tagli uguali ai due lati. null = niente da posare (un pezzo solo) */
+function panelLay(d, c, i, W, H) {
+  const s = c && SAMPLE[c.slots[i]], sz = s && !s.pan && d && d.accept && d.accept.fit && parseSize(s.toz ? '19.5x29.5' : s.z);
+  if (!sz) return null;
+  if (!W) [W, H] = d.face;
+  const [a, z] = sorted2(sz), l = (c.posa || {})[i] || {}, sq = Math.abs(a - z) < 0.5;
+  const o = sq ? 'v' : l.o || (H >= W ? 'v' : 'h'), tw = o === 'v' ? a : z, th = o === 'v' ? z : a;
+  if (tw >= W - 0.5 && th >= H - 0.5) return null;
+  return { o, off: s.cont ? 0 : +l.off || 0, cont: !!s.cont, tw, th, sq, mid: true, col: o === 'v' };   // in verticale si sfalsa in altezza
+}
+/* il pannello posato (W×H cm, r = risoluzione delle foto); '' = la faccia di sempre (photoLayer) */
+function panelPosaHTML(d, c, i, W, H, r) {
+  const lay = panelLay(d, c, i, W, H); if (!lay) return '';
+  const s = SAMPLE[c.slots[i]], grout = posaGrout(s, lay.cont), seed = hashN(c.id) + i * 131;
+  const hash = (a, b) => { let x = Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ Math.imul(seed, 83492791); x = Math.imul(x ^ (x >>> 13), 1274126177); return (x ^ (x >>> 16)) >>> 0; };
+  const ps = posaPiecesHTML(s, W, H, lay, true, false, hash, r, grout, 300);
+  return ps == null ? '' : `<div class="bx" style="width:${rn(W)}px;height:${rn(H)}px;background-color:${grout};transform-style:preserve-3d">${ps}</div>`;
+}
+/* scelta della posa: negli Espositori (where 'edit', sotto "Posto selezionato") e in Sistema i campioni ('board', con la finitura) */
+document.head.insertAdjacentHTML('beforeend', `<style>
+.posa-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.posa-ctl .l { font-size: 10.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; color: var(--mid); }
+.posa-ctl .em { color: var(--mid); font-style: italic; }
+.posa-ctl .seg { display: inline-flex; background: var(--bg2); border-radius: 8px; padding: 2px; }
+.posa-ctl .seg button, .posa-ctl .pall { border: none; background: transparent; padding: 5px 10px; border-radius: 6px; font: 650 12px var(--font-body); cursor: pointer; color: var(--dark); white-space: nowrap; }
+.posa-ctl .seg button.on { background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.14); color: var(--red); }
+.posa-ctl .pall { border: 1px solid var(--border); background: #fff; }
+.pickhead .posa-ctl { margin: 8px 0 2px; }
+.posa-prev { margin: 4px auto 0; border-radius: 4px; overflow: hidden; position: relative; box-shadow: 0 2px 10px rgba(0,0,0,.18); }
+</style>`);
+const POSA_OFF = [[0, 'Dritta', 'Fughe allineate'], [0.5, 'Sfalsata ½', 'Ogni fila spostata di mezzo pezzo, lungo il lato lungo'], [1 / 3, 'Sfalsata ⅓', 'Ogni fila spostata di un terzo di pezzo, lungo il lato lungo']];
+const posaOffName = off => (POSA_OFF.find(([v]) => Math.abs(v - off) < 0.01) || POSA_OFF[0])[1];
+function posaControlsHTML(c, i, where) {
+  const d = DISP[c.disp], l = panelLay(d, c, i); if (!l) return '';
+  const seg = items => `<span class="seg">${items.map(([txt, on, k, v, tip]) => `<button class="${on ? 'on' : ''}" title="${esc(tip)}" onclick="setPosa('${c.id}',${i},'${k}',${v},'${where}')">${txt}</button>`).join('')}</span>`;
+  const others = c.slots.some((k, j) => j !== i && panelLay(d, c, j));
+  return `<div class="posa-ctl"><span class="l">Posa</span>`
+    + (l.sq ? '' : seg([['Verticale', l.o === 'v', 'o', "'v'", 'Lato lungo in verticale'], ['Orizzontale', l.o === 'h', 'o', "'h'", 'Lato lungo in orizzontale']]))
+    + (l.cont ? '<span class="em">posa continua, senza fughe</span>' : seg(POSA_OFF.map(([v, t, tip]) => [t, Math.abs(l.off - v) < 0.01, 'off', v, tip])))
+    + (others ? `<button class="pall" onclick="setPosaAll('${c.id}',${i},'${where}')" title="La stessa posa su tutti i pannelli di questo espositore">Uguale su tutti</button>` : '') + '</div>';
+}
+/* anteprima del pannello posato (alta h px) */
+function posaPreviewHTML(c, i, h) {
+  const d = DISP[c.disp], [W, H] = d.face, k = h / H, html = panelPosaHTML(d, c, i, W, H, 2);
+  return html ? `<div class="posa-prev" style="width:${rn(W * k)}px;height:${rn(h)}px"><div style="position:absolute;left:0;top:0;width:${W}px;height:${H}px;transform:scale(${k.toFixed(4)});transform-origin:0 0">${html}</div></div>` : '';
+}
+function setPosa(cid, i, k, v, where) {
+  const c = comps[cid]; if (!c) return;
+  c.posa = Object.assign({}, c.posa, { [i]: Object.assign({}, (c.posa || {})[i], { [k]: v }) });   // sempre un oggetto nuovo: le copie della composizione non cambiano
+  c.upd = Date.now(); saveComps(); posaRefresh(c, i, where);
+}
+function setPosaAll(cid, i, where) {
+  const c = comps[cid], d = c && DISP[c.disp], l = c && panelLay(d, c, i); if (!l) return;
+  const q = l.sq ? { off: l.off } : { o: l.o, off: l.off }, now = c.posa || {}, out = {};
+  c.slots.forEach((k, j) => { if (panelLay(d, c, j)) out[j] = Object.assign({}, now[j], q); });
+  c.posa = out; c.upd = Date.now(); saveComps(); posaRefresh(c, i, where);
+  toast(`Stessa posa su tutti i pannelli: ${l.sq ? '' : l.o === 'v' ? 'verticale, ' : 'orizzontale, '}${posaOffName(l.off).toLowerCase()}`);
+}
+function posaRefresh(c, i, where) {
+  if (where === 'board') { if (typeof csFinPick === 'function') csFinPick(c.id, i); if (typeof renderSampleBoard === 'function') renderSampleBoard(); }
+  else { renderStage(); renderPicker(false); }
 }
 /* una parete con la sua composizione: ogni fascia è una superficie posata a sé, spostata lungo la parete;
    le fasce del bordo si posano dal loro bordo (il pezzo tagliato, se c'è, va verso il centro).

@@ -17,7 +17,8 @@ let ROOM_RES = 2;   // in stanza 1 px = 1 cm: foto un po' ingrandite; il campion
 function rface(d, c, i, fw, fh, tiled, back) {
   const s = c && SAMPLE[c.slots[i]];
   const tf = back ? 'transform:rotateY(180deg);' : '';
-  return s ? `<div class="rf" data-slot="${i}" style="${tf}">${photoLayer(s, fw, fh, tiled, ROOM_RES)}</div>` : '';   // posto vuoto: niente segnaposto (meno pezzi)
+  // pannello posato (Fly…): pezzo per pezzo, con la posa scelta (espositori3d.js)
+  return s ? `<div class="rf" data-slot="${i}" style="${tf}">${(tiled && panelPosaHTML(d, c, i, fw, fh, ROOM_RES)) || photoLayer(s, fw, fh, tiled, ROOM_RES)}</div>` : '';   // posto vuoto: niente segnaposto (meno pezzi)
 }
 const rplain = (cls, back) => `<div class="rf ${cls}" style="${back ? 'transform:rotateY(180deg)' : ''}"></div>`;
 /* contenitore di una piastrella; con i (posto) diventa animabile (classe ttile, data-t) */
@@ -734,7 +735,7 @@ function sharpFace(id, slot) {
     const hi = Math.max(8, Math.min(20, Math.floor(4096 / Math.max(w, h))));
     showHi = showHi || [];
     showHi.push([el, el.innerHTML]);
-    FULLRES = true; try { el.innerHTML = photoLayer(s, w, h, tiled, hi); } finally { FULLRES = false; }
+    FULLRES = true; try { el.innerHTML = (tiled && panelPosaHTML(d, c, slot, w, h, hi)) || photoLayer(s, w, h, tiled, hi); } finally { FULLRES = false; }
   });
 }
 function restoreFace() { if (window.RoomGL && RoomGL.on) RoomGL.unsharp(); if (showHi) showHi.forEach(([el, html]) => { el.innerHTML = html; }); showHi = null; }

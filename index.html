@@ -2101,6 +2101,7 @@ function renderPicker(full) {
     pane.dataset.pan = String(pickPan);
     pane.innerHTML = `<div class="pickhead">
       <div class="target" id="pickTarget"></div>
+      <div id="pickPosa"></div>
       ${pans ? `<div class="pickmode"><button class="${pickPan ? '' : 'on'}" onclick="pickPan=false; renderPicker(true)">Campioni</button><button class="${pickPan ? 'on' : ''}" onclick="pickPan=true; renderPicker(true)">Pannelli sinottici <small>${pans.length}</small></button></div>` : ''}
       <div class="fmt">${pickPan ? '<span>pannelli sinottici 100×200</span>' : acceptLabel(d, c).map(x => `<span>${esc(x)}</span>`).join('')}</div>
       <input class="search" id="pickSearch" placeholder="${pickPan ? 'Cerca serie, pannello, codice…' : 'Cerca serie, colore, finitura, codice…'}" value="${esc(searchQ)}">
@@ -2112,6 +2113,7 @@ function renderPicker(full) {
     document.getElementById('pickSearch').addEventListener('input', e => { searchQ = e.target.value; renderPicker(false); });
   }
   document.getElementById('pickTarget').innerHTML = `Posto selezionato: <b>${esc(slotName(d, selSlot, n, comp()))}</b> — clicca ${pickPan ? 'un pannello' : 'un campione'} per inserirlo`;
+  document.getElementById('pickPosa').innerHTML = typeof posaControlsHTML === 'function' ? posaControlsHTML(c, selSlot, 'edit') : '';   // pannello posato: verticale / orizzontale, dritta / sfalsata
   // filtri dentro la tendina "Filtri": chiusa di base, si apre solo per sceglierli (più spazio per la lista dei campioni)
   const fmtLbl = z => z === 'toz' ? 'Tozzetti' : fmt(z);
   const act = [brandFilter, fmtFilter && fmtLbl(fmtFilter), surfFilter, thickFilter && thickFilter + ' mm', onlyPhoto && 'con foto'].filter(Boolean);

@@ -119,10 +119,10 @@ function slotTile(cid, i, d, c, label, cut) {
   const s = SAMPLE[c.slots[i]], p = esc(label || slotName(d, i, c.slots.length)), at = csPickAt && csPickAt.cid === cid && csPickAt.i === i ? ' at' : '', k = (cut ? ' cut' : '') + at;
   const sel = csSel.indexOf(cid + ':' + i), ck = sel >= 0 ? `<span class="ck">${sel + 1}</span>` : '';
   if (!s) return `<div class="cslot empty${k}" data-c="${cid}" data-i="${i}"><span class="p">${p}</span></div>`;
-  const fin = ui.csFin ? csFinInfo(s) : null;
+  const fin = ui.csFin ? csFinInfo(s) : null, pz = ui.csFin && typeof panelLay === 'function' && panelLay(d, c, i);   // pannello posato: la posa
   return `<div class="cslot${k}${sel >= 0 ? ' picked' : ''}${fin ? ' fin' : ''}" data-c="${cid}" data-i="${i}" style="${swatchStyle(s)}"><span class="p">${p}</span>${ck}
     ${fin && fin.ln ? `<span class="fl">${mcLinesSVG(fin.ln)}</span>` : ''}${fin && fin.unset ? '<span class="fq" title="Finitura non scelta: tocca per sceglierla">?</span>' : ''}
-    <span class="n"><b>${esc(s.s)}</b>${esc(s.c)}${s.toz ? '' : ' · ' + esc(fmt(s.z))}${fin && fin.label ? `<i class="fn">${esc(fin.label)}</i>` : ''}</span></div>`;
+    <span class="n"><b>${esc(s.s)}</b>${esc(s.c)}${s.toz ? '' : ' · ' + esc(fmt(s.z))}${fin && fin.label ? `<i class="fn">${esc(fin.label)}</i>` : ''}${pz ? `<i class="fn">${pz.sq ? '' : pz.o === 'v' ? 'Verticale · ' : 'Orizzontale · '}${pz.cont ? 'continua' : posaOffName(pz.off).toLowerCase()}</i>` : ''}</span></div>`;
 }
 /* girevoli uguali attaccati, ognuno con i suoi campioni: nel pannello diventano un espositore unico
    (un lato A lungo e un lato B lungo, da sinistra a destra); "Vedi separati" li rimette uno per uno */
@@ -385,6 +385,7 @@ function openSlotPicker(cid, i) {
   box.innerHTML = `<div class="pkh"><div class="t">Posto ${esc(lab || slotName(d, i, c.slots.length))} · ${esc(c.name)} <span style="color:var(--mid);font-weight:600">· poi ${csDir > 0 ? 'a destra →' : '<svg class="ic"><use href="#i-left"/></svg>a sinistra'}</span></div>
       <button class="btn" onclick="csDir=-csDir; openSlotPicker('${cid}', ${i})" title="Cambia direzione"><svg class="ic"><use href="#i-swap"/></svg></button>
       ${s ? `<button class="btn" onclick="setBoardSlot(null)">Togli</button>` : ''}
+      ${s && typeof panelLay === 'function' && panelLay(d, c, i) ? `<button class="btn" onclick="csFinPick('${cid}', ${i})" title="Come è posata la piastrella sul pannello: verticale o orizzontale, dritta o sfalsata">Posa</button>` : ''}
       <button class="btn" onclick="document.getElementById('csPick').hidden=true">Chiudi</button>
       <input id="csSearch" placeholder="Cerca serie, colore, codice… (${esc(acceptLabel(d, c).slice(0, 2).join(' · '))})" oninput="csQ=this.value; renderSlotPicker()" onkeydown="if(event.key==='Enter'){event.preventDefault(); csPickOnly()}" enterkeyhint="done"></div>
     <div class="pl" id="csList"></div>`;
@@ -441,6 +442,10 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .csf-list .im line { stroke: #e0202b; stroke-width: 2.4; stroke-linecap: round; }
 .csf-list b { display: block; font-size: 14px; }
 .csf-list small { color: var(--mid); font-size: 12px; }
+.csf-posa { display: flex; gap: 14px; align-items: center; padding: 2px 18px 14px; margin-bottom: 10px; border-bottom: 1px solid var(--border); }
+.csf-posa .posa-prev { margin: 0; flex: none; }
+.csf-posa .t { font-size: 12.5px; font-weight: 700; margin-bottom: 6px; }
+.csf-posa .posa-ctl .l { display: none; }
 </style>`);
 /* finitura del campione: etichetta, lineette, e se è un campione "intero" (più finiture insieme, finitura non scelta) */
 function csFinInfo(s) {
@@ -461,8 +466,10 @@ function csFinPick(cid, i) {
   const opts = csFinOptions(s).slice().sort((a, b) => mcFinRank(a) - mcFinRank(b) || (a.t[0] === '6,5') - (b.t[0] === '6,5'));
   let m = document.getElementById('csfDlg'); if (m) m.remove();
   const label = x => x.a4 ? x.v : (x.f || []).map(f => f.replace(/\s*Rett\.?$/, '')).join(' / ');
+  const pz = typeof panelLay === 'function' && panelLay(DISP[c.disp], c, i);   // pannello posato (Fly…): anche la posa, con l'anteprima
   document.body.insertAdjacentHTML('beforeend', `<div class="modal open" id="csfDlg" style="z-index:260"><div class="mbox" style="max-width:420px;width:calc(100vw - 32px)">
-    <div class="mhead"><h3>Finitura · ${esc(glTitle(s.s))} ${esc(glTitle(s.c))}</h3></div>
+    <div class="mhead"><h3>${pz ? 'Finitura e posa' : 'Finitura'} · ${esc(glTitle(s.s))} ${esc(glTitle(s.c))}</h3></div>
+    ${pz ? `<div class="csf-posa">${posaPreviewHTML(c, i, 150)}<div><div class="t">Posa sul pannello ${esc(slotName(DISP[c.disp], i, c.slots.length))}</div>${posaControlsHTML(c, i, 'board')}</div></div>` : ''}
     <div style="padding:0 18px;color:var(--mid);font-size:12.5px">${esc(s.toz ? 'tozzetto 19,5×29,5' : fmt(s.z) + ' cm')} · ${opts.length > 1 ? 'scegli la finitura' : 'c\'è una sola finitura'}</div>
     <div class="csf-list">${opts.map(x => { const u = IMG[photoKey(x)], mi = u && ((window.FOTO_MINI || {})[u] || u), ln = mcLines(x);
       return `<button class="${x.key === s.key ? 'on' : ''}" data-k="${esc(x.key)}"><span class="im" style="${mi ? `background-image:url('${esc(mi)}')` : ''}">${ln ? `<span>${mcLinesSVG(ln)}</span>` : ''}</span>
