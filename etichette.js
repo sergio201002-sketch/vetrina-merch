@@ -50,6 +50,10 @@ const etLogo = b => etImgs[b] || (etImgs[b] = ET_LOGO[b] ? schLoadImg(ET_LOGO[b]
 const EN_W = 50, EN_H = 20, EN_X = 3.2;
 let etK = '';   // '' = etichette bianche 40 × 20, 'n' = nere 50 × 20
 const etDims = () => etK === 'n' ? [EN_W, EN_H] : [ET_W, ET_H];
+/* PDF: foglio A4 da ritagliare (le etichette a misura vera, attaccate, in una griglia centrata: nere 4 × 13, bianche 5 × 13)
+   oppure una pagina per etichetta (stampante di etichette). Di serie: nere su A4, bianche alla stampante */
+const etFmtKey = () => etK === 'n' ? 'enFmt' : 'etFmt', etA4 = () => (ui[etFmtKey()] || (etK === 'n' ? 'a4' : 'lab')) === 'a4';
+const etGrid = () => { const [PW, PH] = etDims(), C = Math.floor(200 / PW), R = Math.floor(260 / PH); return { C, R, per: C * R, x0: (210 - C * PW) / 2, y0: (297 - R * PH) / 2 }; };
 const enLogo = () => ui.enTop === 'logo';
 function etMark() {
   const red = etImgs._mark || (etImgs._mark = schLoadImg('img/prop_mark.png'));
@@ -149,14 +153,15 @@ function enPaint(cv, e, img, S) {
   });
 }
 const etDraw = (cv, e) => etImgFor(e).then(img => (etK === 'n' ? enPaint : etPaint)(cv, e, img, 14 * (window.devicePixelRatio || 1)));
-function enSet(k, val) { ui[k] = val; saveUI(); renderEtichette(); }   // nere: in alto azienda / logo, logo rosso / bianco
+function enSet(k, val) { ui[k] = val; saveUI(); renderEtichette(); }   // nere: in alto azienda / logo, logo rosso / bianco; PDF A4 / stampante
 /* da stampare: le etichette scelte (casella «Stampa» o tocco sull'anteprima) con almeno una copia */
 const etSel = () => etList.filter(e => e.on !== false && (+e.n || 0) > 0);
 function etSync() {
   const v = document.getElementById('viewEtichette'), sel = etSel(), cp = sel.reduce((a, e) => a + e.n, 0), on = etList.filter(e => e.on !== false).length;
   v.querySelectorAll('.et-card').forEach(c => c.classList.toggle('off', etList[+c.dataset.i].on === false));
   const t = v.querySelector('#etTot'); if (t) t.textContent = `${on} di ${etList.length} ${etList.length === 1 ? 'etichetta scelta' : 'etichette scelte'}`;
-  const c = v.querySelector('#etCp'); if (c) c.textContent = sel.length ? `· nel PDF ${cp} ${cp === 1 ? 'pagina' : 'pagine'}, in JPEG ${sel.length} ${sel.length === 1 ? 'immagine' : 'immagini'}` : '· nessuna da stampare';
+  const sh = Math.ceil(cp / etGrid().per), pdfTxt = etA4() ? `${sh} ${sh === 1 ? 'foglio' : 'fogli'} A4 con ${cp} ${cp === 1 ? 'etichetta' : 'etichette'}` : `${cp} ${cp === 1 ? 'pagina' : 'pagine'}`;
+  const c = v.querySelector('#etCp'); if (c) c.textContent = sel.length ? `· nel PDF ${pdfTxt}, in JPEG ${sel.length} ${sel.length === 1 ? 'immagine' : 'immagini'}` : '· nessuna da stampare';
   [['#etPdf', cp], ['#etJpg', sel.length]].forEach(([id, n]) => { const b = v.querySelector(id); if (b) { b.disabled = !n; b.querySelector('.et-c').textContent = n ? `(${n})` : ''; } });
 }
 function etPick(all) {   // Tutte / Nessuna
@@ -171,17 +176,20 @@ function renderEtichette(kind) {
   v.innerHTML = `<div class="vwrap">
     <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>${nera ? 'Etichette nere' : 'Etichette campioni'}</h2>
       ${etList.length ? `<button class="btn" id="etJpg" onclick="etJPEG()" title="Un'immagine ${PW} × ${PH} mm (600 dpi) per ogni etichetta scelta, per l'app della stampante"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
-        <button class="btn red" id="etPdf" onclick="etPDF()" title="Una pagina ${PW} × ${PH} mm per ogni copia delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
+        <button class="btn red" id="etPdf" onclick="etPDF()" title="${etA4() ? `Fogli A4 con le etichette ${PW} × ${PH} mm a misura vera, da ritagliare (${etGrid().per} per foglio)` : `Una pagina ${PW} × ${PH} mm per ogni copia delle etichette scelte`}"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
     ${typeof ecModes === 'function' ? ecModes(nera ? 'nere' : 'campioni') : ''}
     ${nera ? `<div class="et-intro">Etichette nere 50 × 20 mm con scritte bianche: in alto l'<b>azienda</b> oppure il <b>logo Emilgroup</b> (solo il simbolo, senza scritta),
       sotto la <b>serie</b> e il <b>colore</b>. I codici sono gli stessi delle etichette dei campioni; serie e colore si correggono sotto l'anteprima
-      (la correzione resta ricordata per quel codice). <b>Crea PDF</b> fa una pagina per etichetta, <b>Scarica JPEG</b> un'immagine per etichetta.</div>
+      (la correzione resta ricordata per quel codice). <b>Crea PDF</b> fa i fogli A4 con le etichette a misura vera da ritagliare (${etGrid().per} per foglio,
+      se sono di più fa altri fogli) oppure una pagina per etichetta per la stampante di etichette; <b>Scarica JPEG</b> un'immagine per etichetta.</div>
     <div class="ec-bar"><span class="ec-seg">In alto <span>${seg('enTop', 'az', 'Azienda', 'az')}${seg('enTop', 'logo', 'Logo Emilgroup', 'az')}</span></span>
-      ${enLogo() ? `<span class="ec-seg">Logo <span>${seg('enLogoCol', 'r', 'Rosso', 'r')}${seg('enLogoCol', 'w', 'Bianco', 'r')}</span></span>` : ''}</div>` : `
+      ${enLogo() ? `<span class="ec-seg">Logo <span>${seg('enLogoCol', 'r', 'Rosso', 'r')}${seg('enLogoCol', 'w', 'Bianco', 'r')}</span></span>` : ''}
+      <span class="ec-seg">PDF <span>${seg('enFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'a4')}${seg('enFmt', 'lab', 'Stampante etichette', 'a4')}</span></span></div>` : `
     <div class="et-intro">Scrivi o incolla i codici dei campioni: ogni etichetta è 40 × 20 mm, con il logo del marchio, il codice, la serie e la descrizione.
       Se serve correggi serie e descrizione (la correzione resta ricordata per quel codice), scegli quali stampare con la casella <b>Stampa</b>
-      (o toccando l'anteprima), poi <b>Crea PDF</b> (una pagina per etichetta)
-      o <b>Scarica JPEG</b> (un'immagine 40 × 20 mm per etichetta, da aprire con l'app della stampante di etichette).</div>`}
+      (o toccando l'anteprima), poi <b>Crea PDF</b> (una pagina per etichetta, oppure i fogli A4 da ritagliare)
+      o <b>Scarica JPEG</b> (un'immagine 40 × 20 mm per etichetta, da aprire con l'app della stampante di etichette).</div>
+    <div class="ec-bar"><span class="ec-seg">PDF <span>${seg('etFmt', 'lab', 'Stampante etichette', 'lab')}${seg('etFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'lab')}</span></span></div>`}
     <div class="et-in"><textarea id="etCodes" placeholder="ENM5  ENMK  ENME…   (anche separati da virgole o uno per riga)"></textarea>
       <button class="btn red" onclick="etAdd()"><svg class="ic"><use href="#i-plus"/></svg> Aggiungi</button></div>
     ${etMissing.length ? `<div class="et-miss">Non trovati nel listino: ${etMissing.map(t => `<b>${esc(t)}</b>`).join(', ')}
@@ -247,21 +255,40 @@ async function etPDF() {
   const list = etSel();
   if (!list.length) return toast('Nessuna etichetta da stampare: scegline almeno una (con almeno una copia)');
   try { await loadPdfLibs(); } catch (e) { return toast('Non riesco a preparare il PDF: controlla la connessione'); }
-  const nera = etK === 'n', [PW, PH] = etDims();
-  const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: [PW, PH], compress: true });
-  let first = true;
-  for (const e of list) {
-    const img = await etImgFor(e), L = nera ? enLayout(e, img) : etLayout(e, img);
-    for (let i = 0; i < e.n; i++) {
-      if (!first) pdf.addPage([PW, PH], 'landscape'); first = false;
-      if (nera) { pdf.setFillColor(17, 17, 17); pdf.rect(0, 0, PW, PH, 'F'); }
-      if (L.logo) pdf.addImage(img, 'PNG', L.logo.x, L.logo.y, L.logo.w, L.logo.h, nera ? 'mark-' + (ui.enLogoCol || 'r') : 'logo-' + e.b);
-      pdf.setTextColor(nera ? 255 : 0, nera ? 255 : 0, nera ? 255 : 0);
-      L.texts.forEach(t => { pdf.setFont('helvetica', t.bold === false ? 'normal' : 'bold'); pdf.setFontSize(t.f); pdf.text(t.t, t.x, t.y, t.cs > 0.005 ? { charSpace: t.cs } : {}); });
+  const nera = etK === 'n', [PW, PH] = etDims(), a4 = etA4(), G = etGrid();
+  const pdf = new window.jspdf.jsPDF(a4 ? { orientation: 'portrait', unit: 'mm', format: 'a4', compress: true } : { orientation: 'landscape', unit: 'mm', format: [PW, PH], compress: true });
+  // un'etichetta con l'angolo in alto a sinistra in (ox, oy)
+  const draw = (e, img, L, ox, oy) => {
+    if (nera) { pdf.setFillColor(17, 17, 17); pdf.rect(ox, oy, PW, PH, 'F'); }
+    if (L.logo) pdf.addImage(img, 'PNG', ox + L.logo.x, oy + L.logo.y, L.logo.w, L.logo.h, nera ? 'mark-' + (ui.enLogoCol || 'r') : 'logo-' + e.b);
+    pdf.setTextColor(nera ? 255 : 0, nera ? 255 : 0, nera ? 255 : 0);
+    L.texts.forEach(t => { pdf.setFont('helvetica', t.bold === false ? 'normal' : 'bold'); pdf.setFontSize(t.f); pdf.text(t.t, ox + t.x, oy + t.y, t.cs > 0.005 ? { charSpace: t.cs } : {}); });
+  };
+  const items = [];
+  for (const e of list) { const img = await etImgFor(e), L = nera ? enLayout(e, img) : etLayout(e, img); for (let i = 0; i < e.n; i++) items.push([e, img, L]); }
+  const tot = items.length;
+  if (!a4) items.forEach(([e, img, L], i) => { if (i) pdf.addPage([PW, PH], 'landscape'); draw(e, img, L, 0, 0); });
+  else {
+    // fogli A4: etichette attaccate (un taglio solo tra due etichette), riga sottile sui bordi da seguire col taglierino o le forbici,
+    // segni di taglio fuori dalla griglia e una riga di controllo lunga 50 mm (la stampa deve essere al 100%)
+    const sheets = Math.ceil(tot / G.per);
+    for (let p = 0; p < sheets; p++) {
+      if (p) pdf.addPage('a4', 'portrait');
+      const its = items.slice(p * G.per, (p + 1) * G.per), rows = Math.ceil(its.length / G.C), cols = Math.min(G.C, its.length);
+      its.forEach(([e, img, L], j) => draw(e, img, L, G.x0 + (j % G.C) * PW, G.y0 + Math.floor(j / G.C) * PH));
+      pdf.setLineWidth(0.1); pdf.setDrawColor(nera ? 150 : 190, nera ? 150 : 190, nera ? 150 : 190);
+      its.forEach((it, j) => pdf.rect(G.x0 + (j % G.C) * PW, G.y0 + Math.floor(j / G.C) * PH, PW, PH, 'S'));
+      pdf.setDrawColor(60, 60, 60);
+      const yb = G.y0 + rows * PH, xr = G.x0 + cols * PW;
+      for (let k = 0; k <= cols; k++) { const x = G.x0 + k * PW; pdf.line(x, G.y0 - 1.5, x, G.y0 - 5); pdf.line(x, yb + 1.5, x, yb + 5); }
+      for (let r = 0; r <= rows; r++) { const y = G.y0 + r * PH; pdf.line(G.x0 - 1.5, y, Math.max(0.5, G.x0 - 4), y); pdf.line(xr + 1.5, y, Math.min(209.5, xr + 4), y); }
+      pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(70, 70, 70);
+      pdf.text(`Etichette ${nera ? 'nere ' : ''}${PW} × ${PH} mm · foglio ${p + 1} di ${sheets} · stampa al 100% («Dimensioni effettive», non «Adatta alla pagina»)`, G.x0, G.y0 - 11);
+      const ry = G.y0 - 7.5; pdf.setLineWidth(0.3); pdf.line(G.x0, ry, G.x0 + 50, ry); pdf.line(G.x0, ry - 1, G.x0, ry + 1); pdf.line(G.x0 + 50, ry - 1, G.x0 + 50, ry + 1);
+      pdf.text('questa riga è lunga 50 mm: misurala per controllare la stampa', G.x0 + 53, ry + 1);
     }
   }
-  const tot = list.reduce((a, e) => a + e.n, 0);
-  schDeliver(pdf, `etichette-${nera ? 'nere-' : ''}${list.length === 1 ? list[0].code : tot + '-campioni'}.pdf`, tot === 1 ? 'Etichetta' : tot + ' etichette');
+  schDeliver(pdf, `etichette-${nera ? 'nere-' : ''}${a4 ? 'A4-' : ''}${list.length === 1 && tot === 1 ? list[0].code : tot + '-campioni'}.pdf`, tot === 1 ? 'Etichetta' : tot + ' etichette');
 }
 /* le immagini JPEG: una per etichetta (le copie si scelgono nell'app della stampante), 944 × 472 pixel = 40 × 20 mm a 600 dpi,
    scritto anche dentro il file (così si apre e si stampa alla misura giusta) */
