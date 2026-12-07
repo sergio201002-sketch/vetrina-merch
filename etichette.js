@@ -38,6 +38,10 @@ body[data-view="etichette"] #viewEtichette { display: block; }
 .et-c:empty { display: none; }
 .et-list.nera canvas { aspect-ratio: 5 / 2; background: #111; border-color: #111; }
 .et-card input[data-f="c"] { text-transform: none; }
+.et-cal { display: inline-flex; align-items: center; gap: 6px; }
+.et-cal input { width: 64px; font: 700 13px var(--font-body); padding: 6px 8px; border: 1px solid #ddd8cf; border-radius: 8px; text-align: center; }
+.et-calk { font-size: 12px; color: var(--mid); }
+.et-calk a { cursor: pointer; text-decoration: underline; color: var(--red); }
 </style>`);
 
 const ET_W = 40, ET_H = 20, ET_X = 3, ET_BRANDS = ['Emilceramica', 'Ergon', 'Provenza', 'Viva'];
@@ -53,7 +57,27 @@ const etDims = () => etK === 'n' ? [EN_W, EN_H] : [ET_W, ET_H];
 /* PDF: foglio A4 da ritagliare (le etichette a misura vera, attaccate, in una griglia centrata: nere 4 × 13, bianche 5 × 13)
    oppure una pagina per etichetta (stampante di etichette). Di serie: nere su A4, bianche alla stampante */
 const etFmtKey = () => etK === 'n' ? 'enFmt' : 'etFmt', etA4 = () => (ui[etFmtKey()] || (etK === 'n' ? 'a4' : 'lab')) === 'a4';
-const etGrid = () => { const [PW, PH] = etDims(), C = Math.floor(200 / PW), R = Math.floor(260 / PH); return { C, R, per: C * R, x0: (210 - C * PW) / 2, y0: (297 - R * PH) / 2 }; };
+/* taratura (ui.etCal): quanto misura, stampata, la riga di controllo di 50 mm. Se la stampa rimpicciolisce il foglio («Adatta alla pagina»,
+   o dal telefono che non stampa al 100%) il foglio A4 si ingrandisce di 50 / misura e le etichette escono della misura giusta.
+   Ingrandito, il foglio va stampato sempre allo stesso modo (che lo rimpicciolisce): ci stanno meno etichette */
+const etCalMM = () => { const m = +ui.etCal; return m >= 40 && m <= 60 ? Math.round(m * 10) / 10 : 50; };
+const etCalK = () => 50 / etCalMM();
+const etGrid = () => {
+  const [PW, PH] = etDims(), k = etCalK(), big = k > 1.002, CW = PW * k, CH = PH * k;
+  const C = Math.floor((big ? 206 : 200) / CW), R = Math.floor((big ? 270 : 260) / CH);   // ingrandito: la stampa lo rimpicciolisce tutto, i margini piccoli non si perdono
+  return { C, R, per: C * R, k, CW, CH, x0: (210 - C * CW) / 2, y0: (297 - R * CH) / 2 };
+};
+function etSetCal(v) {
+  const m = parseFloat(String(v).replace(',', '.'));
+  ui.etCal = m >= 40 && m <= 60 ? Math.round(m * 10) / 10 : 50; saveUI(); renderEtichette();
+  toast(ui.etCal === 50 ? 'Taratura tolta: il foglio esce a misura vera, da stampare al 100%' : `Il foglio A4 si ingrandisce del ${String(Math.round((50 / ui.etCal - 1) * 1000) / 10).replace('.', ',')}%: stampalo come prima`);
+}
+/* riga della taratura sotto la scelta del PDF (solo col foglio A4) */
+const etCalHTML = () => { const m = etCalMM(), k = etCalK();
+  return `<label class="et-cal" title="Stampa un foglio, misura col righello la riga di controllo in alto (deve essere 50 mm) e scrivi qui quanto misura: il PDF si corregge da solo">
+    <span><b>Taratura stampa</b>: la riga di controllo stampata misura</span> <input type="number" step="0.1" min="40" max="60" value="${m}" onchange="etSetCal(this.value)"> mm</label>
+    <span class="et-calk">${Math.abs(k - 1) < 0.002 ? 'foglio a misura vera: stampa al 100% («Dimensioni effettive»)' : `foglio ingrandito del ${String(Math.round((k - 1) * 1000) / 10).replace('.', ',')}% per la tua stampa · <a onclick="etSetCal(50)">togli</a>`}</span>`; };
+
 const enLogo = () => ui.enTop === 'logo';
 function etMark() {
   const red = etImgs._mark || (etImgs._mark = schLoadImg('img/prop_mark.png'));
@@ -184,12 +208,14 @@ function renderEtichette(kind) {
       se sono di più fa altri fogli) oppure una pagina per etichetta per la stampante di etichette; <b>Scarica JPEG</b> un'immagine per etichetta.</div>
     <div class="ec-bar"><span class="ec-seg">In alto <span>${seg('enTop', 'az', 'Azienda', 'az')}${seg('enTop', 'logo', 'Logo Emilgroup', 'az')}</span></span>
       ${enLogo() ? `<span class="ec-seg">Logo <span>${seg('enLogoCol', 'r', 'Rosso', 'r')}${seg('enLogoCol', 'w', 'Bianco', 'r')}</span></span>` : ''}
-      <span class="ec-seg">PDF <span>${seg('enFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'a4')}${seg('enFmt', 'lab', 'Stampante etichette', 'a4')}</span></span></div>` : `
+      <span class="ec-seg">PDF <span>${seg('enFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'a4')}${seg('enFmt', 'lab', 'Stampante etichette', 'a4')}</span></span></div>
+    ${etA4() ? `<div class="ec-bar">${etCalHTML()}</div>` : ''}` : `
     <div class="et-intro">Scrivi o incolla i codici dei campioni: ogni etichetta è 40 × 20 mm, con il logo del marchio, il codice, la serie e la descrizione.
       Se serve correggi serie e descrizione (la correzione resta ricordata per quel codice), scegli quali stampare con la casella <b>Stampa</b>
       (o toccando l'anteprima), poi <b>Crea PDF</b> (una pagina per etichetta, oppure i fogli A4 da ritagliare)
       o <b>Scarica JPEG</b> (un'immagine 40 × 20 mm per etichetta, da aprire con l'app della stampante di etichette).</div>
-    <div class="ec-bar"><span class="ec-seg">PDF <span>${seg('etFmt', 'lab', 'Stampante etichette', 'lab')}${seg('etFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'lab')}</span></span></div>`}
+    <div class="ec-bar"><span class="ec-seg">PDF <span>${seg('etFmt', 'lab', 'Stampante etichette', 'lab')}${seg('etFmt', 'a4', `Foglio A4 (${etGrid().C} × ${etGrid().R})`, 'lab')}</span></span></div>
+    ${etA4() ? `<div class="ec-bar">${etCalHTML()}</div>` : ''}`}
     <div class="et-in"><textarea id="etCodes" placeholder="ENM5  ENMK  ENME…   (anche separati da virgole o uno per riga)"></textarea>
       <button class="btn red" onclick="etAdd()"><svg class="ic"><use href="#i-plus"/></svg> Aggiungi</button></div>
     ${etMissing.length ? `<div class="et-miss">Non trovati nel listino: ${etMissing.map(t => `<b>${esc(t)}</b>`).join(', ')}
@@ -257,12 +283,14 @@ async function etPDF() {
   try { await loadPdfLibs(); } catch (e) { return toast('Non riesco a preparare il PDF: controlla la connessione'); }
   const nera = etK === 'n', [PW, PH] = etDims(), a4 = etA4(), G = etGrid();
   const pdf = new window.jspdf.jsPDF(a4 ? { orientation: 'portrait', unit: 'mm', format: 'a4', compress: true } : { orientation: 'landscape', unit: 'mm', format: [PW, PH], compress: true });
+  if (pdf.viewerPreferences) pdf.viewerPreferences({ PrintScaling: 'None' });   // chi lo legge (Chrome, Acrobat) propone la stampa al 100%
+  const k = a4 ? G.k : 1;   // taratura: tutto più grande di k (solo il foglio A4)
   // un'etichetta con l'angolo in alto a sinistra in (ox, oy)
   const draw = (e, img, L, ox, oy) => {
-    if (nera) { pdf.setFillColor(17, 17, 17); pdf.rect(ox, oy, PW, PH, 'F'); }
-    if (L.logo) pdf.addImage(img, 'PNG', ox + L.logo.x, oy + L.logo.y, L.logo.w, L.logo.h, nera ? 'mark-' + (ui.enLogoCol || 'r') : 'logo-' + e.b);
+    if (nera) { pdf.setFillColor(17, 17, 17); pdf.rect(ox, oy, PW * k, PH * k, 'F'); }
+    if (L.logo) pdf.addImage(img, 'PNG', ox + L.logo.x * k, oy + L.logo.y * k, L.logo.w * k, L.logo.h * k, nera ? 'mark-' + (ui.enLogoCol || 'r') : 'logo-' + e.b);
     pdf.setTextColor(nera ? 255 : 0, nera ? 255 : 0, nera ? 255 : 0);
-    L.texts.forEach(t => { pdf.setFont('helvetica', t.bold === false ? 'normal' : 'bold'); pdf.setFontSize(t.f); pdf.text(t.t, ox + t.x, oy + t.y, t.cs > 0.005 ? { charSpace: t.cs } : {}); });
+    L.texts.forEach(t => { pdf.setFont('helvetica', t.bold === false ? 'normal' : 'bold'); pdf.setFontSize(t.f * k); pdf.text(t.t, ox + t.x * k, oy + t.y * k, t.cs > 0.005 ? { charSpace: t.cs * k } : {}); });
   };
   const items = [];
   for (const e of list) { const img = await etImgFor(e), L = nera ? enLayout(e, img) : etLayout(e, img); for (let i = 0; i < e.n; i++) items.push([e, img, L]); }
@@ -275,17 +303,17 @@ async function etPDF() {
     for (let p = 0; p < sheets; p++) {
       if (p) pdf.addPage('a4', 'portrait');
       const its = items.slice(p * G.per, (p + 1) * G.per), rows = Math.ceil(its.length / G.C), cols = Math.min(G.C, its.length);
-      its.forEach(([e, img, L], j) => draw(e, img, L, G.x0 + (j % G.C) * PW, G.y0 + Math.floor(j / G.C) * PH));
+      its.forEach(([e, img, L], j) => draw(e, img, L, G.x0 + (j % G.C) * G.CW, G.y0 + Math.floor(j / G.C) * G.CH));
       pdf.setLineWidth(0.1); pdf.setDrawColor(nera ? 150 : 190, nera ? 150 : 190, nera ? 150 : 190);
-      its.forEach((it, j) => pdf.rect(G.x0 + (j % G.C) * PW, G.y0 + Math.floor(j / G.C) * PH, PW, PH, 'S'));
+      its.forEach((it, j) => pdf.rect(G.x0 + (j % G.C) * G.CW, G.y0 + Math.floor(j / G.C) * G.CH, G.CW, G.CH, 'S'));
       pdf.setDrawColor(60, 60, 60);
-      const yb = G.y0 + rows * PH, xr = G.x0 + cols * PW;
-      for (let k = 0; k <= cols; k++) { const x = G.x0 + k * PW; pdf.line(x, G.y0 - 1.5, x, G.y0 - 5); pdf.line(x, yb + 1.5, x, yb + 5); }
-      for (let r = 0; r <= rows; r++) { const y = G.y0 + r * PH; pdf.line(G.x0 - 1.5, y, Math.max(0.5, G.x0 - 4), y); pdf.line(xr + 1.5, y, Math.min(209.5, xr + 4), y); }
+      const yb = G.y0 + rows * G.CH, xr = G.x0 + cols * G.CW;
+      for (let c = 0; c <= cols; c++) { const x = G.x0 + c * G.CW; pdf.line(x, G.y0 - 1.5, x, G.y0 - 5); pdf.line(x, yb + 1.5, x, yb + 5); }
+      for (let r = 0; r <= rows; r++) { const y = G.y0 + r * G.CH; pdf.line(G.x0 - 1.5, y, Math.max(0.5, G.x0 - 4), y); pdf.line(xr + 1.5, y, Math.min(209.5, xr + 4), y); }
       pdf.setFont('helvetica', 'normal'); pdf.setFontSize(7.5); pdf.setTextColor(70, 70, 70);
-      pdf.text(`Etichette ${nera ? 'nere ' : ''}${PW} × ${PH} mm · foglio ${p + 1} di ${sheets} · stampa al 100% («Dimensioni effettive», non «Adatta alla pagina»)`, G.x0, G.y0 - 11);
-      const ry = G.y0 - 7.5; pdf.setLineWidth(0.3); pdf.line(G.x0, ry, G.x0 + 50, ry); pdf.line(G.x0, ry - 1, G.x0, ry + 1); pdf.line(G.x0 + 50, ry - 1, G.x0 + 50, ry + 1);
-      pdf.text('questa riga è lunga 50 mm: misurala per controllare la stampa', G.x0 + 53, ry + 1);
+      pdf.text(`Etichette ${nera ? 'nere ' : ''}${PW} × ${PH} mm · foglio ${p + 1} di ${sheets} · ` + (k > 1.002 ? `ingrandito per la tua stampa (taratura ${String(etCalMM()).replace('.', ',')} mm): stampalo come il foglio di prova` : 'stampa al 100% («Dimensioni effettive», non «Adatta alla pagina»)'), G.x0, G.y0 - 11);
+      const ry = G.y0 - 7.5, rl = 50 * k; pdf.setLineWidth(0.3); pdf.line(G.x0, ry, G.x0 + rl, ry); pdf.line(G.x0, ry - 1, G.x0, ry + 1); pdf.line(G.x0 + rl, ry - 1, G.x0 + rl, ry + 1);
+      pdf.text('stampata deve misurare 50 mm: se no scrivi quanto misura in «Taratura stampa»', G.x0 + rl + 3, ry + 1);
     }
   }
   schDeliver(pdf, `etichette-${nera ? 'nere-' : ''}${a4 ? 'A4-' : ''}${list.length === 1 && tot === 1 ? list[0].code : tot + '-campioni'}.pdf`, tot === 1 ? 'Etichetta' : tot + ' etichette');
