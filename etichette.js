@@ -36,6 +36,8 @@ body[data-view="etichette"] #viewEtichette { display: block; }
 .et-card.off canvas { opacity: .32; }
 .et-card.off .et-sel { color: var(--mid); }
 .et-c:empty { display: none; }
+.et-list.nera canvas { aspect-ratio: 5 / 2; background: #111; border-color: #111; }
+.et-card input[data-f="c"] { text-transform: none; }
 </style>`);
 
 const ET_W = 40, ET_H = 20, ET_X = 3, ET_BRANDS = ['Emilceramica', 'Ergon', 'Provenza', 'Viva'];
@@ -43,6 +45,23 @@ const ET_LOGO = { Emilceramica: 'loghi/emilceramica.png', Ergon: 'loghi/ergon.pn
 let etList = (ui.etList || []).map(e => Object.assign({}, e)), etMissing = [];   // etichette da creare: { code, b, s, d, n, src, man }
 const etImgs = {};
 const etLogo = b => etImgs[b] || (etImgs[b] = ET_LOGO[b] ? schLoadImg(ET_LOGO[b]) : Promise.resolve(null));
+/* Etichette nere 50 × 20 (#/etichette/nere): in alto l'azienda (il marchio scritto) oppure solo il simbolo Emilgroup senza scritta
+   (img/prop_mark.png, rosso o bianco), poi la serie in grande e il colore. Testi bianchi su nero. Stesso elenco di codici delle bianche */
+const EN_W = 50, EN_H = 20, EN_X = 3.2;
+let etK = '';   // '' = etichette bianche 40 × 20, 'n' = nere 50 × 20
+const etDims = () => etK === 'n' ? [EN_W, EN_H] : [ET_W, ET_H];
+const enLogo = () => ui.enTop === 'logo';
+function etMark() {
+  const red = etImgs._mark || (etImgs._mark = schLoadImg('img/prop_mark.png'));
+  if (ui.enLogoCol !== 'w') return red;
+  return etImgs._markW || (etImgs._markW = red.then(im => {   // bianco: lo stesso disegno, colorato di bianco
+    if (!im) return null;
+    const c = document.createElement('canvas'), g = c.getContext('2d'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    g.drawImage(im, 0, 0); g.globalCompositeOperation = 'source-in'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); return c;
+  }));
+}
+const etImgFor = e => etK === 'n' ? (enLogo() ? etMark() : Promise.resolve(null)) : etLogo(e.b);
+const etCol = e => e.c != null ? e.c : ((etFind(e.code) || {}).s || {}).c || '';   // etichette messe prima del colore: dal listino
 
 /* descrizione come sulle scatole: formato in mm, colore, finitura abbreviata (Silktech R10 Rett. = SK R) */
 const etMM = z => { const p = parseSize(z); return p ? p.map(v => Math.round(v * 10)).join('X') : String(z || '').toUpperCase(); };
@@ -56,7 +75,7 @@ function etFind(t) {
 }
 function etFrom(code, s) {
   const fin = (s.f || [])[0] || s.v || '', mine = (ui.etTxt || {})[code] || {};
-  return { code, b: s.b, n: 1, s: mine.s || String(s.s || '').toUpperCase(),
+  return { code, b: s.b, n: 1, s: mine.s || String(s.s || '').toUpperCase(), c: mine.c != null ? mine.c : String(s.c || ''),
     d: mine.d || [etMM(s.z), String(s.c || '').toUpperCase(), etFin(fin)].filter(Boolean).join(' '),
     src: [s.c, fmt(String(s.z || '').replace(/\s*tozzetto/i, '')) + (s.toz ? ' tozzetto' : ''), fin].filter(Boolean).join(' · ') };
 }
@@ -101,7 +120,36 @@ function etPaint(cv, e, img, S) {
     let x = t.x * S; for (const ch of t.t) { g.fillText(ch, x, t.y * S); x += g.measureText(ch).width + t.cs * S; }
   });
 }
-const etDraw = (cv, e) => etLogo(e.b).then(img => etPaint(cv, e, img, 14 * (window.devicePixelRatio || 1)));
+/* etichetta nera 50 × 20 in mm: azienda piccola e spaziata (o il simbolo Emilgroup alto 5 mm), serie grande, colore;
+   un testo lungo si stringe (prima la spaziatura, poi il carattere) */
+function enLayout(e, img) {
+  const W = EN_W - 2 * EN_X, out = { texts: [], logo: null };
+  const fit = (t, f, min, bold, cs) => {
+    const tw = (ff, c) => schTextW(t, ff, bold) + c * Math.max(0, t.length - 1);
+    if (tw(f, cs) > W) cs = Math.max(0, (W - schTextW(t, f, bold)) / Math.max(1, t.length - 1));
+    if (tw(f, cs) > W) f = Math.max(min, f * W / schTextW(t, f, bold));
+    return { f, cs };
+  };
+  const b = String(e.b || '').toUpperCase().trim(), s = String(e.s || '').toUpperCase().trim(), c = String(etCol(e) || '').trim();
+  if (img) { const iw = img.naturalWidth || img.width, ih = img.naturalHeight || img.height, h = 5; out.logo = { x: EN_X - 0.4, y: 1.9, w: iw * h / ih, h }; }
+  else if (b) { const g = fit(b, 6.5, 4.5, true, 0.45); out.texts.push({ t: b, x: EN_X, y: 5.6, f: g.f, cs: g.cs, bold: true }); }
+  if (s) { const g = fit(s, 12, 6, true, 0.1); out.texts.push({ t: s, x: EN_X, y: 12.1, f: g.f, cs: g.cs, bold: true }); }
+  if (c) { const g = fit(c, 8.5, 5, false, 0.05); out.texts.push({ t: c, x: EN_X, y: 16.7, f: g.f, cs: g.cs, bold: false }); }
+  return out;
+}
+function enPaint(cv, e, img, S) {
+  const L = enLayout(e, img), g = cv.getContext('2d');
+  cv.width = Math.round(EN_W * S); cv.height = Math.round(EN_H * S);
+  g.fillStyle = '#111'; g.fillRect(0, 0, cv.width, cv.height);
+  if (L.logo) { g.imageSmoothingQuality = 'high'; g.drawImage(img, L.logo.x * S, L.logo.y * S, L.logo.w * S, L.logo.h * S); }
+  g.fillStyle = '#fff'; g.textBaseline = 'alphabetic';
+  L.texts.forEach(t => {
+    g.font = `${t.bold ? 'bold ' : ''}${t.f * 0.3528 * S}px Arial, Helvetica, sans-serif`;
+    let x = t.x * S; for (const ch of t.t) { g.fillText(ch, x, t.y * S); x += g.measureText(ch).width + t.cs * S; }
+  });
+}
+const etDraw = (cv, e) => etImgFor(e).then(img => (etK === 'n' ? enPaint : etPaint)(cv, e, img, 14 * (window.devicePixelRatio || 1)));
+function enSet(k, val) { ui[k] = val; saveUI(); renderEtichette(); }   // nere: in alto azienda / logo, logo rosso / bianco
 /* da stampare: le etichette scelte (casella «Stampa» o tocco sull'anteprima) con almeno una copia */
 const etSel = () => etList.filter(e => e.on !== false && (+e.n || 0) > 0);
 function etSync() {
@@ -116,17 +164,24 @@ function etPick(all) {   // Tutte / Nessuna
   document.querySelectorAll('#viewEtichette input[data-on]').forEach(ck => { ck.checked = all; });
   etSync();
 }
-function renderEtichette() {
-  const v = document.getElementById('viewEtichette');
+function renderEtichette(kind) {
+  if (kind !== undefined) etK = kind;
+  const v = document.getElementById('viewEtichette'), nera = etK === 'n', [PW, PH] = etDims();
+  const seg = (k, val, lbl, def) => `<button class="${(ui[k] || def) === val ? 'on' : ''}" onclick="enSet('${k}', '${val}')">${lbl}</button>`;
   v.innerHTML = `<div class="vwrap">
-    <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>Etichette campioni</h2>
-      ${etList.length ? `<button class="btn" id="etJpg" onclick="etJPEG()" title="Un'immagine 40 × 20 mm (600 dpi) per ogni etichetta scelta, per l'app della stampante"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
-        <button class="btn red" id="etPdf" onclick="etPDF()" title="Una pagina 40 × 20 mm per ogni copia delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
-    ${typeof ecModes === 'function' ? ecModes('campioni') : ''}
+    <div class="vhead"><button class="btn" onclick="go('#/')"><svg class="ic"><use href="#i-left"/></svg> Clienti</button><h2>${nera ? 'Etichette nere' : 'Etichette campioni'}</h2>
+      ${etList.length ? `<button class="btn" id="etJpg" onclick="etJPEG()" title="Un'immagine ${PW} × ${PH} mm (600 dpi) per ogni etichetta scelta, per l'app della stampante"><svg class="ic"><use href="#i-image"/></svg> Scarica JPEG <span class="et-c"></span></button>
+        <button class="btn red" id="etPdf" onclick="etPDF()" title="Una pagina ${PW} × ${PH} mm per ogni copia delle etichette scelte"><svg class="ic"><use href="#i-printer"/></svg> Crea PDF <span class="et-c"></span></button>` : ''}</div>
+    ${typeof ecModes === 'function' ? ecModes(nera ? 'nere' : 'campioni') : ''}
+    ${nera ? `<div class="et-intro">Etichette nere 50 × 20 mm con scritte bianche: in alto l'<b>azienda</b> oppure il <b>logo Emilgroup</b> (solo il simbolo, senza scritta),
+      sotto la <b>serie</b> e il <b>colore</b>. I codici sono gli stessi delle etichette dei campioni; serie e colore si correggono sotto l'anteprima
+      (la correzione resta ricordata per quel codice). <b>Crea PDF</b> fa una pagina per etichetta, <b>Scarica JPEG</b> un'immagine per etichetta.</div>
+    <div class="ec-bar"><span class="ec-seg">In alto <span>${seg('enTop', 'az', 'Azienda', 'az')}${seg('enTop', 'logo', 'Logo Emilgroup', 'az')}</span></span>
+      ${enLogo() ? `<span class="ec-seg">Logo <span>${seg('enLogoCol', 'r', 'Rosso', 'r')}${seg('enLogoCol', 'w', 'Bianco', 'r')}</span></span>` : ''}</div>` : `
     <div class="et-intro">Scrivi o incolla i codici dei campioni: ogni etichetta è 40 × 20 mm, con il logo del marchio, il codice, la serie e la descrizione.
       Se serve correggi serie e descrizione (la correzione resta ricordata per quel codice), scegli quali stampare con la casella <b>Stampa</b>
       (o toccando l'anteprima), poi <b>Crea PDF</b> (una pagina per etichetta)
-      o <b>Scarica JPEG</b> (un'immagine 40 × 20 mm per etichetta, da aprire con l'app della stampante di etichette).</div>
+      o <b>Scarica JPEG</b> (un'immagine 40 × 20 mm per etichetta, da aprire con l'app della stampante di etichette).</div>`}
     <div class="et-in"><textarea id="etCodes" placeholder="ENM5  ENMK  ENME…   (anche separati da virgole o uno per riga)"></textarea>
       <button class="btn red" onclick="etAdd()"><svg class="ic"><use href="#i-plus"/></svg> Aggiungi</button></div>
     ${etMissing.length ? `<div class="et-miss">Non trovati nel listino: ${etMissing.map(t => `<b>${esc(t)}</b>`).join(', ')}
@@ -134,12 +189,12 @@ function renderEtichette() {
     ${etList.length ? `<div class="et-bar"><b id="etTot"></b><span id="etCp"></span>
       <button class="btn" onclick="etPick(true)"><svg class="ic"><use href="#i-select"/></svg> Tutte</button><button class="btn" onclick="etPick(false)"><svg class="ic"><use href="#i-square"/></svg> Nessuna</button>
       <button class="btn" onclick="etClear()"><svg class="ic"><use href="#i-trash"/></svg> Svuota</button></div>` : ''}
-    <div class="et-list">${etList.map((e, i) => `<div class="card et-card${e.man ? ' man' : ''}" data-i="${i}">
+    <div class="et-list${nera ? ' nera' : ''}">${etList.map((e, i) => `<div class="card et-card${e.man ? ' man' : ''}" data-i="${i}">
       <label class="et-sel"><input type="checkbox" data-on${e.on !== false ? ' checked' : ''}> Stampa <span>${esc(e.code || '')}</span></label><canvas title="Tocca per sceglierla o toglierla"></canvas>
-      <label>Marchio<select data-k="b">${ET_BRANDS.concat(ET_BRANDS.includes(e.b) ? [] : [e.b]).map(b => `<option${b === e.b ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
+      <label>${nera ? 'Azienda' : 'Marchio'}<select data-k="b">${ET_BRANDS.concat(ET_BRANDS.includes(e.b) ? [] : [e.b]).map(b => `<option${b === e.b ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>
       ${e.man ? `<label>Codice<input data-f="code" value="${esc(e.code)}"></label>` : ''}
       <label>Serie<input data-f="s" value="${esc(e.s)}"></label>
-      <label>Descrizione<input data-f="d" value="${esc(e.d)}"></label>
+      ${nera ? `<label>Colore<input data-f="c" value="${esc(etCol(e))}"></label>` : `<label>Descrizione<input data-f="d" value="${esc(e.d)}"></label>`}
       <div class="row"><span class="src">${e.man ? 'Scritta a mano' : `<b>${esc(e.code)}</b> · ${esc(e.src || '')}`}</span>
         ${!e.man && (ui.etTxt || {})[e.code] ? `<button class="btn" title="Torna al testo del listino" onclick="etReset(${i})"><svg class="ic"><use href="#i-undo"/></svg></button>` : ''}
         Copie <input type="number" min="0" max="99" data-n value="${+e.n || 0}">
@@ -151,8 +206,8 @@ function renderEtichette() {
     const e = etList[+card.dataset.i], cv = card.querySelector('canvas');
     etDraw(cv, e);
     card.querySelectorAll('input[data-f]').forEach(inp => inp.addEventListener('input', () => {
-      e[inp.dataset.f] = inp.value.toUpperCase();
-      if (!e.man && inp.dataset.f !== 'code') ui.etTxt = Object.assign({}, ui.etTxt, { [e.code]: { s: e.s, d: e.d } });   // ricordata per il codice
+      e[inp.dataset.f] = inp.dataset.f === 'c' ? inp.value : inp.value.toUpperCase();   // il colore resta come lo scrivi
+      if (!e.man && inp.dataset.f !== 'code') ui.etTxt = Object.assign({}, ui.etTxt, { [e.code]: Object.assign({ s: e.s, d: e.d }, e.c != null ? { c: e.c } : {}) });   // ricordata per il codice
       etSave(); etDraw(cv, e);
     }));
     card.querySelector('select').addEventListener('change', ev => { e.b = ev.target.value; etSave(); etDraw(cv, e); });
@@ -192,19 +247,21 @@ async function etPDF() {
   const list = etSel();
   if (!list.length) return toast('Nessuna etichetta da stampare: scegline almeno una (con almeno una copia)');
   try { await loadPdfLibs(); } catch (e) { return toast('Non riesco a preparare il PDF: controlla la connessione'); }
-  const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: [ET_W, ET_H], compress: true });
+  const nera = etK === 'n', [PW, PH] = etDims();
+  const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: [PW, PH], compress: true });
   let first = true;
   for (const e of list) {
-    const img = await etLogo(e.b), L = etLayout(e, img);
+    const img = await etImgFor(e), L = nera ? enLayout(e, img) : etLayout(e, img);
     for (let i = 0; i < e.n; i++) {
-      if (!first) pdf.addPage([ET_W, ET_H], 'landscape'); first = false;
-      if (L.logo) pdf.addImage(img, 'PNG', L.logo.x, L.logo.y, L.logo.w, L.logo.h, 'logo-' + e.b);
-      pdf.setFont('helvetica', 'bold'); pdf.setTextColor(0, 0, 0);
-      L.texts.forEach(t => { pdf.setFontSize(t.f); pdf.text(t.t, t.x, t.y, t.cs > 0.005 ? { charSpace: t.cs } : {}); });
+      if (!first) pdf.addPage([PW, PH], 'landscape'); first = false;
+      if (nera) { pdf.setFillColor(17, 17, 17); pdf.rect(0, 0, PW, PH, 'F'); }
+      if (L.logo) pdf.addImage(img, 'PNG', L.logo.x, L.logo.y, L.logo.w, L.logo.h, nera ? 'mark-' + (ui.enLogoCol || 'r') : 'logo-' + e.b);
+      pdf.setTextColor(nera ? 255 : 0, nera ? 255 : 0, nera ? 255 : 0);
+      L.texts.forEach(t => { pdf.setFont('helvetica', t.bold === false ? 'normal' : 'bold'); pdf.setFontSize(t.f); pdf.text(t.t, t.x, t.y, t.cs > 0.005 ? { charSpace: t.cs } : {}); });
     }
   }
   const tot = list.reduce((a, e) => a + e.n, 0);
-  schDeliver(pdf, `etichette-${list.length === 1 ? list[0].code : tot + '-campioni'}.pdf`, tot === 1 ? 'Etichetta' : tot + ' etichette');
+  schDeliver(pdf, `etichette-${nera ? 'nere-' : ''}${list.length === 1 ? list[0].code : tot + '-campioni'}.pdf`, tot === 1 ? 'Etichetta' : tot + ' etichette');
 }
 /* le immagini JPEG: una per etichetta (le copie si scelgono nell'app della stampante), 944 × 472 pixel = 40 × 20 mm a 600 dpi,
    scritto anche dentro il file (così si apre e si stampa alla misura giusta) */
@@ -214,11 +271,11 @@ async function etJPEG() {
   if (!list.length) return toast('Nessuna etichetta da stampare: scegline almeno una (con almeno una copia)');
   const cv = document.createElement('canvas'), files = [], used = {};
   for (const e of list) {
-    etPaint(cv, e, await etLogo(e.b), ET_DPI / 25.4);
+    (etK === 'n' ? enPaint : etPaint)(cv, e, await etImgFor(e), ET_DPI / 25.4);
     const b = new Uint8Array(await (await new Promise(r => cv.toBlob(r, 'image/jpeg', 0.95))).arrayBuffer());
     // densità nell'intestazione JFIF: unità pollici, 600 × 600
     if (b[2] === 0xFF && b[3] === 0xE0 && String.fromCharCode(...b.slice(6, 11)) === 'JFIF\0') { b[13] = 1; b[14] = ET_DPI >> 8; b[15] = ET_DPI & 255; b[16] = ET_DPI >> 8; b[17] = ET_DPI & 255; }
-    const base = `etichetta-${String(e.code || 'senza-codice').replace(/[^\w-]+/g, '')}`, k = used[base] = (used[base] || 0) + 1;
+    const base = `etichetta-${etK === 'n' ? 'nera-' : ''}${String(e.code || 'senza-codice').replace(/[^\w-]+/g, '')}`, k = used[base] = (used[base] || 0) + 1;
     files.push(new File([b], base + (k > 1 ? '-' + k : '') + '.jpg', { type: 'image/jpeg' }));
   }
   cv.width = cv.height = 0;

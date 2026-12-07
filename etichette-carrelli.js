@@ -208,6 +208,7 @@ const ecDraw = (cv, cart) => ecPaint(cv, ecLayout(cart, ecTheme()), 14 * (window
 
 /* scelta tra le etichette dei campioni e quelle dei carrelli (in cima alla sezione Etichette) */
 const ecModes = cur => `<div class="ec-modes"><button class="${cur === 'campioni' ? 'on' : ''}" onclick="go('#/etichette')">Campioni 40 × 20</button>` +
+  `<button class="${cur === 'nere' ? 'on' : ''}" onclick="go('#/etichette/nere')">Nere 50 × 20</button>` +
   `<button class="${cur === 'carrelli' ? 'on' : ''}" onclick="go('#/etichette/carrelli')">Carrelli girevoli 40 × 30</button></div>`;
 const ecAll = () => ecComps(ecCtx).flatMap(ecCarts);
 const ecSel = () => ecAll().filter(x => !ecOff.has(x.id));
