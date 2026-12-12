@@ -366,7 +366,8 @@ function plBlocked(x, z, J) {
   }
   for (const c of room.plan.cols) if (c.round ? Math.hypot(x - c.x, z - c.z) < c.w / 2 + R : Math.abs(x - c.x) < c.w / 2 + R && Math.abs(z - c.z) < c.d / 2 + R) return true;
   for (const s of room.plan.stairs) { const l = plLocal(s, x, z); if (Math.abs(l.x) < s.w / 2 + R && Math.abs(l.z) < s.l / 2 + R) return true; }
-  for (const it of room.items) { if (elevY(it) > 60 || !roomModels[it.id]) continue; const e = extOf(it); if (Math.abs(x - it.x) < e.hx + R && Math.abs(z - it.z) < e.hz + R) return true; }
+  // nei box in posa si entra (niente ostacolo)
+  for (const it of room.items) { if (elevY(it) > 60 || !roomModels[it.id] || (DISP[it.disp] && DISP[it.disp].mode === 'box')) continue; const e = extOf(it); if (Math.abs(x - it.x) < e.hx + R && Math.abs(z - it.z) < e.hz + R) return true; }
   return false;
 }
 function plWalkMove(fwd, side) {
@@ -666,9 +667,10 @@ function plStaticSVG(W, H) {
   room.items.slice().sort((a, b) => elevY(a) - elevY(b)).forEach(it => {
     const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = comps[it.comp], d = DISP[it.disp], sel = it.id === roomSel, up = elevY(it) > 1;
     const name = (c ? c.name : d ? d.name : '').slice(0, 40), fs = Math.min(m.P * 0.5, m.L / (0.62 * Math.max(3, name.length))), tri = Math.min(8, m.L / 4);
-    g += `<g transform="translate(${it.x} ${it.z}) rotate(${-(it.rot || 0)})"><rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" rx="1.5" fill="${up ? '#6c6c72' : '#2a2a2d'}"${sel ? ` stroke="#c0102a" stroke-width="3" ${plNS}` : ''}/>
-      <path d="M${-tri} ${m.P / 2}L0 ${m.P / 2 + tri}L${tri} ${m.P / 2}Z" fill="#c0102a"/>
-      ${fs * s >= 6 ? `<text x="0" y="0" font-size="${fs.toFixed(1)}" fill="#fff" text-anchor="middle" dominant-baseline="central" font-weight="700">${esc(name)}</text>` : ''}</g>`;
+    const body = d && d.mode === 'box' && c ? plBoxSVG(c, m, sel, name, s)
+      : `<rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" rx="1.5" fill="${up ? '#6c6c72' : '#2a2a2d'}"${sel ? ` stroke="#c0102a" stroke-width="3" ${plNS}` : ''}/>
+      ${fs * s >= 6 ? `<text x="0" y="0" font-size="${fs.toFixed(1)}" fill="#fff" text-anchor="middle" dominant-baseline="central" font-weight="700">${esc(name)}</text>` : ''}`;
+    g += `<g transform="translate(${it.x} ${it.z}) rotate(${-(it.rot || 0)})">${body}<path d="M${-tri} ${m.P / 2}L0 ${m.P / 2 + tri}L${tri} ${m.P / 2}Z" fill="#c0102a"/></g>`;
   });
   // scritte
   P.texts.forEach(t => {
@@ -686,6 +688,23 @@ function plStaticSVG(W, H) {
       <text transform="translate(${plPt(mid)}) rotate(${ang.toFixed(2)})" font-size="${(11 * px).toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="#4d4a43" font-weight="700" stroke="#fbfbf9" stroke-width="${(4 * px).toFixed(2)}" paint-order="stroke">${plFmt(L)}</text>`;
   });
   return `<g transform="translate(${ox.toFixed(2)} ${oy.toFixed(2)}) scale(${s.toFixed(5)})">${g}</g>`;
+}
+/* box in posa nella pianta: il pavimento del colore della mattonella, le pareti del box (fondo e lati) e il nome;
+   stesse misure del modello 3D in sala (boxModel, origine al centro dell'ingombro) */
+function plBoxSVG(c, m, sel, name, s) {
+  const was = LITE3D; let b, Pm; LITE3D = true;
+  try { b = boxOf(c); Pm = boxDeep(c, b); } finally { LITE3D = was; }
+  const t = BOX_T, wl = boxHas(c, 2), wr = boxHas(c, 3), x0 = wl ? -t : 0, x1 = b.L + (wr ? t : 0), cx = (x0 + x1) / 2, cz = (Pm - t) / 2;
+  const X = x => (x - cx).toFixed(1), Z = z => (z - cz).toFixed(1), tint = i => { const sm = SAMPLE[c.slots[i]], tt = sm && backTint(sm); return tt ? `rgb(${tt})` : null; };
+  const wc = sel ? '#c0102a' : '#4a4a50', fs = Math.min(b.P * 0.22, b.L / (0.62 * Math.max(3, name.length)));
+  let h = `<rect x="${X(0)}" y="${Z(0)}" width="${b.L}" height="${b.P}" fill="${tint(1) || '#ebe7df'}"/>`;
+  if (boxHas(c, 0)) h += `<rect x="${X(0)}" y="${Z(0)}" width="${b.L}" height="${Math.min(5, b.P / 12)}" fill="${tint(0) || '#bdb8ae'}"/>`;   // la posa sulla parete di fondo
+  h += `<rect x="${X(x0)}" y="${(Pm - t) / -2 - t}" width="${x1 - x0}" height="${t}" fill="${wc}"/>`;
+  if (wl) h += `<rect x="${X(-t)}" y="${Z(0)}" width="${t}" height="${b.P2}" fill="${wc}"/>`;
+  if (wr) h += `<rect x="${X(b.L)}" y="${Z(0)}" width="${t}" height="${b.P3}" fill="${wc}"/>`;
+  if (sel) h += `<rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" fill="none" stroke="#c0102a" stroke-width="2" stroke-dasharray="6 4" ${plNS}/>`;
+  if (fs * s >= 6) h += `<text x="${X(b.L / 2)}" y="${Z(b.P / 2)}" font-size="${fs.toFixed(1)}" fill="#2c2b28" text-anchor="middle" dominant-baseline="central" font-weight="800" stroke="rgba(255,255,255,.75)" stroke-width="${(3 / s).toFixed(2)}" paint-order="stroke">${esc(name)}</text>`;
+  return h;
 }
 function plDoorSVG(w, g, d) {
   const a = Math.max(0, d.c - d.w / 2), b = Math.min(g.L, d.c + d.w / 2), t = w.t, sel = PLS.sel && PLS.sel.k === 'door' && PLS.sel.id === d.id;

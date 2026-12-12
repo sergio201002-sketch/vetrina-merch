@@ -381,6 +381,8 @@ function openRoom(id, mode) {
 
       <div class="sec"><h4 id="roomItemsTitle">Espositori nella stanza</h4><div class="addlist layers" id="roomItemList"></div></div>
       <div class="sec"><h4>Altri espositori del cliente</h4><div class="addlist" id="roomAddList"></div></div>
+      <div class="sec"><h4>Box in posa</h4><div class="addlist" id="roomBoxList"></div>
+        <button class="btn" onclick="roomNewBox()" style="width:100%;margin-top:6px" title="Un box nuovo per il cliente: si mette nella stanza e si apre per scegliere materiali e posa"><svg class="ic"><use href="#i-plus"/></svg> Nuovo box</button></div>
       <div class="sec"><h4>Distinta</h4>
         <div style="font-size:12px;color:var(--mid);margin-bottom:6px">Codici d'ordine di tutti gli espositori della stanza (inferiore / superiore e SX / DX in base a come li hai montati).</div>
         <button class="btn" onclick="copyDistinta()" style="width:100%"><svg class="ic"><use href="#i-clipboard"/></svg> Copia distinta</button></div>
@@ -598,7 +600,7 @@ function renderRoomSide() {
     document.getElementById('roomItemList').innerHTML = items.length ? items.map(it => {
       const c = comps[it.comp], d = DISP[it.disp];
       return `<button onclick="exploreItem('${it.id}')"><img src="${d ? d.img : ''}" alt="">
-        <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))}${d && d.slots ? ' · ' + (c ? filledOf(c) : 0) + ' campioni' : ''}</span></span></button>`;
+        <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))}${d && d.slots ? ' · ' + (c ? filledOf(c) : 0) + (d.mode === 'box' ? ' superfici' : ' campioni') : ''}</span></span></button>`;
     }).join('') : `<div style="font-size:12px;color:var(--mid)">La sala mostra è vuota: premi "Modifica disposizione" per mettere gli espositori.</div>`;
     return;
   }
@@ -609,7 +611,7 @@ function renderRoomSide() {
     const y = elevY(sel), shelf = d.mode === 'shelf';
     box.innerHTML = `<h4>Espositore selezionato</h4>
       <div class="t">${esc(c ? c.name : d.name)}</div>
-      <div class="s">${esc(itemLabel(sel))} · cod. <b>${esc(itemCode(sel))}</b><br>${Math.round(m.L)}×${Math.round(m.P)} cm${d.slots ? (c ? ` · ${filledOf(c)} campioni` : ' · <span style="color:var(--red)">senza campioni</span>') : ''}
+      <div class="s">${esc(itemLabel(sel))}${itemCode(sel) ? ` · cod. <b>${esc(itemCode(sel))}</b>` : ''}<br>${Math.round(m.L)}×${Math.round(m.P)} cm${d.slots ? (c ? ` · ${filledOf(c)} ${d.mode === 'box' ? 'superfici' : 'campioni'}` : ' · <span style="color:var(--red)">senza campioni</span>') : ''}
         ${isSystem(sel) ? `<br>${isUpper(sel) ? '<svg class="ic"><use href="#i-cup"/></svg> agganciato sopra un altro mobile (' + y + ' cm da terra)' : 'a terra'}` : ''}</div>
       ${shelf ? `<div class="row"><b>Altezza da terra</b> <input type="number" step="5" min="10" max="${room.h - 20}" value="${y}" onchange="setItemY(this.value)"> cm
         <button class="btn" onclick="nudgeY(5)"><svg class="ic"><use href="#i-cup"/></svg></button><button class="btn" onclick="nudgeY(-5)"><svg class="ic"><use href="#i-cdown"/></svg></button></div>` : ''}
@@ -627,7 +629,7 @@ function renderRoomSide() {
         <button class="btn ${sel.free ? 'dark' : ''}" onclick="setFree(true)" title="Si può mettere in qualsiasi punto della stanza, anche in mezzo"><svg class="ic"><use href="#i-move"/></svg> Staccato dal muro</button></div>`}
       <div class="btns"><button class="btn" onclick="toWall()" title="${room.plan ? 'Lo appoggia al muro più vicino, girato verso il negozio' : 'Lo appoggia al muro di fondo, girato verso la stanza'}"><svg class="ic"><use href="#i-towall"/></svg> Al muro</button>
         <button class="btn" onclick="dupItem()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button><button class="btn" onclick="removeItem()"><svg class="ic"><use href="#i-trash"/></svg> Togli</button></div>
-      ${d.slots ? `<div class="btns"><button class="btn dark" onclick="editItem()" style="flex:1"><svg class="ic"><use href="#i-pencil"/></svg> Apri e modifica i campioni</button></div>` : ''}
+      ${d.slots ? `<div class="btns"><button class="btn dark" onclick="editItem()" style="flex:1"><svg class="ic"><use href="#i-pencil"/></svg> ${d.mode === 'box' ? 'Apri il box: materiali e posa' : 'Apri e modifica i campioni'}</button></div>` : ''}
       <div class="row" style="margin-top:4px">X <input type="number" step="5" value="${sel.x}" onchange="setItemPos('x', this.value)"> cm
         ${room.plan ? `· Y <input type="number" step="5" value="${Math.round(sel.z)}" onchange="setItemPos('z', this.value)"> cm` : sel.free ? `· dal muro <input type="number" step="5" value="${Math.round(sel.z - m.P / 2)}" onchange="setItemPos('z', +this.value + ${m.P / 2})"> cm` : '<span style="color:var(--mid)">· a filo muro</span>'}</div>`;
   }
@@ -638,14 +640,31 @@ function renderRoomSide() {
     const c = comps[it.comp], d = DISP[it.disp], y = elevY(it);
     const where = isUpper(it) ? '<svg class="ic"><use href="#i-cup"/></svg> sopra' : y > 0 ? `h ${y} cm` : 'a terra';
     return `<button class="${it.id === roomSel ? 'sel' : ''}" onclick="selectItem('${it.id}')"><img src="${d ? d.img : ''}" alt="">
-      <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))} · ${esc(itemCode(it))} · ${where}${d && d.slots && c ? ' · ' + filledOf(c) + ' campioni' : ''}</span></span></button>`;
+      <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))}${itemCode(it) ? ' · ' + esc(itemCode(it)) : ''} · ${where}${d && d.slots && c ? ' · ' + filledOf(c) + (d.mode === 'box' ? ' superfici' : ' campioni') : ''}</span></span></button>`;
   }).join('') : `<div style="font-size:12px;color:var(--mid)">La stanza è vuota: metti un espositore del cliente o uno dal catalogo.</div>`;
   const inRoom = new Set(room.items.map(i => i.comp));
-  const cc = visibleComps(room.client).filter(c => !inRoom.has(c.id));
+  const cc = visibleComps(room.client).filter(c => !inRoom.has(c.id) && DISP[c.disp].mode !== 'box');   // i box hanno la loro lista
   document.getElementById('roomAddList').innerHTML = cc.length ? cc.map(c => `<div class="addrow"><img src="${DISP[c.disp].img}" alt="">
       <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${filledOf(c)} campioni</span></span>
       <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`).join('')
     : `<div style="font-size:12px;color:var(--mid)">Tutti gli espositori del cliente sono già nella stanza.</div>`;
+  // box in posa: quelli del cliente e quelli senza cliente (sezione Box), che non sono già nella stanza
+  const bl = typeof bxAll === 'function' ? bxAll().filter(c => !inRoom.has(c.id) && (c.client === room.client || !clients[c.client]))
+    .sort((a, b) => (b.client === room.client) - (a.client === room.client) || (b.upd || 0) - (a.upd || 0)) : [];
+  document.getElementById('roomBoxList').innerHTML = bl.length ? bl.map(c => { const s = SAMPLE[c.slots[0]] || SAMPLE[c.slots.find(k => SAMPLE[k])], b = boxOf(c);
+    return `<div class="addrow"><i style="width:34px;height:34px;flex:none;border-radius:4px;background:#e7e3db center/cover;${s ? swatchStyle(s) : ''}"></i>
+      <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${c.client === room.client ? 'del cliente' : 'senza cliente'} · ${b.L}×${b.P} cm · ${filledOf(c)} superfici</span></span>
+      <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`; }).join('')
+    : `<div style="font-size:12px;color:var(--mid)">Nessun altro box: fanne uno nuovo qui sotto o nella sezione Box.</div>`;
+}
+/* box nuovo del cliente: va nella stanza e si apre l'editor del box (tornando poi qui) */
+function roomNewBox() {
+  const prev = ui.client; ui.client = room.client;
+  const c = makeComp(DISP.BOX, 'Box ' + (clientComps(room.client).filter(x => x.disp === 'BOX').length + 1)); c.explicit = true;
+  ui.client = prev; saveComps();
+  addCompItem(c.id);
+  if (typeof bxfEdit === 'function') bxfEdit(false, true);
+  openComp(c.id, '#/ambiente/' + room.id);
 }
 /* ── Sala mostra: il campione si apre dentro la stanza (carrello che esce, tozzetto, cassetto, lastra) ── */
 function exploreItem(id) { openSample(id, null); }
@@ -948,6 +967,7 @@ function editItem() {
     const prev = ui.client; ui.client = room.client; const c = makeComp(DISP[it.disp], DISP[it.disp].name); c.explicit = true; ui.client = prev;
     it.comp = c.id; saveComps(); saveRoom();
   }
+  if (DISP[it.disp].mode === 'box' && typeof bxfEdit === 'function') { document.body.classList.remove('bxpick'); bxfEdit(false, true); }   // come dalla sezione Box
   openComp(it.comp, '#/ambiente/' + room.id);
 }
 document.addEventListener('keydown', e => {
