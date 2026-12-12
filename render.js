@@ -107,6 +107,7 @@ async function renderRealistic() {
     const cs = getComputedStyle(el);
     const ri = el.closest('.ritem');   // (col 3D veloce la stanza CSS è invisibile: contano solo gli espositori nascosti apposta)
     if ((ri && ri.style.visibility === 'hidden') || cs.display === 'none' || !el.getClientRects().length) continue;
+    const wl = el.closest('[data-wall]'); if (wl && wl.style.visibility === 'hidden') continue;   // pianta del negozio: muri tagliati in questa vista
     const bi = cs.backgroundImage;
     let url = (bi.match(/url\("?([^")]+)"?\)/) || [])[1];
     if (url && /\/foto\/sala\//.test(url)) { const rel = url.slice(url.indexOf('foto/sala/')), big = roomBig[rel]; if (big) url = new URL(big, location.href).href; }   // nel render: foto grandi
@@ -160,9 +161,11 @@ async function renderRealistic() {
   quad([[X0, 0, 0], [X1, 0, 0], [X1, 0, Z1], [X0, 0, Z1]], new T.MeshStandardMaterial({ map: ft, color: 0xffffff, roughness: 0.12, metalness: 0, envMapIntensity: 0.75, side: T.DoubleSide }),
     [X0 / 60, 0, X1 / 60, 0, X1 / 60, Z1 / 60, X0 / 60, Z1 / 60]);
   const wallM = new T.MeshStandardMaterial({ color: new T.Color(0xf4f3f1).convertSRGBToLinear(), roughness: 0.95, envMapIntensity: 0.3, side: T.DoubleSide });
-  quad([[X0, 0, 0], [X1, 0, 0], [X1, -CH, 0], [X0, -CH, 0]], wallM);
-  if (room.wallL) quad([[0, 0, 0], [0, 0, Z1], [0, -CH, Z1], [0, -CH, 0]], wallM);
-  if (room.wallR) quad([[rw, 0, 0], [rw, 0, Z1], [rw, -CH, Z1], [rw, -CH, 0]], wallM);
+  if (!room.plan) {                                    // nella pianta del negozio i muri veri sono già nella scena
+    quad([[X0, 0, 0], [X1, 0, 0], [X1, -CH, 0], [X0, -CH, 0]], wallM);
+    if (room.wallL) quad([[0, 0, 0], [0, 0, Z1], [0, -CH, Z1], [0, -CH, 0]], wallM);
+    if (room.wallR) quad([[rw, 0, 0], [rw, 0, Z1], [rw, -CH, Z1], [rw, -CH, 0]], wallM);
+  }
   // luci
   scene.add(new T.HemisphereLight(0xffffff, 0xa9a59d, 0.35));
   // faretti a soffitto in fila davanti agli espositori: luce dall'alto, ombre morbide sotto e dietro

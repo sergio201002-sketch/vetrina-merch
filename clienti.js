@@ -435,6 +435,7 @@ function showroomHTML(cid) {
       <div style="font-size:14px;color:var(--mid);margin-bottom:14px">Ricrea lo showroom vero del cliente con i suoi espositori e i suoi campioni: poi potrai entrarci,
         cliccare un espositore e aprirlo (sfogliare i girevoli, aprire i cassetti, tirare fuori i tozzetti).</div>
       <button class="btn red" onclick="createShowroom('${cid}')"><svg class="ic"><use href="#i-plus"/></svg> Crea la sala mostra</button>
+      <button class="btn dark" onclick="planNew('${cid}', true)" title="Disegna il negozio vero (muri, colonne, scale, porte) con le misure"><svg class="ic"><use href="#i-ruler"/></svg> Dalla pianta del negozio</button>
       ${others.length ? `<div style="margin-top:16px;font-size:13px;color:var(--mid)">Oppure usa un'ambientazione che hai già:
         ${others.map(o => `<button class="btn" style="margin:4px 4px 0 0" onclick="useAsShowroom('${cid}','${o.id}')">${esc(o.name)}</button>`).join('')}</div>` : ''}
     </div>`;
@@ -448,9 +449,10 @@ function showroomHTML(cid) {
       <button class="btn red" style="font-size:14px;padding:10px 16px" onclick="go('#/salamostra/${cid}')"><svg class="ic"><use href="#i-play"/></svg> Entra nella sala mostra</button>
       <button class="btn dark" style="font-size:14px;padding:10px 16px" onclick="go('#/g2/${cid}')"><svg class="ic"><use href="#i-sparkles"/></svg> Galleria+</button>
       <button class="btn" onclick="addShowRoom('${cid}')"><svg class="ic"><use href="#i-plus"/></svg> Aggiungi una stanza</button>
+      <button class="btn" onclick="planNew('${cid}', true)" title="Una stanza disegnata come la pianta vera del negozio"><svg class="ic"><use href="#i-ruler"/></svg> Aggiungi la pianta del negozio</button>
       <button class="btn" onclick="pasteShowroom('${cid}')" title="Incolla un elenco di codici e scegli in quali espositori della sala mostra metterli"><svg class="ic"><use href="#i-paste"/></svg> Incolla codici</button></div>
     <div class="roomlist">${rooms.map(r => `<div class="roomrow">
-      <div class="info"><b>${esc(r.name)}</b><div class="meta">${r.items.length} espositori · ${fill(r)} campioni · ${r.w}×${r.d} cm</div></div>
+      <div class="info"><b>${esc(r.name)}</b><div class="meta">${r.items.length} espositori · ${fill(r)} campioni · ${r.plan ? 'pianta ' + plFmt(r.w / 100) + ' × ' + plFmt(r.d / 100) + ' m' : r.w + '×' + r.d + ' cm'}</div></div>
       <button class="btn dark" onclick="go('#/salamostra/${cid}/${r.id}')"><svg class="ic"><use href="#i-play"/></svg> Entra</button>
       <button class="btn" onclick="go('#/ambiente/${r.id}')"><svg class="ic"><use href="#i-pencil"/></svg> Modifica</button>
       ${rooms.length > 1 ? `<button class="btn" title="Elimina questa stanza" onclick="delShowRoom('${r.id}')"><svg class="ic"><use href="#i-trash"/></svg></button>` : ''}</div>`).join('')}</div>
@@ -490,14 +492,16 @@ function useAsShowroom(cid, sid) {
 /* ── Ambientazioni del cliente ── */
 function scenesHTML(cid, sc) {
   return `<div class="vhead"><h2 style="font-size:17px">Ambientazioni</h2>
-      <button class="btn red" onclick="newScene('${cid}')"><svg class="ic"><use href="#i-plus"/></svg> Nuova ambientazione</button></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><button class="btn dark" onclick="planNew('${cid}')" title="Muri, pareti, colonne, scale, porte e finestre con le misure, poi il 3D e la camminata"><svg class="ic"><use href="#i-ruler"/></svg> Pianta del negozio</button>
+      <button class="btn red" onclick="newScene('${cid}')"><svg class="ic"><use href="#i-plus"/></svg> Nuova ambientazione</button></div></div>
     ${sc.length ? `<div class="cgrid">${sc.map(s => `<div class="card ccard" onclick="go('#/ambiente/${s.id}')">
-        <h3>${esc(s.name)}</h3><div class="sub">Stanza ${s.w}×${s.d} cm · aggiornata ${dateIt(s.upd)}</div>
+        <h3>${esc(s.name)}</h3><div class="sub">${s.plan ? `Pianta negozio ${plFmt(s.w / 100)} × ${plFmt(s.d / 100)} m` : `Stanza ${s.w}×${s.d} cm`} · aggiornata ${dateIt(s.upd)}</div>
         <div class="stats"><div><b>${s.items.length}</b>espositori</div></div>
         <div style="display:flex;gap:6px" onclick="event.stopPropagation()">
           <button class="btn" onclick="dupScene('${s.id}')"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>
           <button class="btn" onclick="delScene('${s.id}')"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>`).join('')}</div>`
-      : `<div class="card empty-note">Crea un'ambientazione: una stanza con muro bianco e pavimento dove sistemare gli espositori per mostrare al cliente come verrà lo showroom.</div>`}`;
+      : `<div class="card empty-note">Crea un'ambientazione: una stanza con muro bianco e pavimento dove sistemare gli espositori per mostrare al cliente come verrà lo showroom.
+        Con <b>Pianta del negozio</b> disegni il negozio vero (muri, colonne, scale, porte) con le misure e ci cammini dentro.</div>`}`;
 }
 function newScene(cid) {
   const n = clientScenes(cid).length + 1;

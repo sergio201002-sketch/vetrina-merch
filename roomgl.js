@@ -163,7 +163,7 @@ const RoomGL = {
   updateVisibility() {
     for (const mesh of this.meshes) {
       const u = mesh.userData;
-      mesh.visible = !(u.item && u.item.style.visibility === 'hidden') && !(u.wall && u.wall.style.display === 'none');
+      mesh.visible = !(u.item && u.item.style.visibility === 'hidden') && !(u.wall && (u.wall.style.display === 'none' || u.wall.style.visibility === 'hidden'));   // muri della pianta tagliati: visibility
     }
   },
   updateCamera() {

@@ -259,6 +259,7 @@ function snapItem(it, skip) {
     if (base) { it.x = base.x; it.z = base.z; it.y = top; return 'sopra'; }
     it.y = 0;
   }
+  if (room.plan) return planSnapItem(it, skip);     // pianta del negozio: al muro più vicino, ai vicini, negli angoli
   // a filo muro: teche/mobili del sistema e mensole attaccati, gli altri espositori a 1 cm.
   // "Staccato dal muro" (it.free): resta dove lo metti nella stanza, dentro i muri
   const wg = wallGap(it);
@@ -320,11 +321,13 @@ const ROOM_VIEWS = { front: { yaw: 0, tilt: 8 }, persp: { yaw: -24, tilt: 14 }, 
 /* mode 'edit' = editor (pianta, comandi); 'show' = sala mostra: solo da guardare, clic su un espositore = lo apre */
 let roomMode = 'edit', showSel = null;            // showSel = { item, slot }: campione aperto in sala mostra
 function openRoom(id, mode) {
-  room = scenes[id]; roomSel = null; roomModels = {}; roomMode = mode || 'edit'; showSel = null; cam.focus = null;
+  room = scenes[id]; roomSel = null; roomModels = {}; roomMode = mode || 'edit'; showSel = null; cam.focus = null; cam.walk = null;
   if (ui.client !== room.client) { ui.client = room.client; saveUI(); }
   const v = document.getElementById('viewRoom');
   const clName = esc(clients[room.client] ? clients[room.client].name : 'Cliente');
-  v.classList.remove('present');
+  v.classList.remove('present', 'planroom', 'pl-big', 'pl-3d');
+  // pianta del negozio (pianta.js): camminata e muri bassi
+  const planBtns = room.plan ? `<button class="rWalk" onclick="event.stopPropagation(); planWalk()" title="Entra nel negozio e cammina all'altezza degli occhi"><svg class="ic"><use href="#i-play"/></svg> Cammina</button><button class="rLow ${ui.planLow ? 'on' : ''}" onclick="event.stopPropagation(); planLowToggle()" title="Tutti i muri tagliati bassi, per vedere dentro da ogni lato">Muri bassi</button>` : '';
   if (roomMode === 'show') {
     v.innerHTML = `
     <aside class="room-side">
@@ -344,7 +347,7 @@ function openRoom(id, mode) {
         <div class="room-scene" id="roomScene"></div>
         ${showRooms(room.client).length > 1 ? `<div class="roomtabs float">${showRooms(room.client).map(r => `<button class="${r.id === room.id ? 'on' : ''}" onclick="event.stopPropagation(); go('#/salamostra/${room.client}/${r.id}')">${esc(r.name)}</button>`).join('')}</div>` : ''}
         <div class="camctl">
-          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button>
+          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button>${room.plan ? `<button data-v="top">Dall'alto</button>` : ''}${planBtns}
           <button id="rZoom" class="${ui.roomZoom ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomZoom()" title="Campione aperto: dritto di fronte e da vicino"><svg class="ic"><use href="#i-zoom"/></svg> Zoom</button>
           <button class="rGL ${ui.roomGL !== false ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomGL()" title="Motore 3D veloce (scheda grafica): fluido e nitido. Spento: la sala mostra di prima"><svg class="ic"><use href="#i-zap"/></svg> 3D</button>
           <button class="rHD ${roomHD() ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomHD()" title="Acceso: piastrelle in alta definizione · Spento: tutto più leggero e fluido">HD</button>
@@ -353,9 +356,10 @@ function openRoom(id, mode) {
         <div class="showcard" id="showCard" hidden></div>
       </div>
     </div>`;
-    v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); Object.assign(cam, ROOM_VIEWS[b.dataset.v]); cam.zoom = 1; applyCam(true); });
+    v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; applyCam(true); });
     document.getElementById('rPresent').onclick = ev => { ev.stopPropagation(); v.classList.toggle('present'); ev.target.classList.toggle('on'); requestAnimationFrame(() => applyCam()); };
     bindOrbit(document.getElementById('room3d'));
+    if (room.plan) planOpen();
     renderRoom();
     return;
   }
@@ -364,7 +368,7 @@ function openRoom(id, mode) {
       <div class="sec" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
         <button class="btn" onclick="go('#/cliente/${room.client}')"><svg class="ic"><use href="#i-left"/></svg>${clName}</button>
         ${room.showroom ? `<button class="btn red" onclick="go('#/salamostra/${room.client}/${room.id}')"><svg class="ic"><use href="#i-play"/></svg> Vedi sala mostra</button>` : ''}</div>
-      <div class="sec"><h4>${room.showroom ? 'Sala mostra (disposizione reale)' : 'Ambientazione'}</h4>
+      ${room.plan ? planSideHTML() : `<div class="sec"><h4>${room.showroom ? 'Sala mostra (disposizione reale)' : 'Ambientazione'}</h4>
         <input class="search" id="roomName" value="${esc(room.name)}">
         <div class="row" style="margin-top:10px">Larghezza <input type="number" id="rW" min="200" max="2000" step="10" value="${room.w}"> cm</div>
         <div class="row">Profondità <input type="number" id="rD" min="200" max="2000" step="10" value="${room.d}"> cm</div>
@@ -372,7 +376,7 @@ function openRoom(id, mode) {
         <div class="row"><label><input type="checkbox" id="rWL" ${room.wallL ? 'checked' : ''}> Parete sinistra</label>
           <label><input type="checkbox" id="rWR" ${room.wallR ? 'checked' : ''}> Parete destra</label></div>
         <div class="row"><label><input type="checkbox" id="rG" ${room.grid !== false ? 'checked' : ''}> Griglia 50 cm sul pavimento</label></div>
-      </div>
+      </div>`}
       <div class="sec selbox" id="roomSelBox"></div>
 
       <div class="sec"><h4 id="roomItemsTitle">Espositori nella stanza</h4><div class="addlist layers" id="roomItemList"></div></div>
@@ -390,7 +394,7 @@ function openRoom(id, mode) {
       <div class="room-3d" id="room3d">
         <div class="room-scene" id="roomScene"></div>
         <div class="camctl">
-          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button><button data-v="top">Dall'alto</button>
+          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button><button data-v="top">Dall'alto</button>${planBtns}
           <button class="rGL ${ui.roomGL !== false ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomGL()" title="Motore 3D veloce (scheda grafica): fluido e nitido. Spento: la sala mostra di prima"><svg class="ic"><use href="#i-zap"/></svg> 3D</button>
           <button class="rHD ${roomHD() ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomHD()" title="Acceso: piastrelle in alta definizione · Spento: tutto più leggero e fluido">HD</button>
           <button id="rPresent"><svg class="ic"><use href="#i-maximize"/></svg> Presenta</button><button onclick="event.stopPropagation(); renderRealistic()" title="Immagine realistica con luce e ombre di questa vista"><svg class="ic"><use href="#i-sun"/></svg> Render</button><button class="rMis ${ui.roomMis ? 'on' : ''}" onclick="event.stopPropagation(); toggleMisure()" title="Misure del catalogo Merch: di ogni espositore e di quelli che scegli insieme"><svg class="ic"><use href="#i-ruler"/></svg> Misure</button></div>
@@ -402,11 +406,12 @@ function openRoom(id, mode) {
     room[f] = Math.max(min, Math.min(max, Math.round(+e.target.value || room[f]))); e.target.value = room[f];
     room.items.forEach(it => { it.x = Math.min(it.x, room.w); it.z = Math.min(it.z, room.d); }); saveRoom(); renderRoom();
   });
-  num('rW', 'w', 200, 2000); num('rD', 'd', 200, 2000); num('rH', 'h', 200, 500);
+  if (!room.plan) { num('rW', 'w', 200, 2000); num('rD', 'd', 200, 2000); }
+  num('rH', 'h', 200, room.plan ? 1000 : 500);
   document.getElementById('roomName').addEventListener('input', e => { room.name = e.target.value || 'Ambientazione'; saveRoom(); });
-  [['rWL', 'wallL'], ['rWR', 'wallR'], ['rG', 'grid']].forEach(([id, f]) => document.getElementById(id).addEventListener('change', e => { room[f] = e.target.checked; saveRoom(); renderRoom(); }));
+  [['rWL', 'wallL'], ['rWR', 'wallR'], ['rG', 'grid']].forEach(([id, f]) => { const el = document.getElementById(id); if (el) el.addEventListener('change', e => { room[f] = e.target.checked; saveRoom(); renderRoom(); }); });
   document.getElementById('roomAddCat').addEventListener('change', e => { if (e.target.value) addCatalogItem(e.target.value); e.target.value = ''; });
-  v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); Object.assign(cam, ROOM_VIEWS[b.dataset.v]); cam.zoom = 1; applyCam(true); });
+  v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; applyCam(true); });
   document.getElementById('rPresent').onclick = ev => { ev.stopPropagation(); v.classList.toggle('present'); ev.target.classList.toggle('on'); requestAnimationFrame(() => { applyCam(); renderPlan(); }); };
   bindOrbit(document.getElementById('room3d'));
   // le vecchie mensole oblique impostate "SX" nella stanza erano disegnate specchiate (tozzetti verso destra):
@@ -431,9 +436,12 @@ function openRoom(id, mode) {
     room.items.forEach(it => { if (DISP[it.disp] && DISP[it.disp].mode === 'swing') it.rot = 0; });
     room.swingFront = true; roomModels = {}; saveRoom();
   }
-  // regola del muro anche per gli espositori già presenti (gli impilati seguono quello sotto)
-  room.items.forEach(it => { if (!isUpper(it) && !it.free) { const e = extOf(it); it.z = e.hz + wallGap(it); } });
-  room.items.filter(isUpper).forEach(it => { const b = room.items.find(o => o !== it && isSystem(o) && Math.abs(o.x - it.x) < 1 && elevY(o) < elevY(it)); if (b) it.z = b.z; });
+  // regola del muro anche per gli espositori già presenti (gli impilati seguono quello sotto); nella pianta del negozio no
+  if (room.plan) planOpen();
+  else {
+    room.items.forEach(it => { if (!isUpper(it) && !it.free) { const e = extOf(it); it.z = e.hz + wallGap(it); } });
+    room.items.filter(isUpper).forEach(it => { const b = room.items.find(o => o !== it && isSystem(o) && Math.abs(o.x - it.x) < 1 && elevY(o) < elevY(it)); if (b) it.z = b.z; });
+  }
   renderRoom();
 }
 function saveRoom() { room.upd = Date.now(); saveScenes(); }
@@ -442,10 +450,14 @@ function saveRoom() { room.upd = Date.now(); saveScenes(); }
 function renderRoom() {
   if (!room) return;
   const { w, d, h } = room;
-  let html = `<div class="rfloor${room.grid !== false ? ' grid' : ''}" style="width:${w}px;height:${d}px;transform:rotateX(90deg)"></div>`;
-  html += `<div class="rwall" data-wall="b" style="width:${w}px;height:${h}px;transform:translate3d(0,${-h}px,0)"></div>`;
-  if (room.wallL) html += `<div class="rwall side" data-wall="l" style="width:${d}px;height:${h}px;transform:translate3d(0,${-h}px,0) rotateY(-90deg)"></div>`;
-  if (room.wallR) html += `<div class="rwall side" data-wall="r" style="width:${d}px;height:${h}px;transform:translate3d(${w}px,${-h}px,0) rotateY(-90deg)"></div>`;
+  let html;
+  if (room.plan) html = planScene3D();                // pianta del negozio: muri, colonne, scale (pianta.js)
+  else {
+    html = `<div class="rfloor${room.grid !== false ? ' grid' : ''}" style="width:${w}px;height:${d}px;transform:rotateX(90deg)"></div>`;
+    html += `<div class="rwall" data-wall="b" style="width:${w}px;height:${h}px;transform:translate3d(0,${-h}px,0)"></div>`;
+    if (room.wallL) html += `<div class="rwall side" data-wall="l" style="width:${d}px;height:${h}px;transform:translate3d(0,${-h}px,0) rotateY(-90deg)"></div>`;
+    if (room.wallR) html += `<div class="rwall side" data-wall="r" style="width:${d}px;height:${h}px;transform:translate3d(${w}px,${-h}px,0) rotateY(-90deg)"></div>`;
+  }
   room.items.forEach(it => {
     const m = roomModels[it.id] = roomModel(it);
     const fp = it.id === roomSel ? `<div class="bx fp" style="width:${m.L + 10}px;height:${m.P + 10}px;transform:translate3d(${-m.L / 2 - 5}px,-0.6px,${-m.P / 2 - 5}px) rotateX(90deg)"></div>` : '';
@@ -463,10 +475,11 @@ function renderRoom() {
 const itemT = it => `translate3d(${it.x}px,${-elevY(it)}px,${it.z}px) rotateY(${it.rot || 0}deg)`;
 function applyCam(animate) {
   const box = document.getElementById('room3d'), sc = document.getElementById('roomScene'); if (!box || !sc || !room) return;
+  if (window.planCam && planCam(box, sc)) return;   // camminata nella pianta del negozio
   const W = box.clientWidth, H = box.clientHeight, { w, d, h } = room;
-  const t = cam.tilt * Math.PI / 180, y = Math.abs(cam.yaw) * Math.PI / 180;
-  const spanW = w * Math.cos(y) + d * Math.sin(y), spanH = h * Math.cos(t) + d * Math.sin(t);
-  const s = cam.zoom * Math.min(W * 0.9 / spanW, H * 0.86 / spanH);
+  const t = cam.tilt * Math.PI / 180, y = cam.yaw * Math.PI / 180;
+  const spanW = w * Math.abs(Math.cos(y)) + d * Math.abs(Math.sin(y)), spanH = h * Math.cos(t) + d * Math.sin(t);
+  const s = cam.zoom * Math.min(W * 0.9 / spanW, H * 0.86 / spanH) * (room.plan ? 0.8 : 1);   // pianta: un negozio grande sporge di più in prospettiva
   sc.style.transition = animate ? 'transform .7s cubic-bezier(.4,.1,.2,1)' : 'none';
   if (cam.focus) {
     const f = cam.focus, fs = cam.zoom * (ui.roomZoom ? Math.min(W * 0.86 / Math.max(20, f.w), H * 0.80 / Math.max(20, f.h)) : Math.min(W * 0.42 / Math.max(25, f.w), H * 0.62 / Math.max(25, f.h)));
@@ -480,6 +493,7 @@ function applyCam(animate) {
   sc.querySelectorAll('[data-wall="l"]').forEach(e => e.style.display = sy < 0.05 ? '' : 'none');
   sc.querySelectorAll('[data-wall="r"]').forEach(e => e.style.display = sy > -0.05 ? '' : 'none');
   sc.querySelectorAll('[data-wall="b"]').forEach(e => e.style.display = Math.cos(cam.yaw * Math.PI / 180) > -0.05 ? '' : 'none');
+  if (room.plan) planCutaway();                     // muri esterni davanti alla telecamera: tagliati bassi
 }
 /* campione aperto: resta solo l'espositore che si sta guardando, gli altri si nascondono (da qualsiasi lato
    lo guardi nessuno si mette in mezzo); chiudendo il campione ricompaiono */
@@ -492,15 +506,20 @@ function hideBlockers() {
 let orbitMoved = false;
 function bindOrbit(el) {
   let st = null;
-  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs')) return;   // comandi e scheda campione: non sono clic sulla stanza
-    st = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad')) return;   // comandi e scheda campione: non sono clic sulla stanza
+    st = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt, wy: cam.walk ? cam.walk.yaw : 0, wp: cam.walk ? cam.walk.pitch : 0 }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', e => {
     if (!st) return;
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) orbitMoved = true;
     if (!orbitMoved) return;
-    cam.yaw = cam.focus ? st.yaw + dx * 0.25 : Math.max(-75, Math.min(75, st.yaw + dx * 0.25));
-    cam.tilt = Math.max(0, Math.min(70, st.tilt + dy * 0.2));
+    if (room && room.plan && cam.walk && !cam.focus) {   // camminata: ti guardi intorno (la vista segue il dito)
+      cam.walk.yaw = st.wy - dx * 0.2; cam.walk.pitch = Math.max(-50, Math.min(50, st.wp + dy * 0.2));
+      applyCam(); if (window.plWalkPlan) plWalkPlan(); return;
+    }
+    // pianta del negozio: si gira tutto intorno e si guarda quasi dall'alto
+    cam.yaw = cam.focus || (room && room.plan) ? st.yaw + dx * 0.25 : Math.max(-75, Math.min(75, st.yaw + dx * 0.25));
+    cam.tilt = Math.max(0, Math.min(room && room.plan ? 85 : 70, st.tilt + dy * 0.2));
     applyCam();
   });
   el.addEventListener('pointerup', e => {
@@ -517,13 +536,14 @@ function bindOrbit(el) {
     }
     st = null; setTimeout(() => orbitMoved = false, 0);
   });
-  el.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
+  el.addEventListener('wheel', e => { e.preventDefault(); if (room && room.plan && cam.walk && !cam.focus) { plWalkMove(e.deltaY < 0 ? 40 : -40, 0); return; } cam.zoom =Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
 }
 
 /* ── pianta vista dall'alto: trascina per spostare ── */
 let planS = 1;
 function renderPlan() {
   const box = document.getElementById('roomPlan'); if (!box || !room) return;
+  if (room.plan) { planDraw(); plSideRefresh(); return; }   // pianta del negozio: editor a parte (pianta.js)
   const W = box.clientWidth, H = box.clientHeight, pad = 22, top = 40;
   planS = Math.min((W - pad * 2) / room.w, (H - top - pad) / room.d);
   const ox = (W - room.w * planS) / 2, oz = top + (H - top - pad - room.d * planS) / 2;
@@ -603,13 +623,13 @@ function renderRoomSide() {
       <div class="row"><b>Rotazione</b> <input type="number" step="5" value="${sel.rot || 0}" style="width:70px" onchange="setRot(this.value)"> °
         <button class="btn ${!(sel.rot || 0) ? 'dark' : ''}" onclick="setRot(0)">0°</button><button class="btn ${(sel.rot || 0) === 90 ? 'dark' : ''}" onclick="setRot(90)">90°</button>
         <button class="btn ${(sel.rot || 0) === 180 ? 'dark' : ''}" onclick="setRot(180)" title="Girato: il fronte guarda verso il muro (per metterlo schiena a schiena con un altro)">180°</button><button class="btn ${(sel.rot || 0) === 270 ? 'dark' : ''}" onclick="setRot(270)">270°</button></div>
-      ${isUpper(sel) ? '' : `<div class="btns"><button class="btn ${sel.free ? '' : 'dark'}" onclick="setFree(false)" title="Appoggiato al muro di fondo"><svg class="ic"><use href="#i-pin"/></svg> Attaccato al muro</button>
+      ${isUpper(sel) || room.plan ? '' : `<div class="btns"><button class="btn ${sel.free ? '' : 'dark'}" onclick="setFree(false)" title="Appoggiato al muro di fondo"><svg class="ic"><use href="#i-pin"/></svg> Attaccato al muro</button>
         <button class="btn ${sel.free ? 'dark' : ''}" onclick="setFree(true)" title="Si può mettere in qualsiasi punto della stanza, anche in mezzo"><svg class="ic"><use href="#i-move"/></svg> Staccato dal muro</button></div>`}
-      <div class="btns"><button class="btn" onclick="toWall()" title="Lo appoggia al muro di fondo, girato verso la stanza"><svg class="ic"><use href="#i-towall"/></svg> Al muro</button>
+      <div class="btns"><button class="btn" onclick="toWall()" title="${room.plan ? 'Lo appoggia al muro più vicino, girato verso il negozio' : 'Lo appoggia al muro di fondo, girato verso la stanza'}"><svg class="ic"><use href="#i-towall"/></svg> Al muro</button>
         <button class="btn" onclick="dupItem()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button><button class="btn" onclick="removeItem()"><svg class="ic"><use href="#i-trash"/></svg> Togli</button></div>
       ${d.slots ? `<div class="btns"><button class="btn dark" onclick="editItem()" style="flex:1"><svg class="ic"><use href="#i-pencil"/></svg> Apri e modifica i campioni</button></div>` : ''}
       <div class="row" style="margin-top:4px">X <input type="number" step="5" value="${sel.x}" onchange="setItemPos('x', this.value)"> cm
-        ${sel.free ? `· dal muro <input type="number" step="5" value="${Math.round(sel.z - m.P / 2)}" onchange="setItemPos('z', +this.value + ${m.P / 2})"> cm` : '<span style="color:var(--mid)">· a filo muro</span>'}</div>`;
+        ${room.plan ? `· Y <input type="number" step="5" value="${Math.round(sel.z)}" onchange="setItemPos('z', this.value)"> cm` : sel.free ? `· dal muro <input type="number" step="5" value="${Math.round(sel.z - m.P / 2)}" onchange="setItemPos('z', +this.value + ${m.P / 2})"> cm` : '<span style="color:var(--mid)">· a filo muro</span>'}</div>`;
   }
   // elenco "livelli": tutto quello che c'è nella stanza; clic = seleziona
   const items = room.items.slice().sort((a, b) => a.x - b.x || elevY(a) - elevY(b));
@@ -798,6 +818,7 @@ function renderShowCard() {
 /* occhio della scheda campione: scheda completa ↔ solo serie e colore (resta così anche per i prossimi campioni) */
 function toggleShowMini() { ui.showMini = !ui.showMini; saveUI(); renderShowCard(); }
 function freeSpot(L, P) {
+  if (room.plan) return planFreeSpot(L, P);
   // prova posizioni lungo il muro di fondo, poi più avanti
   for (let z = P / 2 + 10; z < room.d; z += 60)
     for (let x = L / 2 + 20; x < room.w - L / 2; x += 20) {
@@ -874,6 +895,7 @@ function setFree(on) {
   toast(on ? 'Staccato dal muro: trascinalo nella pianta dove vuoi' : 'Attaccato al muro');
 }
 function toWall() {
+  if (room.plan) return planToWall();
   const it = selItem(); if (!it) return; const kids = stackedAbove(it);
   delete it.free; kids.forEach(o => delete o.free);
   it.rot = 0; it.z = roomModels[it.id].P / 2 + wallGap(it);

@@ -1,0 +1,1194 @@
+'use strict';
+/* ════════════════════════════════════════════════════════════
+   PIANTA DEL NEGOZIO — un'ambientazione con la pianta vera del negozio: muri, pareti, colonne, scale, porte,
+   finestre e scritte disegnati come in un CAD (misure in cm, griglia, aggancio agli spigoli, quote da muro a muro,
+   annulla), e sopra la stanza 3D con gli espositori del cliente e la camminata dentro il negozio.
+   Dati in room.plan: { walls: [{ id, x1, z1, x2, z2, t, h }], cols: [{ id, x, z, w, d, round, h }],
+     stairs: [{ id, x, z, w, l, n, h, rot }], doors: [{ id, wall, c, w, h, kind: 'door' | 'win', sill, flip }],
+     texts: [{ id, x, z, s, size }] }  (c = centro della porta, in cm dall'inizio del muro).
+   Stesse coordinate della stanza: x verso destra, z verso il basso della pianta, 1 = 1 cm. Dopo ogni modifica
+   tutto si sposta perché la pianta parta da 0, 0, e room.w × room.d è l'ingombro (pavimento e vista 3D).
+   ════════════════════════════════════════════════════════════ */
+document.head.insertAdjacentHTML('beforeend', `<style>
+#viewRoom.planroom .room-plan { flex: 1.3; background: #fbfbf9; }
+#viewRoom.planroom.pl-big .room-plan { flex: 3; }
+#viewRoom.planroom.pl-big .room-3d { flex: 1; min-height: 150px; }
+#viewRoom.planroom.pl-3d .room-plan { flex: .6; }
+.pwall { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-style: preserve-3d; }
+.pl-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pl-bar { position: absolute; left: 6px; right: 6px; top: 6px; display: flex; gap: 6px; flex-wrap: wrap; justify-content: space-between; z-index: 3; pointer-events: none; }
+.pl-bar > div { display: flex; gap: 2px; flex-wrap: wrap; pointer-events: auto; background: rgba(255,255,255,.94); border: 1px solid var(--border); border-radius: 10px; padding: 3px; box-shadow: 0 2px 8px rgba(0,0,0,.06); }
+.pl-bar button { border: none; background: transparent; font-size: 12px; font-weight: 700; padding: 5px 8px; border-radius: 7px; cursor: pointer; color: var(--dark); display: inline-flex; align-items: center; gap: 4px; }
+.pl-bar button:hover { background: #efeee9; }
+.pl-bar button.on { background: var(--dark); color: #fff; }
+.pl-bar button:disabled { opacity: .3; cursor: default; background: transparent; }
+.pl-bar svg { width: 15px; height: 15px; flex: none; }
+.pl-hint { position: absolute; left: 8px; right: 8px; bottom: 6px; z-index: 3; font-size: 11.5px; color: #55524b; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
+.pl-hint > span { background: rgba(255,255,255,.9); padding: 3px 8px; border-radius: 8px; }
+.pl-hint .pl-len { pointer-events: auto; display: inline-flex; gap: 3px; align-items: center; background: var(--dark); color: #fff; padding: 3px 4px 3px 9px; border-radius: 9px; font-weight: 700; }
+.pl-hint .pl-len[hidden] { display: none; }
+.pl-len input { width: 66px; border: none; border-radius: 6px; padding: 4px 6px; font: inherit; font-weight: 800; color: var(--dark); }
+.pl-len button { border: none; background: rgba(255,255,255,.16); color: #fff; border-radius: 6px; padding: 4px 7px; font-weight: 800; cursor: pointer; font-size: 12px; }
+.pl-len button:hover { background: var(--red); }
+.walkpad { position: absolute; right: 14px; bottom: 14px; z-index: 6; display: grid; grid-template-columns: repeat(3, 46px); grid-auto-rows: 46px; gap: 5px; }
+.walkpad button { border: none; border-radius: 12px; background: rgba(17,17,17,.78); color: #fff; font-size: 18px; font-weight: 800; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.walkpad button:active { background: var(--red); }
+.plprops .t { font-weight: 800; font-size: 14px; margin-bottom: 6px; }
+.plprops .s { font-size: 12px; color: var(--mid); margin: 2px 0 8px; }
+.plprops .btns { display: flex; gap: 5px; flex-wrap: wrap; margin: 6px 0; }
+.plprops .row input[type=text] { flex: 1; min-width: 0; border: 1px solid var(--border); border-radius: 6px; padding: 5px 6px; background: var(--bg); }
+.plhelp { font-size: 12px; color: var(--mid); line-height: 1.5; }
+.plhelp p { margin: 0 0 6px; }
+.plhelp b { color: var(--dark); }
+details.plq { margin-top: 8px; font-size: 12px; }
+details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); margin-bottom: 8px; }
+@media (max-width: 1000px) { .pl-tools .lb { display: none; } .pl-bar button { padding: 6px 7px; } }
+@media (max-width: 720px) { #viewRoom.planroom .room-main { height: 88vh; } #viewRoom.planroom .room-plan { flex: 1.5; } #plHintTxt { display: none; } }
+</style>`);
+
+const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
+const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
+const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
+const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts' };
+// viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
+const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
+let plV = null;               // vista della pianta: s = px per cm, ox / oy = dove sta lo 0, 0 sullo schermo
+let plStatic = null;          // disegno fisso della pianta (si rifà solo quando cambia qualcosa)
+let plInfo = null;            // perimetro, verso l'interno di ogni muro, pavimento
+let plUndo = [], plRedo = [], plRoomId = null, plLastWalk = null;
+const PLS = { tool: 'sel', sel: null, chain: null, cur: null, meas: null, ortho: true, quote: true, shift: false, drag: null, ptrs: new Map(), pinch: null, hoverNode: null };
+
+/* ── geometria ── */
+const plList = k => room.plan[PL_KEY[k]];
+const plEl = (k, id) => { const l = plList(k); return l ? l.find(x => x.id === id) : null; };
+const plW = id => room.plan.walls.find(w => w.id === id);
+const plWH = w => w.h || room.h;
+const plSame = (ax, az, bx, bz) => Math.abs(ax - bx) < 0.6 && Math.abs(az - bz) < 0.6;
+const plFmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
+const plR5 = v => Math.round(v / 5) * 5;
+const plR1 = v => Math.round(v * 10) / 10;
+function plG(w) { const dx = w.x2 - w.x1, dz = w.z2 - w.z1, L = Math.hypot(dx, dz) || 0.001; return { L, ux: dx / L, uz: dz / L, nx: -dz / L, nz: dx / L }; }
+function plSeg(px, pz, x1, z1, x2, z2) {
+  const dx = x2 - x1, dz = z2 - z1, L2 = dx * dx + dz * dz || 1e-6;
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (pz - z1) * dz) / L2)), x = x1 + t * dx, z = z1 + t * dz;
+  return { d: Math.hypot(px - x, pz - z), t, x, z };
+}
+function plPip(x, z, poly) {
+  let ins = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], zi = poly[i][1], xj = poly[j][0], zj = poly[j][1];
+    if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) ins = !ins;
+  }
+  return ins;
+}
+/* punto nelle coordinate di un oggetto girato (scala, espositore): come rotateY del CSS */
+function plLocal(o, x, z) { const a = (o.rot || 0) * Math.PI / 180, dx = x - o.x, dz = z - o.z; return { x: dx * Math.cos(a) - dz * Math.sin(a), z: dx * Math.sin(a) + dz * Math.cos(a) }; }
+function plEndsAt(x, z) {
+  const out = [];
+  room.plan.walls.forEach(w => { if (plSame(x, z, w.x1, w.z1)) out.push({ o: w, e: 'a' }); if (plSame(x, z, w.x2, w.z2)) out.push({ o: w, e: 'b' }); });
+  return out;
+}
+const plSetEnd = (o, e, x, z) => { if (e === 'a') { o.x1 = x; o.z1 = z; } else { o.x2 = x; o.z2 = z; } };
+/* porte e finestre restano dove sono quando si spostano gli spigoli dei muri: prima se ne prende il punto, poi si rimette */
+function plDoorAbs() { return room.plan.doors.map(d => { const w = plW(d.wall); if (!w) return null; const g = plG(w); return { d, x: w.x1 + g.ux * d.c, z: w.z1 + g.uz * d.c }; }).filter(Boolean); }
+function plDoorFix(abs) { abs.forEach(({ d, x, z }) => { const w = plW(d.wall); if (!w) return; const g = plG(w); d.c = plR1(Math.max(d.w / 2, Math.min(g.L - d.w / 2, (x - w.x1) * g.ux + (z - w.z1) * g.uz))); }); }
+
+/* Incroci: in un angolo un muro si allunga fino alla faccia esterna dell'altro e l'altro si ferma sulla sua faccia
+   interna (niente buchi né pezzi doppi negli spigoli); a "T" il muro che arriva si ferma sulla faccia di quello che passa.
+   Per ogni estremo: e = quanto si allunga (negativo = si accorcia), o = spessore del muro che c'è lì (per le misure
+   da muro a muro), j = attaccato a un altro muro (la testa non si vede) */
+function plJoints() {
+  const W = room.plan.walls, J = {};
+  W.forEach(w => { J[w.id] = { a: { e: 0, o: 0, j: false }, b: { e: 0, o: 0, j: false } }; });
+  W.forEach((w, i) => {
+    const g = plG(w);
+    [['a', w.x1, w.z1], ['b', w.x2, w.z2]].forEach(([end, px, pz]) => {
+      const at = [], r = J[w.id][end];
+      let tee = null;
+      W.forEach((o, k) => {
+        if (o === w) return;
+        if (plSame(px, pz, o.x1, o.z1) || plSame(px, pz, o.x2, o.z2)) at.push(k);
+        else if (!tee) { const s = plSeg(px, pz, o.x1, o.z1, o.x2, o.z2); if (s.d < 0.6 && s.t > 0.001 && s.t < 0.999) tee = o; }
+      });
+      if (tee) { const go = plG(tee), sn = Math.abs(g.ux * go.uz - g.uz * go.ux) || 1; Object.assign(r, { e: -Math.min(tee.t * 2, tee.t / 2 / sn), o: tee.t, j: true }); return; }
+      if (at.length !== 1) { r.j = at.length > 1; return; }
+      const o = W[at[0]], go = plG(o), sn = Math.abs(g.ux * go.uz - g.uz * go.ux);
+      r.j = true;
+      if (sn < 0.05) return;                                   // in fila: si toccano di testa
+      r.o = o.t;
+      r.e = (i < at[0] ? 1 : -1) * Math.min(o.t * 2, o.t / 2 / sn);
+    });
+  });
+  return J;
+}
+const plIn = (w, J) => plG(w).L - (J[w.id].a.o + J[w.id].b.o) / 2;   // lunghezza da muro a muro (filo interno)
+const plDoorsOf = w => room.plan.doors.filter(d => d.wall === w.id).sort((a, b) => a.c - b.c);
+/* pezzi del muro lungo la sua lunghezza (a, b) e in altezza (y0, y1, in cm da terra): pieni, sopra le porte,
+   sotto e sopra le finestre, vetro */
+function plPieces(w, J) {
+  const g = plG(w), H = plWH(w), j = J[w.id], s0 = -j.a.e, s1 = g.L + j.b.e, out = [];
+  let s = s0, first = true;
+  plDoorsOf(w).forEach(d => {
+    const a = Math.max(0, d.c - d.w / 2), b = Math.min(g.L, d.c + d.w / 2);
+    if (b - a < 1 || a < s - 0.1) return;
+    if (a > s + 0.1) out.push({ a: s, b: a, y0: 0, y1: H, ea: first && j.a.j, eb: false });
+    first = false;
+    if (d.kind === 'win') {
+      const sill = Math.min(H, Math.max(0, d.sill || 0)), top = Math.min(H, sill + (d.h || 150));
+      if (sill > 0.5) out.push({ a, b, y0: 0, y1: sill, op: 1 });
+      if (top < H - 0.5) out.push({ a, b, y0: top, y1: H, op: 1 });
+      if (top > sill) out.push({ a, b, y0: sill, y1: top, glass: 1 });
+    } else { const dh = Math.min(H, d.h || 210); if (dh < H - 0.5) out.push({ a, b, y0: dh, y1: H, op: 1 }); }
+    s = b;
+  });
+  if (s1 > s + 0.1) out.push({ a: s, b: s1, y0: 0, y1: H, ea: first && j.a.j, eb: j.b.j });
+  return out;
+}
+/* Perimetro: il giro chiuso più grande formato dai muri (facce della pianta). Serve per il pavimento, per sapere da che
+   parte è l'interno di ogni muro e per "tagliare" in 3D i muri esterni che stanno davanti alla telecamera */
+function plTopology() {
+  const W = room.plan.walls, pts = [];
+  const key = (x, z) => { for (let i = 0; i < pts.length; i++) if (plSame(pts[i][0], pts[i][1], x, z)) return i; pts.push([x, z]); return pts.length - 1; };
+  W.forEach(w => { key(w.x1, w.z1); key(w.x2, w.z2); });
+  const n0 = pts.length, edges = [];
+  W.forEach(w => {
+    const on = [];
+    for (let k = 0; k < n0; k++) { const s = plSeg(pts[k][0], pts[k][1], w.x1, w.z1, w.x2, w.z2); if (s.d < 0.6 && s.t > 0.001 && s.t < 0.999) on.push([s.t, k]); }
+    on.sort((p, q) => p[0] - q[0]);
+    const seq = [key(w.x1, w.z1), ...on.map(o => o[1]), key(w.x2, w.z2)];
+    for (let i = 0; i + 1 < seq.length; i++) if (seq[i] !== seq[i + 1]) edges.push([seq[i], seq[i + 1], w.id]);
+  });
+  const out = pts.map(() => []);
+  edges.forEach(([u, v, id], e) => {
+    out[u].push({ to: v, e, id, a: Math.atan2(pts[v][1] - pts[u][1], pts[v][0] - pts[u][0]) });
+    out[v].push({ to: u, e, id, a: Math.atan2(pts[u][1] - pts[v][1], pts[u][0] - pts[v][0]) });
+  });
+  out.forEach(l => l.sort((p, q) => p.a - q.a));
+  const used = new Set(); let best = null;
+  out.forEach((l, u0) => l.forEach(h0 => {
+    let u = u0, h = h0, guard = 0; const face = [];
+    while (guard++ < 4000) {
+      const k = u + '>' + h.e; if (used.has(k)) break; used.add(k);
+      face.push([pts[u][0], pts[u][1], h.id, h.e]);
+      const l2 = out[h.to], back = l2.findIndex(x => x.e === h.e);
+      const nx = l2[(back + l2.length - 1) % l2.length];
+      u = h.to; h = nx;
+    }
+    if (face.length < 3) return;
+    let A = 0; face.forEach((p, i) => { const q = face[(i + 1) % face.length]; A += p[0] * q[1] - q[0] * p[1]; });
+    if (!best || Math.abs(A) > best.A) best = { A: Math.abs(A), face };
+  }));
+  const poly = best && best.A / 2 > 5000 ? best.face.map(p => [p[0], p[1]]) : null, perim = new Set(), nin = {};
+  // muri del giro: i lati percorsi una volta sola (una parete che entra nel negozio e finisce si percorre andata e ritorno)
+  if (poly) { const cnt = {}; best.face.forEach(p => { cnt[p[3]] = (cnt[p[3]] || 0) + 1; }); best.face.forEach(p => { if (cnt[p[3]] === 1) perim.add(p[2]); }); }
+  W.forEach(w => {
+    const g = plG(w), mx = (w.x1 + w.x2) / 2, mz = (w.z1 + w.z2) / 2, k = w.t / 2 + 4;
+    const s = poly ? (plPip(mx + g.nx * k, mz + g.nz * k, poly) ? 1 : -1) : (((room.w / 2 - mx) * g.nx + (room.d / 2 - mz) * g.nz) >= 0 ? 1 : -1);
+    nin[w.id] = [g.nx * s, g.nz * s];
+    if (!poly) perim.add(w.id);               // nessun giro chiuso: ogni muro si può tagliare
+  });
+  return { poly, perim, nin };
+}
+/* pavimento dentro il perimetro, a rettangoli (anche per le piante a L); i lati obliqui seguiti a gradini fitti */
+function plFloorRects(poly) {
+  if (!poly) return [{ x0: 0, z0: 0, x1: room.w, z1: room.d }];
+  const xs = new Set(), zs = new Set();
+  poly.forEach((p, i) => {
+    xs.add(Math.round(p[0])); zs.add(Math.round(p[1]));
+    const q = poly[(i + 1) % poly.length], dx = q[0] - p[0], dz = q[1] - p[1];
+    if (Math.abs(dx) > 1 && Math.abs(dz) > 1) {
+      const n = Math.ceil(Math.max(Math.abs(dx), Math.abs(dz)) / 20);
+      for (let k = 1; k < n; k++) { xs.add(Math.round(p[0] + dx * k / n)); zs.add(Math.round(p[1] + dz * k / n)); }
+    }
+  });
+  const X = [...xs].sort((a, b) => a - b), Z = [...zs].sort((a, b) => a - b), rows = [];
+  for (let j = 0; j + 1 < Z.length; j++) {
+    let run = null;
+    for (let i = 0; i + 1 < X.length; i++) {
+      if (plPip((X[i] + X[i + 1]) / 2, (Z[j] + Z[j + 1]) / 2, poly)) { if (run) run.x1 = X[i + 1]; else rows.push(run = { x0: X[i], x1: X[i + 1], z0: Z[j], z1: Z[j + 1] }); }
+      else run = null;
+    }
+  }
+  const outR = [];
+  rows.forEach(r => { const up = outR.find(o => o.x0 === r.x0 && o.x1 === r.x1 && o.z1 === r.z0); if (up) up.z1 = r.z1; else outR.push(r); });
+  return outR;
+}
+
+/* ════════════════════════════════════════════════════════════
+   3D: muri, colonne, scale e pavimento come facce CSS (le ridisegna anche il 3D veloce, roomgl.js)
+   ════════════════════════════════════════════════════════════ */
+const plFace = (w, h, bg, tf, extra = '') => `<div class="bx pwf" style="width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;background:${bg};transform:${tf}${extra}"></div>`;
+const plT3 = (x, y, z, r) => `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,${z.toFixed(1)}px)${r ? ' ' + r : ''}`;
+/* parallelepipedo lungo il muro: da a a b, da y0 a y1 (cm da terra), spesso t centrato; ea / eb = senza testa (attaccato) */
+function plBox(a, b, y0, y1, t, ea, eb, top) {
+  const L = b - a, H = y1 - y0; if (L < 0.2 || H < 0.2) return '';
+  let h = plFace(L, H, PL_C.face, plT3(a, -y1, t / 2)) + plFace(L, H, PL_C.face, plT3(a, -y1, -t / 2)) + plFace(L, t, top, plT3(a, -y1, t / 2, 'rotateX(-90deg)'));
+  if (y0 > 0.5) h += plFace(L, t, PL_C.jamb, plT3(a, -y0, t / 2, 'rotateX(-90deg)'));
+  if (!ea) h += plFace(t, H, PL_C.jamb, plT3(a, -y1, t / 2, 'rotateY(90deg)'));
+  if (!eb) h += plFace(t, H, PL_C.jamb, plT3(b, -y1, t / 2, 'rotateY(90deg)'));
+  return h;
+}
+/* un muro: intero (data-wall="pw…") e tagliato basso (data-wall="pl…"), uno dei due nascosto secondo la vista */
+function plWall3D(w, i, J) {
+  const g = plG(w), rot = `rotateY(${(Math.atan2(-g.uz, g.ux) * 180 / Math.PI).toFixed(3)}deg)`;
+  let full = '', low = '';
+  plPieces(w, J).forEach(p => {
+    if (p.glass) { full += plFace(p.b - p.a, p.y1 - p.y0, PL_C.glass, plT3(p.a, -p.y1, 0)); return; }
+    full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top);
+    if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low);
+  });
+  const tf = `transform:translate3d(${w.x1}px,0px,${w.z1}px) ${rot}`;
+  return `<div class="pwall" data-wall="pw${i}" style="${tf}">${full}</div><div class="pwall" data-wall="pl${i}" style="${tf};visibility:hidden">${low}</div>`;
+}
+function plCol3D(c) {
+  const H = c.h || room.h;
+  let h = '';
+  if (c.round) {
+    const r = c.w / 2, n = 16, fw = 2 * r * Math.sin(Math.PI / n), ap = r * Math.cos(Math.PI / n);
+    for (let k = 0; k < n; k++) h += plFace(fw + 0.4, H, k % 2 ? PL_C.col : PL_C.face, `translate3d(0px,${(-H).toFixed(1)}px,0px) rotateY(${(360 * k / n).toFixed(2)}deg) translate3d(${(-fw / 2 - 0.2).toFixed(2)}px,0px,${ap.toFixed(2)}px)`);
+    h += plFace(2 * r, 2 * r, PL_C.top, plT3(-r, -H, r, 'rotateX(-90deg)'), ';border-radius:50%');
+  } else {
+    const w = c.w, d = c.d;
+    h = plFace(w, H, PL_C.face, plT3(-w / 2, -H, d / 2)) + plFace(w, H, PL_C.face, plT3(-w / 2, -H, -d / 2))
+      + plFace(d, H, PL_C.jamb, plT3(-w / 2, -H, d / 2, 'rotateY(90deg)')) + plFace(d, H, PL_C.jamb, plT3(w / 2, -H, d / 2, 'rotateY(90deg)'))
+      + plFace(w, d, PL_C.top, plT3(-w / 2, -H, d / 2, 'rotateX(-90deg)'));
+  }
+  return `<div class="pwall" style="transform:translate3d(${c.x}px,0px,${c.z}px)">${h}</div>`;
+}
+/* scala dritta: sale verso il fondo (z negativo nelle sue coordinate), gradini pieni fino a terra */
+function plStair3D(s) {
+  const n = Math.max(2, s.n | 0), H = s.h || room.h, rise = H / n, run = s.l / n, w = s.w;
+  let h = '';
+  for (let k = 0; k < n; k++) {
+    const zf = s.l / 2 - k * run, hk = (k + 1) * rise;
+    h += plFace(w, hk, PL_C.riser, plT3(-w / 2, -hk, zf)) + plFace(w, run, PL_C.tread, plT3(-w / 2, -hk, zf, 'rotateX(-90deg)'))
+      + plFace(run, hk, PL_C.sside, plT3(-w / 2, -hk, zf, 'rotateY(90deg)')) + plFace(run, hk, PL_C.sside, plT3(w / 2, -hk, zf, 'rotateY(90deg)'));
+  }
+  h += plFace(w, H, PL_C.sside, plT3(-w / 2, -H, -s.l / 2));
+  return `<div class="pwall" style="transform:translate3d(${s.x}px,0px,${s.z}px) rotateY(${s.rot || 0}deg)">${h}</div>`;
+}
+function planScene3D() {
+  plInfo = plTopology();
+  const J = plJoints();
+  let h = plFloorRects(plInfo.poly).map(r => `<div class="rfloor${room.grid !== false ? ' grid' : ''}" style="width:${r.x1 - r.x0}px;height:${r.z1 - r.z0}px;transform:translate3d(${r.x0}px,0px,${r.z0}px) rotateX(90deg);background-position:${-r.x0}px ${-r.z0}px"></div>`).join('');
+  room.plan.walls.forEach((w, i) => { h += plWall3D(w, i, J); });
+  room.plan.cols.forEach(c => { h += plCol3D(c); });
+  room.plan.stairs.forEach(s => { h += plStair3D(s); });
+  return h;
+}
+/* muri del perimetro tra la telecamera e il negozio: si vedono tagliati bassi (come nei programmi di arredo) */
+function planCutaway() {
+  if (!plInfo || !room || !room.plan) return;
+  const walk = cam.walk && !cam.focus, a = cam.yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
+  room.plan.walls.forEach((w, i) => {
+    const n = plInfo.nin[w.id] || [0, 0];
+    const cut = !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && cam.tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
+    const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
+    if (f) f.style.visibility = cut ? 'hidden' : '';
+    if (l) l.style.visibility = cut ? '' : 'hidden';
+  });
+}
+function planLowToggle() {
+  ui.planLow = !ui.planLow; saveUI();
+  document.querySelectorAll('.rLow').forEach(b => b.classList.toggle('on', !!ui.planLow));
+  applyCam(); toast(ui.planLow ? 'Muri bassi: vedi tutto il negozio dall\'alto' : 'Muri interi (quelli davanti si tagliano da soli)');
+}
+
+/* ── camminata: telecamera all'altezza degli occhi dentro il negozio ── */
+function planCam(box, sc) {
+  const walk = !!(room && room.plan && cam.walk && !cam.focus);
+  plWalkUI(walk);
+  if (!walk) { if (box.dataset.walk) { box.style.perspective = ''; box.style.perspectiveOrigin = ''; delete box.dataset.walk; } return false; }
+  const W = box.clientWidth, H = box.clientHeight, P = Math.max(260, Math.round(H * 0.85)), k = cam.walk;
+  box.style.perspective = P + 'px'; box.style.perspectiveOrigin = '50% 50%'; box.dataset.walk = '1';
+  // il mondo un po' rimpicciolito intorno agli occhi nei negozi grandi (stessa immagine): resta dentro la profondità del 3D veloce
+  const s = Math.min(1, P * 5.5 / Math.max(1, Math.hypot(room.w, room.d)));
+  sc.style.transition = 'none';
+  sc.style.transform = `translate3d(${W / 2}px,${H / 2}px,${P}px) scale(${s.toFixed(4)}) rotateX(${k.pitch.toFixed(2)}deg) rotateY(${k.yaw.toFixed(2)}deg) translate3d(${(-k.x).toFixed(1)}px,${PL_EYE}px,${(-k.z).toFixed(1)}px)`;
+  planCutaway(); hideBlockers();
+  if (window.RoomGL) RoomGL.poke(400);
+  return true;
+}
+function plWalkStart() {
+  if (plLastWalk && plLastWalk.id === room.id) return plLastWalk.k;
+  const info = plInfo || plTopology();
+  // dalla porta d'ingresso (una porta di un muro esterno), 1,2 m dentro, guardando verso l'interno
+  const d = room.plan.doors.find(o => o.kind !== 'win' && info.perim.has(o.wall) && plW(o.wall));
+  if (d) {
+    const w = plW(d.wall), g = plG(w), n = info.nin[w.id], x = w.x1 + g.ux * d.c + n[0] * (w.t / 2 + 120), z = w.z1 + g.uz * d.c + n[1] * (w.t / 2 + 120);
+    return { x, z, yaw: Math.atan2(n[0], -n[1]) * 180 / Math.PI, pitch: 0 };
+  }
+  return { x: room.w / 2, z: Math.max(room.d - 150, room.d / 2), yaw: 0, pitch: 0 };
+}
+function planWalk(on) {
+  if (!room || !room.plan) return;
+  on = on == null ? !cam.walk : on;
+  if (on) {
+    if (roomMode === 'show' && showSel) closeSample();
+    cam.walk = cam.walk || plWalkStart(); cam.focus = null;
+    toast('Sei dentro il negozio: trascina per guardarti intorno, frecce (o i tasti in basso) per camminare');
+  } else { plLastWalk = { id: room.id, k: cam.walk }; cam.walk = null; }
+  applyCam(); plWalkPlan();
+}
+function plWalkPlan() { if (document.getElementById('plSvg')) planDraw(true); }
+function plWalkUI(on) {
+  const box = document.getElementById('room3d'); if (!box) return;
+  document.querySelectorAll('.rWalk').forEach(b => b.classList.toggle('on', on));
+  let pad = box.querySelector('.walkpad');
+  if (on && !pad) {
+    box.insertAdjacentHTML('beforeend', `<div class="walkpad"><button data-m="tl" title="Gira a sinistra">⟲</button><button data-m="f" title="Avanti">▲</button><button data-m="tr" title="Gira a destra">⟳</button>
+      <button data-m="sl" title="Passo a sinistra">◀</button><button data-m="b" title="Indietro">▼</button><button data-m="sr" title="Passo a destra">▶</button></div>`);
+    pad = box.querySelector('.walkpad');
+    pad.querySelectorAll('button').forEach(b => {
+      let tm = null;
+      const stop = () => { clearInterval(tm); tm = null; };
+      b.addEventListener('pointerdown', e => {
+        e.stopPropagation(); e.preventDefault(); try { b.setPointerCapture(e.pointerId); } catch (er) {}
+        const m = b.dataset.m, f = () => m === 'f' ? plWalkMove(7, 0) : m === 'b' ? plWalkMove(-7, 0) : m === 'sl' ? plWalkMove(0, -6) : m === 'sr' ? plWalkMove(0, 6) : plWalkTurn(m === 'tl' ? -2.4 : 2.4);
+        f(); stop(); tm = setInterval(f, 40);
+      });
+      ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => b.addEventListener(ev, stop));
+    });
+  } else if (!on && pad) pad.remove();
+  const hint = box.querySelector('.roomhint');
+  if (hint) { if (!hint.dataset.orig) hint.dataset.orig = hint.textContent; hint.textContent = on ? 'Trascina per guardarti intorno · frecce o W A S D per camminare · rotella avanti e indietro' : hint.dataset.orig; }
+}
+/* si cammina, ma non attraverso muri, finestre, colonne, scale ed espositori (le porte si attraversano) */
+function plBlocked(x, z, J) {
+  const R = 22;
+  if (x < 0 || z < 0 || x > room.w || z > room.d) return true;
+  for (const w of room.plan.walls) {
+    const g = plG(w);
+    for (const p of plPieces(w, J)) {
+      if (p.y0 > 60) continue;                                  // sopra le porte si passa sotto
+      if (plSeg(x, z, w.x1 + g.ux * p.a, w.z1 + g.uz * p.a, w.x1 + g.ux * p.b, w.z1 + g.uz * p.b).d < w.t / 2 + R) return true;
+    }
+  }
+  for (const c of room.plan.cols) if (c.round ? Math.hypot(x - c.x, z - c.z) < c.w / 2 + R : Math.abs(x - c.x) < c.w / 2 + R && Math.abs(z - c.z) < c.d / 2 + R) return true;
+  for (const s of room.plan.stairs) { const l = plLocal(s, x, z); if (Math.abs(l.x) < s.w / 2 + R && Math.abs(l.z) < s.l / 2 + R) return true; }
+  for (const it of room.items) { if (elevY(it) > 60 || !roomModels[it.id]) continue; const e = extOf(it); if (Math.abs(x - it.x) < e.hx + R && Math.abs(z - it.z) < e.hz + R) return true; }
+  return false;
+}
+function plWalkMove(fwd, side) {
+  const k = cam.walk; if (!k || !room || !room.plan) return;
+  const a = k.yaw * Math.PI / 180, dx = Math.sin(a) * fwd + Math.cos(a) * side, dz = -Math.cos(a) * fwd + Math.sin(a) * side, J = plJoints();
+  const stuck = plBlocked(k.x, k.z, J), ok = (x, z) => { if (!stuck && plBlocked(x, z, J)) return false; k.x = x; k.z = z; return true; };
+  if (!ok(k.x + dx, k.z + dz) && !ok(k.x + dx, k.z)) ok(k.x, k.z + dz);   // contro un muro: scivola lungo il muro
+  applyCam(); plWalkPlan();
+}
+function plWalkTurn(d) { const k = cam.walk; if (!k) return; k.yaw += d; applyCam(); plWalkPlan(); }
+
+/* ════════════════════════════════════════════════════════════
+   ESPOSITORI NELLA PIANTA: vicino a un muro si girano e si appoggiano con la schiena; lungo il muro si accostano
+   agli altri e negli angoli; in mezzo al negozio si accostano di fianco o schiena contro schiena
+   ════════════════════════════════════════════════════════════ */
+function planSnapItem(it, skip) {
+  it.free = true;
+  const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), S = 18;
+  const others = room.items.filter(o => o !== it && !(skip && skip.has(o.id)) && !isUpper(o) && roomModels[o.id]);
+  const r = (it.rot || 0) * Math.PI / 180, fx = Math.sin(r), fz = Math.cos(r);
+  let best = null;
+  room.plan.walls.forEach(w => {
+    const g = plG(w), s = plSeg(it.x, it.z, w.x1, w.z1, w.x2, w.z2);
+    if (s.t <= 0.001 || s.t >= 0.999) return;
+    const side = Math.sign((it.x - w.x1) * g.nx + (it.z - w.z1) * g.nz) || 1, nx = g.nx * side, nz = g.nz * side;
+    const facing = Math.abs(fx * nx + fz * nz) > 0.5;           // fronte o retro verso il muro (non di fianco)
+    const half = facing ? m.P / 2 : m.L / 2, gap = s.d - w.t / 2 - half;
+    if (gap > S || gap < -half) return;
+    if (!best || gap < best.gap) best = { w, g, s, nx, nz, facing, half, gap };
+  });
+  if (best) {
+    const { w, g } = best;
+    if (best.facing) it.rot = ((Math.round(Math.atan2(best.nx, best.nz) * 180 / Math.PI) % 360) + 360) % 360;
+    const off = w.t / 2 + best.half + wallGap(it);
+    it.x = best.s.x + best.nx * off; it.z = best.s.z + best.nz * off;
+    const u = (it.x - w.x1) * g.ux + (it.z - w.z1) * g.uz, hl = best.facing ? m.L / 2 : m.P / 2, dI = Math.abs((it.x - w.x1) * g.nx + (it.z - w.z1) * g.nz) - best.half;
+    let bu = null;
+    const tryU = cu => { const dd = Math.abs(cu - u); if (dd < S && (!bu || dd < bu.d)) bu = { d: dd, u: cu }; };
+    others.forEach(o => {
+      const mo = roomModels[o.id], ro = (o.rot || 0) * Math.PI / 180, ofc = Math.abs(Math.sin(ro) * best.nx + Math.cos(ro) * best.nz) > 0.5;
+      const dO = Math.abs((o.x - w.x1) * g.nx + (o.z - w.z1) * g.nz) - (ofc ? mo.P : mo.L) / 2;
+      if (Math.abs(dO - dI) > 8) return;                         // non è appoggiato allo stesso muro
+      const uo = (o.x - w.x1) * g.ux + (o.z - w.z1) * g.uz, ho = ofc ? mo.L / 2 : mo.P / 2, gp = pairGap(it, o);
+      tryU(uo + ho + hl + gp); tryU(uo - ho - hl - gp);
+    });
+    const J = plJoints()[w.id];
+    tryU(J.a.o / 2 + wallGap(it) + hl); tryU(g.L - J.b.o / 2 - wallGap(it) - hl);   // negli angoli
+    if (bu) { it.x += g.ux * (bu.u - u); it.z += g.uz * (bu.u - u); }
+  } else {
+    const e = extOf(it); let bx = null, bz = null;
+    others.forEach(o => {
+      const eo = extOf(o), gp = pairGap(it, o);
+      if (Math.abs(o.z - it.z) < Math.max(e.hz, eo.hz)) [o.x + eo.hx + e.hx + gp, o.x - eo.hx - e.hx - gp].forEach(cx => { const dd = Math.abs(cx - it.x); if (dd < S && (!bx || dd < bx.d)) bx = { d: dd, x: cx, z: Math.abs(o.z - it.z) < S ? o.z : null }; });
+      if (Math.abs(o.x - it.x) < Math.max(e.hx, eo.hx)) [o.z + eo.hz + e.hz + gp, o.z - eo.hz - e.hz - gp].forEach(cz => { const dd = Math.abs(cz - it.z); if (dd < S && (!bz || dd < bz.d)) bz = { d: dd, z: cz, x: Math.abs(o.x - it.x) < S ? o.x : null }; });
+    });
+    if (bx) { it.x = bx.x; if (bx.z != null) it.z = bx.z; }
+    else if (bz) { it.z = bz.z; if (bz.x != null) it.x = bz.x; }
+  }
+  it.x = plR1(Math.max(0, Math.min(room.w, it.x))); it.z = plR1(Math.max(0, Math.min(room.d, it.z)));
+  return best ? 'muro' : '';
+}
+/* "Al muro": al muro più vicino, con la schiena, girato verso il negozio */
+function planToWall() {
+  const it = selItem(); if (!it) return;
+  const m = roomModels[it.id] || roomModel(it), kids = stackedAbove(it);
+  let best = null;
+  room.plan.walls.forEach(w => { const s = plSeg(it.x, it.z, w.x1, w.z1, w.x2, w.z2); if (s.t > 0.02 && s.t < 0.98 && (!best || s.d - w.t / 2 < best.d)) best = { w, s, d: s.d - w.t / 2 }; });
+  if (!best) { toast('Nella pianta non ci sono muri'); return; }
+  const g = plG(best.w), side = Math.sign((it.x - best.w.x1) * g.nx + (it.z - best.w.z1) * g.nz) || 1, nx = g.nx * side, nz = g.nz * side;
+  it.rot = ((Math.round(Math.atan2(nx, nz) * 180 / Math.PI) % 360) + 360) % 360;
+  const off = best.w.t / 2 + m.P / 2 + wallGap(it);
+  it.x = plR1(best.s.x + nx * off); it.z = plR1(best.s.z + nz * off);
+  kids.forEach(o => { o.rot = it.rot; o.x = it.x; o.z = it.z; });
+  delete roomModels[it.id]; saveRoom(); renderRoom();
+}
+/* posto libero per un espositore nuovo: dentro il negozio, lontano da muri, colonne, scale e altri espositori
+   (si parte dal muro di fondo, così si appoggia subito lì) */
+function planFreeSpot(L, P) {
+  const poly = plInfo && plInfo.poly, R = Math.max(L, P) / 2;
+  for (let z = P / 2 + 40; z < room.d; z += 40)
+    for (let x = L / 2 + 40; x < room.w - L / 2; x += 20) {
+      if (poly && !plPip(x, z, poly)) continue;
+      if (room.plan.walls.some(w => plSeg(x, z, w.x1, w.z1, w.x2, w.z2).d < w.t / 2 + Math.min(L, P) / 2 + 5)) continue;
+      if (room.plan.cols.some(c => Math.abs(x - c.x) < c.w / 2 + L / 2 + 5 && Math.abs(z - c.z) < (c.round ? c.w : c.d) / 2 + P / 2 + 5)) continue;
+      if (room.plan.stairs.some(s => Math.hypot(x - s.x, z - s.z) < Math.hypot(s.w, s.l) / 2 + R)) continue;
+      if (room.items.some(o => { if (!roomModels[o.id]) return false; const e = extOf(o); return Math.abs(o.x - x) < e.hx + L / 2 + 10 && Math.abs(o.z - z) < e.hz + P / 2 + 10; })) continue;
+      return { x: plR5(x), z: plR5(z) };
+    }
+  return { x: room.w / 2, z: room.d / 2 };
+}
+
+/* ════════════════════════════════════════════════════════════
+   MODIFICHE: annulla / rifai, ripartenza da 0, 0, salvataggio
+   ════════════════════════════════════════════════════════════ */
+function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0]) }); }
+function plPush() { plUndo.push(plSnapshot()); if (plUndo.length > 80) plUndo.shift(); plRedo = []; }
+function plRestore(s) {
+  const o = JSON.parse(s); room.plan = o.plan;
+  o.items.forEach(([id, x, z, r]) => { const it = room.items.find(i => i.id === id); if (it) { it.x = x; it.z = z; it.rot = r; delete roomModels[it.id]; } });
+  PLS.sel = null; PLS.chain = null; plCommit();
+}
+function plUndoGo() { if (!plUndo.length) { toast('Niente da annullare'); return; } plRedo.push(plSnapshot()); plRestore(plUndo.pop()); }
+function plRedoGo() { if (!plRedo.length) return; plUndo.push(plSnapshot()); plRestore(plRedo.pop()); }
+function plNormalize() {
+  const P = room.plan; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  const add = (x, z, hx, hz) => { x0 = Math.min(x0, x - hx); x1 = Math.max(x1, x + hx); z0 = Math.min(z0, z - hz); z1 = Math.max(z1, z + hz); };
+  P.walls.forEach(w => { add(w.x1, w.z1, w.t / 2, w.t / 2); add(w.x2, w.z2, w.t / 2, w.t / 2); });
+  P.cols.forEach(c => add(c.x, c.z, c.w / 2, (c.round ? c.w : c.d) / 2));
+  P.stairs.forEach(s => { const a = (s.rot || 0) * Math.PI / 180, cs = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a)); add(s.x, s.z, (cs * s.w + sn * s.l) / 2, (sn * s.w + cs * s.l) / 2); });
+  if (!isFinite(x0)) return;
+  const dx = Math.floor(x0), dz = Math.floor(z0);
+  if (dx || dz) {
+    P.walls.forEach(w => { w.x1 -= dx; w.x2 -= dx; w.z1 -= dz; w.z2 -= dz; });
+    [P.cols, P.stairs, P.texts, room.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
+    if (cam.walk) { cam.walk.x -= dx; cam.walk.z -= dz; }
+    const C = PLS.chain; if (C) { C.start.x -= dx; C.start.z -= dz; C.last.x -= dx; C.last.z -= dz; }
+    if (PLS.meas) [PLS.meas.a, PLS.meas.b].forEach(p => { if (p) { p.x -= dx; p.z -= dz; } });
+    if (plV) { plV.ox += dx * plV.s; plV.oy += dz * plV.s; }
+  }
+  room.w = Math.max(100, Math.ceil(x1 - dx)); room.d = Math.max(100, Math.ceil(z1 - dz));
+}
+function plCommit() { plNormalize(); plStatic = null; saveRoom(); renderRoom(); }
+
+/* ── muri a 4 lati (misure interne) e pianta nuova ── */
+function plRectWalls(W, D, t) {
+  const a = t / 2, X = W + t * 1.5, Z = D + t * 1.5, P = [[a, a], [X, a], [X, Z], [a, Z]];
+  return P.map((p, i) => { const q = P[(i + 1) % 4]; return { id: uid(), x1: p[0], z1: p[1], x2: q[0], z2: q[1], t }; });
+}
+function planNew(cid, showroom) {
+  const W = 1000, D = 700, t = 30, walls = plRectWalls(W, D, t), front = walls[2], fl = plG(front).L;
+  const doors = [{ id: uid(), wall: front.id, c: fl / 2, w: 140, h: 240, kind: 'door', sill: 0, flip: 0 },
+    { id: uid(), wall: front.id, c: fl / 2 - 300, w: 220, h: 220, kind: 'win', sill: 30, flip: 0 },
+    { id: uid(), wall: front.id, c: fl / 2 + 300, w: 220, h: 220, kind: 'win', sill: 30, flip: 0 }];
+  const s = { id: uid(), client: cid, name: showroom ? 'Negozio' : 'Pianta negozio', w: W + 2 * t, d: D + 2 * t, h: 300, grid: true, swingFront: true, items: [], upd: Date.now(), created: Date.now(),
+    plan: { v: 1, walls, cols: [], stairs: [], doors, texts: [] } };
+  if (showroom) { s.showroom = true; s.order = showRooms(cid).length; if (!clients[cid].showroom) { clients[cid].showroom = s.id; saveClients(); } }
+  scenes[s.id] = s; saveScenes(); go('#/ambiente/' + s.id);
+  toast('Pianta creata: 10 × 7 m interni. Cambia le misure o ridisegna i muri, poi metti gli espositori');
+}
+async function plQuickRect() {
+  const W = +document.getElementById('plqW').value, D = +document.getElementById('plqD').value, t = +document.getElementById('plqT').value || 30;
+  if (!(W >= 100 && D >= 100)) { toast('Scrivi larghezza e profondità interne (almeno 100 cm)'); return; }
+  if (room.plan.walls.length && !await ask('Sostituire i muri disegnati con la stanza rettangolare?\n\nPorte e finestre dei muri vecchi si tolgono; colonne, scale ed espositori restano.', { ok: 'Sostituisci' })) return;
+  plPush();
+  room.plan.walls = plRectWalls(W, D, Math.max(5, t)); room.plan.doors = [];
+  PLS.sel = null; plCommit(); planFit();
+}
+
+/* ════════════════════════════════════════════════════════════
+   EDITOR 2D (la pianta sotto la vista 3D)
+   ════════════════════════════════════════════════════════════ */
+const PL_GLY = {
+  sel: '<path d="M4 2l8.5 6.2-3.9.6 2.2 4.4-1.6.8-2.2-4.4L4 12.3z" fill="currentColor"/>',
+  wall: '<rect x="1.5" y="6" width="13" height="4" fill="currentColor"/>',
+  part: '<rect x="1.5" y="7.2" width="13" height="1.6" fill="currentColor"/>',
+  col: '<rect x="4.5" y="4.5" width="7" height="7" fill="currentColor"/>',
+  stair: '<path d="M2 14h3v-3h3V8h3V5h3V2" fill="none" stroke="currentColor" stroke-width="1.6"/>',
+  door: '<path d="M3 14V3M3 3a11 11 0 0 1 11 11M3 14h11" fill="none" stroke="currentColor" stroke-width="1.5"/>',
+  win: '<path d="M1.5 6h13M1.5 10h13M1.5 6v4M14.5 6v4M1.5 8h13" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  text: '<path d="M3 3.5h10M8 3.5V14" fill="none" stroke="currentColor" stroke-width="1.8"/>',
+  meas: '<path d="M1.5 8h13M1.5 4.5v7M14.5 4.5v7M5 6.5v3M8 6.5v3M11 6.5v3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+};
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura']];
+const PL_HINT = {
+  sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
+  wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
+  part: 'Parete (10 cm): clicca il primo punto, poi gli altri (anche sopra un muro, si attacca da sola)',
+  col: 'Colonna: clicca dove metterla', stair: 'Scala: clicca dove metterla (poi misure e giro a sinistra)',
+  door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
+};
+function planOpen() {
+  const v = document.getElementById('viewRoom');
+  const fresh = plRoomId !== room.id;
+  if (fresh) { plUndo = []; plRedo = []; plRoomId = room.id; plLastWalk = null; Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1 }); }
+  Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null }); PLS.ptrs.clear();
+  plV = null; plStatic = null; plInfo = null;
+  ['walls', 'cols', 'stairs', 'doors', 'texts'].forEach(k => { room.plan[k] = room.plan[k] || []; });
+  room.items.forEach(it => { it.free = true; });
+  v.classList.add('planroom'); v.classList.toggle('pl-big', ui.planLay === 1); v.classList.toggle('pl-3d', ui.planLay === 2);
+}
+function planSideHTML() {
+  return `<div class="sec"><h4>${room.showroom ? 'Sala mostra · pianta del negozio' : 'Pianta del negozio'}</h4>
+      <input class="search" id="roomName" value="${esc(room.name)}">
+      <div class="row" style="margin-top:10px">Altezza muri <input type="number" id="rH" min="200" max="1000" step="10" value="${room.h}"> cm</div>
+      <div class="row"><label><input type="checkbox" id="rG" ${room.grid !== false ? 'checked' : ''}> Griglia 50 cm sul pavimento</label></div>
+      <details class="plq"><summary>Stanza rettangolare veloce</summary>
+        <div class="row">Larghezza interna <input type="number" id="plqW" value="1000" step="5"> cm</div>
+        <div class="row">Profondità interna <input type="number" id="plqD" value="700" step="5"> cm</div>
+        <div class="row">Spessore muri <input type="number" id="plqT" value="30" step="1"> cm</div>
+        <button class="btn dark" onclick="plQuickRect()" style="width:100%">Crea i 4 muri</button></details></div>
+    <div class="sec selbox plprops" id="planSelBox"></div>`;
+}
+function planShell(box) {
+  box.innerHTML = `<svg class="pl-svg" id="plSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+    <div class="pl-bar"><div class="pl-tools">${PL_TOOLS.map(([k, l]) => `<button data-t="${k}" title="${l}"><svg viewBox="0 0 16 16">${PL_GLY[k]}</svg><span class="lb">${l}</span></button>`).join('')}</div>
+      <div><button id="plUndoB" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button><button id="plRedoB" title="Rifai (Ctrl+Y)"><svg class="ic" style="transform:scaleX(-1)"><use href="#i-undo"/></svg></button>
+        <button id="plFitB" title="Tutta la pianta nello schermo">Adatta</button><button id="plOrthoB" title="Muri dritti (orizzontali e verticali). Tieni premuto Maiusc per l'opposto">Orto</button>
+        <button id="plQuoteB" title="Misure da muro a muro">Quote</button><button id="plLayB" title="Pianta più grande o più piccola"></button></div></div>
+    <div class="pl-hint"><span id="plHintTxt"></span><span class="pl-len" id="plLenBox" hidden>Lunghezza <input id="plLen" inputmode="decimal" autocomplete="off"> cm
+      <button onclick="plLenGo()" title="Nella direzione del mouse">OK</button><button onclick="plLenGo('r')" title="Verso destra">→</button><button onclick="plLenGo('d')" title="Verso il basso">↓</button><button onclick="plLenGo('l')" title="Verso sinistra">←</button><button onclick="plLenGo('u')" title="Verso l'alto">↑</button></span></div>
+    <div class="plan-room" style="display:none"></div>`;
+  box.querySelectorAll('.pl-tools button').forEach(b => { b.onclick = () => plTool(b.dataset.t); });
+  box.querySelector('#plUndoB').onclick = plUndoGo; box.querySelector('#plRedoB').onclick = plRedoGo;
+  box.querySelector('#plFitB').onclick = () => planFit();
+  box.querySelector('#plOrthoB').onclick = () => { PLS.ortho = !PLS.ortho; planDraw(true); toast(PLS.ortho ? 'Orto: muri dritti, orizzontali e verticali' : 'Angoli liberi (si agganciano a 45°)'); };
+  box.querySelector('#plQuoteB').onclick = () => { PLS.quote = !PLS.quote; plStatic = null; planDraw(); };
+  box.querySelector('#plLayB').onclick = plLay;
+  box.onpointerdown = null;                     // (la pianta rettangolare usava questo per deselezionare)
+  planBind(box.querySelector('#plSvg'));
+  plHintSync();
+}
+function plToolbarSync() {
+  const box = document.getElementById('roomPlan'); if (!box) return;
+  box.querySelectorAll('.pl-tools button').forEach(b => b.classList.toggle('on', b.dataset.t === PLS.tool));
+  const u = box.querySelector('#plUndoB'), r = box.querySelector('#plRedoB');
+  if (u) u.disabled = !plUndo.length; if (r) r.disabled = !plRedo.length;
+  const o = box.querySelector('#plOrthoB'), q = box.querySelector('#plQuoteB'), l = box.querySelector('#plLayB');
+  if (o) o.classList.toggle('on', PLS.ortho); if (q) q.classList.toggle('on', PLS.quote);
+  if (l) l.textContent = ['Pianta grande', '3D grande', 'Metà e metà'][ui.planLay || 0];
+}
+function plHintSync() {
+  const t = document.getElementById('plHintTxt'), lb = document.getElementById('plLenBox'); if (!t) return;
+  let s = PL_HINT[PLS.tool] || '';
+  if (PLS.chain) s = PLS.tool === 'part' ? 'Clicca il punto dopo, oppure scrivi la lunghezza · Esc o doppio clic per finire'
+    : 'Clicca il punto dopo, oppure scrivi la lunghezza · chiudi sul primo punto · Esc o doppio clic per finire';
+  if (PLS.tool === 'meas' && PLS.meas && PLS.meas.b) s = `Distanza ${plFmt(Math.hypot(PLS.meas.b.x - PLS.meas.a.x, PLS.meas.b.z - PLS.meas.a.z))} cm · clicca per misurare di nuovo`;
+  t.textContent = s; if (lb) lb.hidden = !PLS.chain;
+}
+function plTool(t) {
+  PLS.tool = t; PLS.chain = null; PLS.meas = null;
+  if (window.innerWidth < 720 && t !== 'sel') toast(PL_HINT[t]);   // sul telefono la riga dei suggerimenti è nascosta
+  if (t !== 'sel') { PLS.sel = null; if (roomSel) { plHintSync(); selectItem(null); return; } }
+  plStatic = null; planDraw(); plHintSync(); plSideRefresh();
+}
+function plLay() {
+  ui.planLay = ((ui.planLay || 0) + 1) % 3; saveUI();
+  const v = document.getElementById('viewRoom'); v.classList.toggle('pl-big', ui.planLay === 1); v.classList.toggle('pl-3d', ui.planLay === 2);
+  requestAnimationFrame(() => { applyCam(); planFit(); });
+}
+function planFit(silent) {
+  const box = document.getElementById('roomPlan'); if (!box || !room) return;
+  const bar = box.querySelector('.pl-bar'), W = box.clientWidth, H = box.clientHeight, top = (bar ? bar.offsetHeight + 6 : 40) + 26, bot = 46, pad = 36, w = Math.max(100, room.w), d = Math.max(100, room.d);
+  const s = Math.max(0.02, Math.min((W - pad * 2) / w, (H - top - bot) / d));
+  plV = { s, ox: (W - w * s) / 2, oy: top + (H - top - bot - d * s) / 2 };
+  plStatic = null; if (!silent) planDraw();
+}
+/* disegno: dyn = solo le cose che si muovono col mouse (anteprima del muro, misura, camminatore) */
+function planDraw(dyn) {
+  const box = document.getElementById('roomPlan'); if (!box || !room || !room.plan) return;
+  if (!box.querySelector('#plSvg')) planShell(box);
+  const svg = box.querySelector('#plSvg'), W = box.clientWidth, H = box.clientHeight; if (!W || !H) return;
+  if (!plV) planFit(true);
+  if (roomSel && PLS.sel) PLS.sel = null;
+  if (!dyn || plStatic == null) plStatic = plStaticSVG(W, H);
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  svg.innerHTML = plStatic + plOverlaySVG();
+  planS = plV.s;                                      // per le misure degli espositori (misure.js)
+  const pr = box.querySelector('.plan-room'); if (pr) { pr.style.left = plV.ox + 'px'; pr.style.top = plV.oy + 'px'; }
+  plToolbarSync();
+}
+const plPt = p => p[0].toFixed(1) + ',' + p[1].toFixed(1);
+const plNS = 'vector-effect="non-scaling-stroke"';
+function plStaticSVG(W, H) {
+  const { s, ox, oy } = plV, P = room.plan, px = 1 / s, J = plJoints(), info = plInfo = plTopology();
+  let g = '';
+  // griglia: 10 cm (da vicino), 50 o 100 cm; righe più scure ogni metro
+  const x0 = -ox / s, x1 = (W - ox) / s, z0 = -oy / s, z1 = (H - oy) / s;
+  const step = s * 10 >= 7 ? 10 : s * 50 >= 7 ? 50 : 100;
+  const lines = st => { let d = ''; for (let x = Math.ceil(x0 / st) * st; x <= x1; x += st) d += `M${x} ${z0.toFixed(0)}V${z1.toFixed(0)}`; for (let z = Math.ceil(z0 / st) * st; z <= z1; z += st) d += `M${x0.toFixed(0)} ${z}H${x1.toFixed(0)}`; return d; };
+  g += `<path d="${lines(step)}" stroke="#ecebe6" stroke-width="1" ${plNS} fill="none"/>`;
+  if (step < 100) g += `<path d="${lines(100)}" stroke="#dddbd4" stroke-width="1" ${plNS} fill="none"/>`;
+  // pavimento
+  g += info.poly ? `<path d="M${info.poly.map(plPt).join('L')}Z" fill="#efede7"/>` : `<rect x="0" y="0" width="${room.w}" height="${room.d}" fill="#f2f0eb"/>`;
+  // scale (sotto i muri)
+  P.stairs.forEach(st => {
+    const sel = PLS.sel && PLS.sel.k === 'stair' && PLS.sel.id === st.id, n = Math.max(2, st.n | 0), run = st.l / n, col = sel ? '#c0102a' : '#55534d', ah = Math.min(st.w * 0.25, 18);
+    let d = ''; for (let k = 1; k < n; k++) d += `M${-st.w / 2} ${(st.l / 2 - k * run).toFixed(1)}H${st.w / 2}`;
+    g += `<g transform="translate(${st.x} ${st.z}) rotate(${-(st.rot || 0)})"><rect x="${-st.w / 2}" y="${-st.l / 2}" width="${st.w}" height="${st.l}" fill="#f8f7f3" stroke="${col}" stroke-width="${sel ? 2.5 : 1.3}" ${plNS}/>
+      <path d="${d}" stroke="${col}" stroke-width="1" ${plNS}/>
+      <path d="M0 ${st.l / 2 - run / 2}V${-st.l / 2 + 4}M${-ah / 2} ${-st.l / 2 + 4 + ah}L0 ${-st.l / 2 + 4}L${ah / 2} ${-st.l / 2 + 4 + ah}" stroke="${col}" stroke-width="1.8" fill="none" ${plNS}/>
+      ${st.w * s > 40 ? `<text x="${st.w / 4}" y="${st.l / 2 - run * 0.3}" font-size="${Math.min(run * 0.6, 11 * px)}" fill="${col}" font-weight="800" text-anchor="middle">SALE</text>` : ''}</g>`;
+  });
+  // muri (pieni), porte e finestre
+  P.walls.forEach(w => {
+    const gg = plG(w), sel = PLS.sel && PLS.sel.k === 'wall' && PLS.sel.id === w.id;
+    const col = sel ? '#c0102a' : plWH(w) < room.h - 1 ? '#86847c' : '#2c2c30';
+    const pt = (a, o) => plPt([w.x1 + gg.ux * a + gg.nx * o, w.z1 + gg.uz * a + gg.nz * o]);
+    plPieces(w, J).forEach(p => { if (!p.glass && !p.op && p.y0 < 0.5) g += `<polygon points="${pt(p.a, -w.t / 2)} ${pt(p.b, -w.t / 2)} ${pt(p.b, w.t / 2)} ${pt(p.a, w.t / 2)}" fill="${col}"/>`; });
+    plDoorsOf(w).forEach(d => { g += plDoorSVG(w, gg, d); });
+  });
+  // colonne
+  P.cols.forEach(c => {
+    const col = PLS.sel && PLS.sel.k === 'col' && PLS.sel.id === c.id ? '#c0102a' : '#2c2c30';
+    g += c.round ? `<circle cx="${c.x}" cy="${c.z}" r="${c.w / 2}" fill="${col}"/>` : `<rect x="${c.x - c.w / 2}" y="${c.z - c.d / 2}" width="${c.w}" height="${c.d}" fill="${col}"/>`;
+  });
+  // espositori
+  room.items.slice().sort((a, b) => elevY(a) - elevY(b)).forEach(it => {
+    const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = comps[it.comp], d = DISP[it.disp], sel = it.id === roomSel, up = elevY(it) > 1;
+    const name = (c ? c.name : d ? d.name : '').slice(0, 40), fs = Math.min(m.P * 0.5, m.L / (0.62 * Math.max(3, name.length))), tri = Math.min(8, m.L / 4);
+    g += `<g transform="translate(${it.x} ${it.z}) rotate(${-(it.rot || 0)})"><rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" rx="1.5" fill="${up ? '#6c6c72' : '#2a2a2d'}"${sel ? ` stroke="#c0102a" stroke-width="3" ${plNS}` : ''}/>
+      <path d="M${-tri} ${m.P / 2}L0 ${m.P / 2 + tri}L${tri} ${m.P / 2}Z" fill="#c0102a"/>
+      ${fs * s >= 6 ? `<text x="0" y="0" font-size="${fs.toFixed(1)}" fill="#fff" text-anchor="middle" dominant-baseline="central" font-weight="700">${esc(name)}</text>` : ''}</g>`;
+  });
+  // scritte
+  P.texts.forEach(t => {
+    const sel = PLS.sel && PLS.sel.k === 'text' && PLS.sel.id === t.id;
+    g += `<text x="${t.x}" y="${t.z}" font-size="${t.size || 30}" text-anchor="middle" dominant-baseline="central" fill="${sel ? '#c0102a' : '#77746b'}" font-weight="800" letter-spacing="1">${esc(t.s)}</text>`;
+  });
+  // quote: da muro a muro, fuori dal negozio per i muri esterni
+  if (PLS.quote) P.walls.forEach(w => {
+    const gg = plG(w), L = plIn(w, J); if (L < 15) return;
+    const n = info.nin[w.id] || [gg.nx, gg.nz], sg = (n[0] * gg.nx + n[1] * gg.nz) >= 0 ? 1 : -1, side = info.poly && info.perim.has(w.id) ? -sg : sg;
+    const sa = J[w.id].a.o / 2, sb = gg.L - J[w.id].b.o / 2, o = side * (w.t / 2 + 16 * px), tk = 4 * px;
+    const P2 = (a, oo) => [w.x1 + gg.ux * a + gg.nx * oo, w.z1 + gg.uz * a + gg.nz * oo], mid = P2((sa + sb) / 2, o);
+    let ang = Math.atan2(gg.uz, gg.ux) * 180 / Math.PI; if (ang > 90.5) ang -= 180; if (ang < -89.5) ang += 180;
+    g += `<path d="M${plPt(P2(sa, o))}L${plPt(P2(sb, o))}M${plPt(P2(sa, o - tk))}L${plPt(P2(sa, o + tk))}M${plPt(P2(sb, o - tk))}L${plPt(P2(sb, o + tk))}" stroke="#8d8a80" stroke-width="1" ${plNS}/>
+      <text transform="translate(${plPt(mid)}) rotate(${ang.toFixed(2)})" font-size="${(11 * px).toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="#4d4a43" font-weight="700" stroke="#fbfbf9" stroke-width="${(4 * px).toFixed(2)}" paint-order="stroke">${plFmt(L)}</text>`;
+  });
+  return `<g transform="translate(${ox.toFixed(2)} ${oy.toFixed(2)}) scale(${s.toFixed(5)})">${g}</g>`;
+}
+function plDoorSVG(w, g, d) {
+  const a = Math.max(0, d.c - d.w / 2), b = Math.min(g.L, d.c + d.w / 2), t = w.t, sel = PLS.sel && PLS.sel.k === 'door' && PLS.sel.id === d.id;
+  const P = (sx, o) => [w.x1 + g.ux * sx + g.nx * o, w.z1 + g.uz * sx + g.nz * o], col = sel ? '#c0102a' : '#5a5852';
+  let h = `<polygon points="${plPt(P(a, -t / 2))} ${plPt(P(b, -t / 2))} ${plPt(P(b, t / 2))} ${plPt(P(a, t / 2))}" fill="#fff" stroke="${col}" stroke-width="${sel ? 2 : 1}" ${plNS}/>`;
+  if (d.kind === 'win') h += `<path d="M${plPt(P(a, -t / 6))}L${plPt(P(b, -t / 6))}M${plPt(P(a, t / 6))}L${plPt(P(b, t / 6))}" stroke="${col}" stroke-width="1.2" ${plNS} fill="none"/>`;
+  else {
+    const fl = d.flip || 0, hinge = fl & 1 ? b : a, other = fl & 1 ? a : b, side = fl & 2 ? -1 : 1, o = side * t / 2, r = b - a;
+    let arc = `M${plPt(P(hinge, o + side * r))}`;
+    for (let k = 1; k <= 14; k++) { const an = k / 14 * Math.PI / 2; arc += `L${plPt(P(hinge + (other - hinge) * Math.sin(an), o + side * r * Math.cos(an)))}`; }
+    h += `<path d="M${plPt(P(hinge, o))}L${plPt(P(hinge, o + side * r))}" stroke="${col}" stroke-width="2" ${plNS}/><path d="${arc}" stroke="${col}" stroke-width="1" stroke-dasharray="4 3" fill="none" ${plNS}/>`;
+  }
+  return h;
+}
+function plOverlaySVG() {
+  const { s, ox, oy } = plV, px = 1 / s; let g = '';
+  const mark = (q, col) => `<rect x="${q.x - 4 * px}" y="${q.z - 4 * px}" width="${8 * px}" height="${8 * px}" fill="none" stroke="${col}" stroke-width="2" ${plNS}/>`;
+  const label = (x, z, txt) => `<text x="${x}" y="${z}" font-size="${12 * px}" text-anchor="middle" dominant-baseline="central" fill="#c0102a" font-weight="800" stroke="#fff" stroke-width="${4 * px}" paint-order="stroke">${txt}</text>`;
+  const qcol = q => q.kind === 'pt' ? '#16883a' : q.kind === 'seg' ? '#1f6fd1' : '#c0102a';
+  const C = PLS.chain;
+  if (C && PLS.cur) {
+    const q = plSnap(PLS.cur, C.last, { shift: PLS.shift }), dx = q.x - C.last.x, dz = q.z - C.last.z, L = Math.hypot(dx, dz);
+    if (L > 0.5) {
+      const nx = -dz / L * C.t / 2, nz = dx / L * C.t / 2;
+      g += `<polygon points="${plPt([C.last.x + nx, C.last.z + nz])} ${plPt([q.x + nx, q.z + nz])} ${plPt([q.x - nx, q.z - nz])} ${plPt([C.last.x - nx, C.last.z - nz])}" fill="rgba(192,16,42,.32)" stroke="#c0102a" stroke-width="1" ${plNS}/>`;
+      g += label((C.last.x + q.x) / 2 - dz / L * (C.t / 2 + 14 * px), (C.last.z + q.z) / 2 + dx / L * (C.t / 2 + 14 * px), plFmt(L) + ' cm');
+    }
+    if (q.guide) g += `<path d="M${q.guide[0]} ${q.guide[1]}L${q.x} ${q.z}" stroke="#1f6fd1" stroke-width="1" stroke-dasharray="3 3" ${plNS}/>`;
+    g += mark(q, qcol(q));
+  } else if (PLS.cur && ['wall', 'part', 'col', 'stair', 'text', 'meas'].includes(PLS.tool) && !(PLS.meas && !PLS.meas.b)) {
+    const q = plSnap(PLS.cur, null, {}); g += mark(q, qcol(q));
+  }
+  if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
+  if (PLS.meas) {
+    const a = PLS.meas.a, b = PLS.meas.b || (PLS.cur && plSnap(PLS.cur, a, { shift: PLS.shift, noSeg: true }));
+    g += `<circle cx="${a.x}" cy="${a.z}" r="${3 * px}" fill="#1f6fd1"/>`;
+    if (b) g += `<path d="M${a.x} ${a.z}L${b.x} ${b.z}" stroke="#1f6fd1" stroke-width="2" stroke-dasharray="6 4" ${plNS}/><circle cx="${b.x}" cy="${b.z}" r="${3 * px}" fill="#1f6fd1"/>`
+      + label((a.x + b.x) / 2, (a.z + b.z) / 2 - 12 * px, plFmt(Math.hypot(b.x - a.x, b.z - a.z)) + ' cm');
+  }
+  const sw = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id);
+  if (sw) [[sw.x1, sw.z1], [sw.x2, sw.z2]].forEach(([x, z]) => { g += `<circle cx="${x}" cy="${z}" r="${6 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`; });
+  if (PLS.hoverNode && PLS.tool === 'sel') g += `<circle cx="${PLS.hoverNode.x}" cy="${PLS.hoverNode.z}" r="${7 * px}" fill="rgba(192,16,42,.15)" stroke="#c0102a" stroke-width="1.5" ${plNS}/>`;
+  if (cam.walk) {
+    const k = cam.walk, a = k.yaw * Math.PI / 180, L = 80 * px, cone = (d) => [k.x + Math.sin(a + d) * L, k.z - Math.cos(a + d) * L];
+    g += `<path d="M${k.x} ${k.z}L${plPt(cone(-0.55))}L${plPt(cone(0.55))}Z" fill="rgba(192,16,42,.18)" stroke="#c0102a" stroke-width="1" ${plNS}/><circle cx="${k.x}" cy="${k.z}" r="${7 * px}" fill="#c0102a" stroke="#fff" stroke-width="2" ${plNS}/>`;
+  }
+  return `<g transform="translate(${ox.toFixed(2)} ${oy.toFixed(2)}) scale(${s.toFixed(5)})">${g}</g>`;
+}
+
+/* ── aggancio del puntatore: spigoli dei muri, direzione (orto o 45°) con lunghezza a 5 cm, allineamento agli
+   spigoli, sopra un muro (attacco a T), griglia 5 cm ── */
+function plSnap(p, from, o = {}) {
+  const P = room.plan, tol = 10 / plV.s;
+  let best = null;
+  P.walls.forEach(w => [['a', w.x1, w.z1], ['b', w.x2, w.z2]].forEach(([e, x, z]) => {
+    if (o.skip && o.skip.has(w.id + e)) return;
+    const d = Math.hypot(p.x - x, p.z - z); if (d < tol && (!best || d < best.d)) best = { d, x, z, kind: 'pt' };
+  }));
+  if (best) return best;
+  const ortho = PLS.ortho !== !!o.shift;
+  let q = { x: plR5(p.x), z: plR5(p.z), kind: 'grid' };
+  if (from) {
+    const dx = p.x - from.x, dz = p.z - from.z;
+    let a = Math.atan2(dz, dx);
+    const st = ortho ? Math.PI / 2 : Math.PI / 4, as = Math.round(a / st) * st;
+    if (ortho || Math.abs(as - a) < 0.09) {
+      a = as;
+      const ux = Math.round(Math.cos(a) * 1e6) / 1e6, uz = Math.round(Math.sin(a) * 1e6) / 1e6, Lr = plR5(Math.max(0, dx * ux + dz * uz));
+      q = { x: plR1(from.x + ux * Lr), z: plR1(from.z + uz * Lr), kind: 'dir' };
+      // allineato a uno spigolo che c'è già (stessa x o stessa z), come il puntamento del CAD
+      if (ux === 0 || uz === 0) {
+        let al = null;
+        P.walls.forEach(w => [['a', w.x1, w.z1], ['b', w.x2, w.z2]].forEach(([e, x, z]) => {
+          if (o.skip && o.skip.has(w.id + e)) return;
+          const dd = uz === 0 ? Math.abs(x - q.x) : Math.abs(z - q.z);
+          if (dd < tol && dd > 0.01 && (!al || dd < al.d)) al = { d: dd, x, z };
+        }));
+        if (al) { if (uz === 0) q.x = al.x; else q.z = al.z; q.guide = [al.x, al.z]; }
+      }
+    }
+  }
+  if (!o.noSeg) {
+    let bs = null;
+    P.walls.forEach(w => { if (o.skipW && o.skipW.has(w.id)) return; const s = plSeg(q.x, q.z, w.x1, w.z1, w.x2, w.z2); if (s.d < tol && s.t > 0.01 && s.t < 0.99 && (!bs || s.d < bs.d)) bs = { w, s }; });
+    if (bs) {
+      if (from && q.kind === 'dir') { const X = plIsect(from, q, bs.w); if (X && Math.hypot(X.x - q.x, X.z - q.z) < tol * 2) return { x: plR1(X.x), z: plR1(X.z), kind: 'seg', w: bs.w }; }
+      return { x: plR1(bs.s.x), z: plR1(bs.s.z), kind: 'seg', w: bs.w };
+    }
+  }
+  return q;
+}
+function plIsect(p, q, w) {
+  const rx = q.x - p.x, rz = q.z - p.z, sx = w.x2 - w.x1, sz = w.z2 - w.z1, den = rx * sz - rz * sx;
+  if (Math.abs(den) < 1e-6) return null;
+  const t = ((w.x1 - p.x) * sz - (w.z1 - p.z) * sx) / den;
+  return { x: p.x + rx * t, z: p.z + rz * t };
+}
+
+/* ── muri a catena ── */
+function plChainClick(p) {
+  const C = PLS.chain;
+  if (!C) {
+    const q = plSnap(p, null, {});
+    // partendo sopra un muro, la prima lunghezza scritta si misura dalla faccia del muro (off = mezzo spessore)
+    PLS.chain = { start: { x: q.x, z: q.z }, last: { x: q.x, z: q.z }, t: PLS.tool === 'part' ? 10 : 30, ids: [], off: q.kind === 'seg' && q.w ? q.w.t / 2 : 0 };
+    planDraw(true); plHintSync(); return;
+  }
+  plChainTo(plSnap(p, C.last, { shift: PLS.shift }));
+}
+function plChainTo(q) {
+  const C = PLS.chain; if (!C || plSame(q.x, q.z, C.last.x, C.last.z)) return;
+  plPush();
+  const w = { id: uid(), x1: C.last.x, z1: C.last.z, x2: q.x, z2: q.z, t: C.t };
+  room.plan.walls.push(w); C.ids.push(w.id);
+  const closed = C.ids.length >= 3 && plSame(q.x, q.z, C.start.x, C.start.z);
+  C.last = { x: q.x, z: q.z };
+  if (closed) {
+    if (C.t >= 20) plOffsetOut(C.ids);
+    PLS.chain = null; toast(C.t >= 20 ? 'Perimetro chiuso: le misure che hai disegnato sono quelle interne' : 'Pareti chiuse');
+  }
+  plCommit(); plHintSync();
+}
+function plEndChain() { PLS.chain = null; planDraw(true); plHintSync(); }
+/* perimetro chiuso con il Muro: la linea disegnata diventa il filo interno, lo spessore va verso l'esterno
+   (se ai suoi spigoli sono attaccati altri muri resta centrato, per non staccarli) */
+function plOffsetOut(ids) {
+  const W = ids.map(plW).filter(Boolean), n = W.length; if (n < 3) return;
+  const V = W.map(w => [w.x1, w.z1]), o = W[0].t / 2;
+  if (room.plan.walls.some(x => !ids.includes(x.id) && V.some(v => plSeg(v[0], v[1], x.x1, x.z1, x.x2, x.z2).d < 0.6))) return;
+  const N = W.map(w => { const g = plG(w), out = !plPip((w.x1 + w.x2) / 2 + g.nx, (w.z1 + w.z2) / 2 + g.nz, V); return { nx: out ? g.nx : -g.nx, nz: out ? g.nz : -g.nz, g }; });
+  const NV = V.map((v, i) => {
+    const A = N[(i + n - 1) % n], B = N[i];               // muro che arriva e muro che parte da questo spigolo
+    const p1 = [v[0] + A.nx * o, v[1] + A.nz * o], p2 = [v[0] + B.nx * o, v[1] + B.nz * o];
+    const den = A.g.ux * B.g.uz - A.g.uz * B.g.ux;
+    if (Math.abs(den) < 1e-3) return p2;
+    const t = ((p2[0] - p1[0]) * B.g.uz - (p2[1] - p1[1]) * B.g.ux) / den;
+    return [p1[0] + A.g.ux * t, p1[1] + A.g.uz * t];
+  });
+  W.forEach((w, i) => { const a = NV[i], b = NV[(i + 1) % n]; w.x1 = plR1(a[0]); w.z1 = plR1(a[1]); w.x2 = plR1(b[0]); w.z2 = plR1(b[1]); });
+}
+function plLenGo(dir) {
+  const C = PLS.chain, inp = document.getElementById('plLen'); if (!C || !inp) return;
+  let L = parseFloat(String(inp.value).replace(',', '.'));
+  if (!(L > 0)) { toast('Scrivi la lunghezza in cm'); inp.focus(); return; }
+  let ux, uz;
+  if (dir) [ux, uz] = { r: [1, 0], d: [0, 1], l: [-1, 0], u: [0, -1] }[dir];
+  else {
+    const q = PLS.cur ? plSnap(PLS.cur, C.last, { shift: PLS.shift, noSeg: true }) : null;
+    let dx = q ? q.x - C.last.x : 0, dz = q ? q.z - C.last.z : 0;
+    if (Math.hypot(dx, dz) < 1) { const lw = plW(C.ids[C.ids.length - 1]); if (lw) { dx = lw.x2 - lw.x1; dz = lw.z2 - lw.z1; } else { dx = 1; dz = 0; } }
+    const LL = Math.hypot(dx, dz); ux = dx / LL; uz = dz / LL;
+  }
+  if (!C.ids.length) L += C.off || 0;
+  inp.value = '';
+  plChainTo({ x: plR1(C.last.x + ux * L), z: plR1(C.last.z + uz * L), kind: 'len' });
+  setTimeout(() => { const i2 = document.getElementById('plLen'); if (i2 && PLS.chain) i2.focus(); }, 0);
+}
+
+/* ── altri elementi ── */
+function plAddCol(p) {
+  const q = plSnap(p, null, { noSeg: true }); plPush();
+  const c = { id: uid(), x: q.x, z: q.z, w: 40, d: 40, round: false }; room.plan.cols.push(c);
+  PLS.sel = { k: 'col', id: c.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+}
+function plAddStair(p) {
+  const q = plSnap(p, null, { noSeg: true }), H = room.h, n = Math.max(3, Math.round(H / 17.5)); plPush();
+  const s = { id: uid(), x: q.x, z: q.z, w: 100, l: n * 28, n, h: H, rot: 0 }; room.plan.stairs.push(s);
+  PLS.sel = { k: 'stair', id: s.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+}
+function plNearWall(p, tolPx) {
+  const tol = tolPx / plV.s; let best = null;
+  room.plan.walls.forEach(w => { const s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2), d = s.d - w.t / 2; if (d < tol && (!best || d < best.d)) best = { w, s, d }; });
+  return best;
+}
+function plAddDoor(p, kind, wall) {
+  const best = wall ? { w: wall, s: { t: 0.5 } } : plNearWall(p, 14);
+  if (!best) { toast('Clicca sopra un muro'); return; }
+  const g = plG(best.w), dw = kind === 'win' ? 150 : 90;
+  if (g.L < dw + 10) { toast('Il muro è troppo corto'); return; }
+  plPush();
+  const d = { id: uid(), wall: best.w.id, c: Math.max(dw / 2, Math.min(g.L - dw / 2, plR5(best.s.t * g.L))), w: dw, h: kind === 'win' ? 150 : 210, kind, sill: kind === 'win' ? 90 : 0, flip: 0 };
+  room.plan.doors.push(d); PLS.sel = { k: 'door', id: d.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+}
+async function plAddText(p) {
+  const q = plSnap(p, null, { noSeg: true }), s = await askText('Scritta da mettere nella pianta (es. Magazzino, Ufficio, Bagno, Cassa)', '');
+  if (!s || !s.trim()) return;
+  plPush(); const t = { id: uid(), x: q.x, z: q.z, s: s.trim().slice(0, 40), size: 30 }; room.plan.texts.push(t);
+  PLS.sel = { k: 'text', id: t.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+}
+function plDelete() {
+  const s = PLS.sel; if (!s || !plEl(s.k, s.id)) return;
+  plPush(); const P = room.plan;
+  if (s.k === 'wall') { P.walls = P.walls.filter(w => w.id !== s.id); P.doors = P.doors.filter(d => d.wall !== s.id); }
+  else P[PL_KEY[s.k]] = P[PL_KEY[s.k]].filter(x => x.id !== s.id);
+  PLS.sel = null; plCommit();
+}
+function plDup() {
+  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text'].includes(s.k)) return;
+  plPush(); const x = Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 }); plList(s.k).push(x);
+  PLS.sel = { k: s.k, id: x.id }; plCommit();
+}
+function plSplit() {
+  const w = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id); if (!w) return;
+  plPush();
+  const mx = plR1((w.x1 + w.x2) / 2), mz = plR1((w.z1 + w.z2) / 2), L1 = Math.hypot(mx - w.x1, mz - w.z1);
+  const w2 = Object.assign({}, w, { id: uid(), x1: mx, z1: mz }); w.x2 = mx; w.z2 = mz;
+  room.plan.walls.push(w2);
+  room.plan.doors.forEach(d => { if (d.wall === w.id && d.c > L1) { d.wall = w2.id; d.c -= L1; } });
+  plCommit(); toast('Muro diviso in due: trascina lo spigolo nel mezzo per piegarlo');
+}
+/* lunghezza nuova: si sposta l'estremo finale; i muri attaccati di traverso si spostano interi (la stanza si allunga) */
+function plWallLen(w, Lnew) {
+  const g = plG(w), d = Lnew - g.L; if (Math.abs(d) < 0.05) return;
+  const mx = g.ux * d, mz = g.uz * d, nodes = [[w.x2, w.z2]];
+  plEndsAt(w.x2, w.z2).forEach(({ o, e }) => { if (o === w) return; const go = plG(o); if (Math.abs(g.ux * go.uz - g.uz * go.ux) > 0.05) nodes.push(e === 'a' ? [o.x2, o.z2] : [o.x1, o.z1]); });
+  const ends = nodes.flatMap(([x, z]) => plEndsAt(x, z)), seen = new Set();
+  ends.forEach(({ o, e }) => { const k = o.id + e; if (seen.has(k)) return; seen.add(k); if (e === 'a') { o.x1 = plR1(o.x1 + mx); o.z1 = plR1(o.z1 + mz); } else { o.x2 = plR1(o.x2 + mx); o.z2 = plR1(o.z2 + mz); } });
+}
+/* spessore nuovo: i muri esterni crescono verso fuori (le misure interne restano), gli altri restano centrati */
+function plWallT(w, t) {
+  const info = plTopology(), dt = t - w.t;
+  if (info.poly && info.perim.has(w.id) && Math.abs(dt) > 0.05) {
+    const n = info.nin[w.id], mx = -n[0] * dt / 2, mz = -n[1] * dt / 2, seen = new Set();
+    [...plEndsAt(w.x1, w.z1), ...plEndsAt(w.x2, w.z2)].forEach(({ o, e }) => { const k = o.id + e; if (seen.has(k)) return; seen.add(k); if (e === 'a') { o.x1 = plR1(o.x1 + mx); o.z1 = plR1(o.z1 + mz); } else { o.x2 = plR1(o.x2 + mx); o.z2 = plR1(o.z2 + mz); } });
+  }
+  w.t = t;
+}
+function plSet(f, v) {
+  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el) return;
+  const n = parseFloat(String(v).replace(',', '.')), num = Number.isFinite(n);
+  plPush();
+  if (s.k === 'wall') {
+    const J = plJoints()[el.id], abs = plDoorAbs();
+    if (f === 'len' && num && n > 5) plWallLen(el, n + (J.a.o + J.b.o) / 2);
+    if (f === 't' && num && n >= 2) plWallT(el, Math.min(200, n));
+    plDoorFix(abs.filter(o => o.d.wall !== el.id || f !== 'len'));
+    if (f === 'h') { if (num && n > 5 && Math.abs(n - room.h) > 0.5) el.h = Math.min(1000, n); else delete el.h; }
+  } else if (s.k === 'door') {
+    const w = plW(el.wall), g = plG(w), J = plJoints()[w.id];
+    if (f === 'kind') { el.kind = v; if (v === 'win') { el.sill = el.sill || 90; el.h = Math.min(el.h, 150); } else { el.sill = 0; el.h = Math.max(el.h, 210); } }
+    if (f === 'w' && num && n >= 20) el.w = Math.min(g.L, n);
+    if (f === 'h' && num && n >= 20) el.h = n;
+    if (f === 'sill' && num && n >= 0) el.sill = n;
+    if (f === 'da' && num) el.c = n + J.a.o / 2 + el.w / 2;
+    if (f === 'db' && num) el.c = g.L - J.b.o / 2 - n - el.w / 2;
+    if (f === 'flip') el.flip = ((el.flip || 0) + 1) % 4;
+    el.c = plR1(Math.max(el.w / 2, Math.min(g.L - el.w / 2, el.c)));
+  } else if (s.k === 'col') {
+    if (f === 'round') el.round = v === true || v === 'true';
+    if ((f === 'w' || f === 'd') && num && n >= 5) el[f] = n;
+    if (f === 'h') { if (num && n > 5 && Math.abs(n - room.h) > 0.5) el.h = n; else delete el.h; }
+    if ((f === 'x' || f === 'z') && num) el[f] = n;
+  } else if (s.k === 'stair') {
+    if ((f === 'w' || f === 'l' || f === 'h') && num && n >= 20) el[f] = n;
+    if (f === 'n' && num && n >= 2) el.n = Math.min(60, Math.round(n));
+    if (f === 'rot' && num) el.rot = ((Math.round(n) % 360) + 360) % 360;
+    if (f === 'rot+') el.rot = (((el.rot || 0) + +v) % 360 + 360) % 360;
+  } else if (s.k === 'text') {
+    if (f === 's' && String(v).trim()) el.s = String(v).trim().slice(0, 40);
+    if (f === 'size' && num && n >= 5) el.size = n;
+  }
+  plCommit();
+}
+/* pannello a sinistra: misure dell'elemento scelto, o come si disegna */
+function plSideRefresh() {
+  const box = document.getElementById('planSelBox'); if (!box) return;
+  const rb = document.getElementById('roomSelBox'); if (rb) rb.hidden = !roomSel;
+  const s = PLS.sel, el = s && plEl(s.k, s.id);
+  if (!el) {
+    box.hidden = !!roomSel;
+    box.innerHTML = `<h4>Come si disegna</h4><div class="plhelp">
+      <p><b>Muro</b> e <b>Parete</b>: clicca i punti uno dopo l'altro. Per una misura esatta scrivi i cm e premi Invio (o una freccia).
+        Chiudendo sul primo punto, la linea disegnata è il filo interno: lo spessore del muro va verso l'esterno.</p>
+      <p><b>Seleziona</b>: clicca un muro, una porta, una colonna… per cambiarne le misure qui. Trascina per spostare, trascina gli spigoli per allungare.</p>
+      <p><b>Porta</b> e <b>Finestra</b>: clicca sopra un muro. Le quote sono le misure da muro a muro.</p>
+      <p>Ctrl+Z annulla · Canc elimina · Esc finisce · Maiusc: muri dritti o angoli liberi.<br>Nel 3D premi <b>Cammina</b> per entrare nel negozio.</p>
+      <p style="color:var(--dark)">Ingombro esterno ${plFmt(room.w / 100)} × ${plFmt(room.d / 100)} m</p></div>`;
+    return;
+  }
+  box.hidden = false;
+  const inp = (lab, f, val, unit = 'cm', step = 1) => `<div class="row">${lab} <input type="number" step="${step}" value="${plR1(val)}" onchange="plSet('${f}', this.value)"> ${unit}</div>`;
+  const tail = (dup) => `<div class="btns">${dup ? `<button class="btn" onclick="plDup()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>` : ''}<button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
+  let h = '';
+  if (s.k === 'wall') {
+    const J = plJoints(), g = plG(el), ds = plDoorsOf(el).length;
+    h = `<h4>${el.t >= 20 ? 'Muro' : 'Parete'} selezionato</h4>
+      ${inp('Lunghezza da muro a muro', 'len', plIn(el, J))}
+      ${inp('Spessore', 't', el.t)}
+      <div class="btns">${[8, 10, 12, 15, 20, 30, 40].map(t => `<button class="btn ${el.t === t ? 'dark' : ''}" onclick="plSet('t', ${t})">${t}</button>`).join('')}</div>
+      ${inp('Altezza', 'h', plWH(el))}
+      <div class="s">Asse ${plFmt(g.L)} cm · ${plFmt(((Math.atan2(-g.uz, g.ux) * 180 / Math.PI) + 360) % 360)}°${ds ? ` · ${ds} tra porte e finestre` : ''}. Più basso dei muri = muretto (grigio chiaro nella pianta).</div>
+      <div class="btns"><button class="btn" onclick="plWallDoor('door')">+ Porta</button><button class="btn" onclick="plWallDoor('win')">+ Finestra</button>
+        <button class="btn" onclick="plSplit()" title="Due muri con uno spigolo nel mezzo: trascinandolo il muro si piega">Dividi in due</button></div>${tail(false)}`;
+  } else if (s.k === 'door') {
+    const w = plW(el.wall), g = plG(w), J = plJoints()[w.id], win = el.kind === 'win';
+    h = `<h4>${win ? 'Finestra / vetrina' : 'Porta'} selezionata</h4>
+      <div class="btns"><button class="btn ${!win ? 'dark' : ''}" onclick="plSet('kind', 'door')">Porta</button><button class="btn ${win ? 'dark' : ''}" onclick="plSet('kind', 'win')">Finestra</button></div>
+      ${inp('Larghezza', 'w', el.w)}${inp('Altezza', 'h', el.h)}${win ? inp('Da terra', 'sill', el.sill || 0) : ''}
+      ${inp('Distanza da un lato', 'da', el.c - el.w / 2 - J.a.o / 2)}${inp('dall\'altro lato', 'db', g.L - J.b.o / 2 - el.c - el.w / 2)}
+      ${win ? '<div class="s">Da terra 0 = vetrina fino al pavimento.</div>' : `<div class="btns"><button class="btn" onclick="plSet('flip')">Gira l'apertura</button></div>`}${tail(false)}`;
+  } else if (s.k === 'col') {
+    h = `<h4>Colonna selezionata</h4>
+      <div class="btns"><button class="btn ${!el.round ? 'dark' : ''}" onclick="plSet('round', false)">Quadrata</button><button class="btn ${el.round ? 'dark' : ''}" onclick="plSet('round', true)">Tonda</button></div>
+      ${inp(el.round ? 'Diametro' : 'Larghezza', 'w', el.w)}${el.round ? '' : inp('Profondità', 'd', el.d)}${inp('Altezza', 'h', el.h || room.h)}
+      ${inp('X', 'x', el.x)}${inp('Y', 'z', el.z)}${tail(true)}`;
+  } else if (s.k === 'stair') {
+    const n = Math.max(2, el.n | 0);
+    h = `<h4>Scala selezionata</h4>
+      ${inp('Larghezza', 'w', el.w)}${inp('Lunghezza', 'l', el.l)}${inp('Gradini', 'n', n, '')}${inp('Altezza da salire', 'h', el.h || room.h)}
+      <div class="s">Alzata ${plFmt((el.h || room.h) / n)} cm · pedata ${plFmt(el.l / n)} cm. La freccia indica dove sale.</div>
+      <div class="btns"><button class="btn" onclick="plSet('rot+', -90)">⟲ 90°</button><button class="btn" onclick="plSet('rot+', 90)">⟳ 90°</button><button class="btn" onclick="plSet('rot+', 180)">Gira 180°</button></div>
+      ${inp('Rotazione', 'rot', el.rot || 0, '°', 5)}${tail(true)}`;
+  } else if (s.k === 'text') {
+    h = `<h4>Scritta selezionata</h4>
+      <div class="row"><input type="text" value="${esc(el.s)}" onchange="plSet('s', this.value)"></div>${inp('Grandezza', 'size', el.size || 30)}${tail(true)}`;
+  }
+  box.innerHTML = h;
+}
+function plWallDoor(kind) { const w = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id); if (w) plAddDoor(null, kind, w); }
+
+/* ── mouse e dita sulla pianta ── */
+function plToW(e) { const r = e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : document.getElementById('plSvg').getBoundingClientRect(); return { x: (e.clientX - r.left - plV.ox) / plV.s, z: (e.clientY - r.top - plV.oy) / plV.s }; }
+function plZoomAt(mx, my, f) {
+  const s = Math.max(0.02, Math.min(12, plV.s * f)), wx = (mx - plV.ox) / plV.s, wz = (my - plV.oy) / plV.s;
+  plV = { s, ox: mx - wx * s, oy: my - wz * s }; plStatic = null; planDraw();
+}
+function plHit(p) {
+  const tol = 8 / plV.s, P = room.plan;
+  if (cam.walk && Math.hypot(p.x - cam.walk.x, p.z - cam.walk.z) < tol * 2) return { k: 'walker' };
+  for (const w of P.walls) { if (Math.hypot(p.x - w.x1, p.z - w.z1) < tol) return { k: 'node', x: w.x1, z: w.z1 }; if (Math.hypot(p.x - w.x2, p.z - w.z2) < tol) return { k: 'node', x: w.x2, z: w.z2 }; }
+  for (const d of P.doors) { const w = plW(d.wall); if (!w) continue; const g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); if (s.d < w.t / 2 + tol && Math.abs(s.t * g.L - d.c) < d.w / 2) return { k: 'door', id: d.id }; }
+  for (const it of room.items.slice().sort((a, b) => elevY(b) - elevY(a))) { const m = roomModels[it.id]; if (!m) continue; const l = plLocal(it, p.x, p.z); if (Math.abs(l.x) <= m.L / 2 + 2 && Math.abs(l.z) <= m.P / 2 + 2) return { k: 'item', id: it.id }; }
+  for (const c of P.cols) if (c.round ? Math.hypot(p.x - c.x, p.z - c.z) < c.w / 2 + tol : Math.abs(p.x - c.x) < c.w / 2 + tol && Math.abs(p.z - c.z) < c.d / 2 + tol) return { k: 'col', id: c.id };
+  for (const t of P.texts) { const sz = t.size || 30; if (Math.abs(p.x - t.x) < sz * 0.33 * t.s.length + tol && Math.abs(p.z - t.z) < sz / 2 + tol) return { k: 'text', id: t.id }; }
+  for (const s of P.stairs) { const l = plLocal(s, p.x, p.z); if (Math.abs(l.x) < s.w / 2 + tol && Math.abs(l.z) < s.l / 2 + tol) return { k: 'stair', id: s.id }; }
+  const nw = plNearWall(p, 8);
+  return nw ? { k: 'wall', id: nw.w.id } : null;
+}
+function plItemDom(it) { const el = document.querySelector(`#roomScene .ritem[data-id="${it.id}"]`); if (el) el.style.transform = itemT(it); if (window.RoomGL) RoomGL.poke(); }
+function plDragStart(D) {
+  const h = D.hit;
+  if (!h) { D.kind = 'pan'; return; }
+  D.kind = h.k;
+  if (h.k === 'walker') return;
+  if (h.k === 'item') {
+    const it = room.items.find(i => i.id === h.id); if (!it) { D.kind = 'pan'; return; }
+    if (roomSel !== it.id) { roomSel = it.id; PLS.sel = null; renderRoom(); }
+    const carry = stackedAbove(it);
+    Object.assign(D, { it, skip: new Set(carry.map(o => o.id)), o: { x: it.x, z: it.z, y: elevY(it) }, kids: carry.map(o => ({ o, dx: o.x - it.x, dz: o.z - it.z, dy: elevY(o) - elevY(it) })) });
+    return;
+  }
+  plPush();
+  if (h.k === 'node' || h.k === 'wall') D.abs = plDoorAbs();
+  if (h.k === 'node') {
+    D.ends = plEndsAt(h.x, h.z); D.skip = new Set(D.ends.map(E => E.o.id + E.e)); D.skipW = new Set(D.ends.map(E => E.o.id));
+    const E = D.ends[0]; D.from = D.ends.length === 1 ? (E.e === 'a' ? { x: E.o.x2, z: E.o.z2 } : { x: E.o.x1, z: E.o.z1 }) : null;
+  } else if (h.k === 'wall') {
+    const w = plW(h.id); PLS.sel = { k: 'wall', id: w.id }; D.w = w;
+    D.ends = [...plEndsAt(w.x1, w.z1), ...plEndsAt(w.x2, w.z2)].map(E => ({ o: E.o, e: E.e, x: E.e === 'a' ? E.o.x1 : E.o.x2, z: E.e === 'a' ? E.o.z1 : E.o.z2 }));
+  } else if (h.k === 'door') { PLS.sel = { k: 'door', id: h.id }; D.d = plEl('door', h.id); }
+  else { const el = plEl(h.k, h.id); PLS.sel = { k: h.k, id: h.id }; D.el = el; D.o = { x: el.x, z: el.z }; }
+  if (roomSel) { roomSel = null; renderRoomSide(); }
+  plSideRefresh();
+}
+function plDragMove(D, p, e) {
+  const dx = p.x - D.p0.x, dz = p.z - D.p0.z;
+  switch (D.kind) {
+    case 'pan': plV.ox = D.ox + (e.clientX - D.sx); plV.oy = D.oy + (e.clientY - D.sy); plStatic = null; planDraw(); return;
+    case 'walker': cam.walk.x = p.x; cam.walk.z = p.z; applyCam(); planDraw(true); return;
+    case 'item': {
+      const it = D.it; it.x = plR5(D.o.x + dx); it.z = plR5(D.o.z + dz); if (!isSystem(it)) it.y = D.o.y;
+      snapItem(it, D.skip);
+      D.kids.forEach(k => { k.o.x = it.x + k.dx; k.o.z = it.z + k.dz; k.o.y = elevY(it) + k.dy; k.o.rot = it.rot; plItemDom(k.o); });
+      plItemDom(it); plStatic = null; planDraw(); return;
+    }
+    case 'node': { const q = plSnap(p, D.from, { skip: D.skip, skipW: D.skipW, shift: e.shiftKey }); D.ends.forEach(E => plSetEnd(E.o, E.e, q.x, q.z)); plDoorFix(D.abs); break; }
+    case 'wall': {
+      let mx = dx, mz = dz; const g = plG(D.w);
+      if (PLS.ortho !== e.shiftKey) { const k = plR5(mx * g.nx + mz * g.nz); mx = g.nx * k; mz = g.nz * k; } else { mx = plR5(mx); mz = plR5(mz); }
+      D.ends.forEach(E => plSetEnd(E.o, E.e, plR1(E.x + mx), plR1(E.z + mz))); plDoorFix(D.abs); break;
+    }
+    case 'door': { const w = plW(D.d.wall), g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); D.d.c = Math.max(D.d.w / 2, Math.min(g.L - D.d.w / 2, plR5(s.t * g.L))); break; }
+    default: D.el.x = plR5(D.o.x + dx); D.el.z = plR5(D.o.z + dz);
+  }
+  plStatic = null; planDraw();
+}
+function plDragEnd(D) {
+  if (D.kind === 'pan' || D.kind === 'walker') return;
+  if (D.kind === 'item') { settleStacks(); saveRoom(); renderRoom(); return; }
+  plCommit();
+}
+function plClick(p, hit, e) {
+  switch (PLS.tool) {
+    case 'sel':
+      if (!hit) {
+        if (cam.walk) { cam.walk.x = p.x; cam.walk.z = p.z; applyCam(); planDraw(true); return; }
+        if (roomSel) { PLS.sel = null; selectItem(null); return; }
+        if (PLS.sel) { PLS.sel = null; plStatic = null; planDraw(); plSideRefresh(); }
+        return;
+      }
+      if (hit.k === 'walker') return;
+      if (hit.k === 'item') { PLS.sel = null; selectItem(hit.id); return; }
+      if (hit.k === 'node') { const nw = plNearWall(p, 10); if (!nw) return; hit = { k: 'wall', id: nw.w.id }; }
+      PLS.sel = { k: hit.k, id: hit.id };
+      if (roomSel) { roomSel = null; renderRoom(); } else { plStatic = null; planDraw(); plSideRefresh(); }
+      return;
+    case 'wall': case 'part': plChainClick(p); return;
+    case 'col': plAddCol(p); return;
+    case 'stair': plAddStair(p); return;
+    case 'door': case 'win': plAddDoor(p, PLS.tool); return;
+    case 'text': plAddText(p); return;
+    case 'meas': {
+      const q = plSnap(p, PLS.meas && !PLS.meas.b ? PLS.meas.a : null, { shift: e.shiftKey, noSeg: true });
+      if (!PLS.meas || PLS.meas.b) PLS.meas = { a: q }; else PLS.meas.b = q;
+      planDraw(true); plHintSync(); return;
+    }
+  }
+}
+function planBind(svg) {
+  svg.addEventListener('pointerdown', e => {
+    if (e.button === 2) return;
+    try { svg.setPointerCapture(e.pointerId); } catch (er) {}
+    PLS.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (PLS.ptrs.size === 2) {                          // due dita: zoom e spostamento
+      const [a, b] = [...PLS.ptrs.values()];
+      if (PLS.drag && PLS.drag.moved && PLS.drag.kind !== 'pan') plDragEnd(PLS.drag);
+      PLS.drag = null; PLS.pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, s: plV.s, ox: plV.ox, oy: plV.oy };
+      return;
+    }
+    const p = plToW(e); PLS.shift = e.shiftKey;
+    PLS.drag = { hit: PLS.tool === 'sel' ? plHit(p) : null, p0: p, sx: e.clientX, sy: e.clientY, moved: false, ox: plV.ox, oy: plV.oy };
+  });
+  svg.addEventListener('pointermove', e => {
+    if (PLS.ptrs.has(e.pointerId)) PLS.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (PLS.pinch) {
+      if (PLS.ptrs.size < 2) return;
+      const [a, b] = [...PLS.ptrs.values()], P0 = PLS.pinch, r = svg.getBoundingClientRect();
+      const s = Math.max(0.02, Math.min(12, P0.s * Math.hypot(a.x - b.x, a.y - b.y) / P0.d));
+      const wx = (P0.mx - r.left - P0.ox) / P0.s, wz = (P0.my - r.top - P0.oy) / P0.s;
+      plV = { s, ox: (a.x + b.x) / 2 - r.left - wx * s, oy: (a.y + b.y) / 2 - r.top - wz * s }; plStatic = null; planDraw(); return;
+    }
+    const p = plToW(e); PLS.shift = e.shiftKey;
+    const D = PLS.drag;
+    if (D) {
+      if (!D.moved && Math.abs(e.clientX - D.sx) + Math.abs(e.clientY - D.sy) > 4) { D.moved = true; plDragStart(D); }
+      if (D.moved) plDragMove(D, p, e);
+      return;
+    }
+    PLS.cur = p;
+    if (PLS.tool === 'sel') { const h = plHit(p); svg.style.cursor = !h ? 'grab' : h.k === 'node' ? 'crosshair' : 'move'; PLS.hoverNode = h && h.k === 'node' ? h : null; }
+    else { svg.style.cursor = 'crosshair'; PLS.hoverNode = null; }
+    planDraw(true);
+  });
+  svg.addEventListener('pointerup', e => {
+    PLS.ptrs.delete(e.pointerId);
+    if (PLS.pinch) { if (PLS.ptrs.size < 2) PLS.pinch = null; PLS.drag = null; return; }
+    const D = PLS.drag; PLS.drag = null; if (!D) return;
+    if (D.moved) { plDragEnd(D); return; }
+    PLS.cur = plToW(e);
+    plClick(D.p0, D.hit, e);
+  });
+  svg.addEventListener('pointercancel', e => { PLS.ptrs.delete(e.pointerId); if (PLS.drag && PLS.drag.moved) plDragEnd(PLS.drag); PLS.drag = null; PLS.pinch = null; });
+  svg.addEventListener('pointerleave', () => { if (!PLS.drag) { PLS.cur = null; PLS.hoverNode = null; planDraw(true); } });
+  svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); plZoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
+  svg.addEventListener('dblclick', e => {
+    if (PLS.chain) { e.preventDefault(); plEndChain(); return; }
+    if (PLS.tool === 'sel') { const h = plHit(plToW(e)); if (h && h.k === 'item' && DISP[(room.items.find(i => i.id === h.id) || {}).disp] && DISP[room.items.find(i => i.id === h.id).disp].slots) { roomSel = h.id; editItem(); } }
+  });
+  svg.addEventListener('contextmenu', e => { e.preventDefault(); if (PLS.chain) plEndChain(); else if (PLS.tool !== 'sel') plTool('sel'); });
+}
+
+/* ── tastiera: camminata, annulla, Esc, Canc, lunghezza dei muri, frecce ── */
+window.addEventListener('keydown', e => {
+  const view = document.body.dataset.view;
+  if (!room || !room.plan || (view !== 'room' && view !== 'show')) return;
+  const inInput = e.target.matches && e.target.matches('input, select, textarea'), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
+  if (cam.walk && !cam.focus && !inInput && !e.ctrlKey && !e.metaKey) {
+    const k = e.key.toLowerCase(), m = { arrowup: [1, 0], w: [1, 0], arrowdown: [-1, 0], s: [-1, 0], a: [0, -1], d: [0, 1] }[k];
+    if (m) { plWalkMove(m[0] * 25, m[1] * 22); stop(); return; }
+    if (k === 'arrowleft' || k === 'arrowright') { plWalkTurn(k === 'arrowleft' ? -6 : 6); stop(); return; }
+  }
+  if (view !== 'room') return;
+  if (e.target.id === 'plLen') { if (e.key === 'Enter') { plLenGo(); stop(); } else if (e.key === 'Escape') { e.target.blur(); plEndChain(); stop(); } return; }
+  if (inInput) return;
+  const ctrl = e.ctrlKey || e.metaKey, k = e.key.toLowerCase();
+  if (ctrl && k === 'z') { if (e.shiftKey) plRedoGo(); else plUndoGo(); stop(); return; }
+  if (ctrl && k === 'y') { plRedoGo(); stop(); return; }
+  if (e.key === 'Escape') {
+    if (PLS.chain) plEndChain(); else if (PLS.meas) { PLS.meas = null; planDraw(true); plHintSync(); }
+    else if (PLS.tool !== 'sel') plTool('sel'); else if (PLS.sel) { PLS.sel = null; plStatic = null; planDraw(); plSideRefresh(); }
+    else return;
+    stop(); return;
+  }
+  if (PLS.chain && /^[0-9]$/.test(e.key)) { const i = document.getElementById('plLen'); if (i) { i.focus(); i.value = e.key; stop(); } return; }
+  if (PLS.sel && (e.key === 'Delete' || e.key === 'Backspace')) { plDelete(); stop(); return; }
+  if (PLS.sel && e.key.startsWith('Arrow') && ['col', 'stair', 'text', 'door'].includes(PLS.sel.k)) {
+    const el = plEl(PLS.sel.k, PLS.sel.id); if (!el) return;
+    const st = e.shiftKey ? 50 : 5, dx = { ArrowLeft: -st, ArrowRight: st }[e.key] || 0, dz = { ArrowUp: -st, ArrowDown: st }[e.key] || 0;
+    plPush();
+    if (PLS.sel.k === 'door') { const g = plG(plW(el.wall)); el.c = Math.max(el.w / 2, Math.min(g.L - el.w / 2, el.c + (dx || dz))); }
+    else { el.x += dx; el.z += dz; }
+    plCommit(); stop(); return;
+  }
+  if (e.key === 'Shift' && !PLS.shift) { PLS.shift = true; if (PLS.chain || PLS.meas) planDraw(true); }
+}, true);
+window.addEventListener('keyup', e => { if (e.key === 'Shift' && PLS.shift) { PLS.shift = false; if (room && room.plan && (PLS.chain || PLS.meas)) planDraw(true); } });
