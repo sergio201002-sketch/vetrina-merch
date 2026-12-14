@@ -571,6 +571,7 @@ function planSideHTML() {
         <div class="row">Profondità interna <input type="number" id="plqD" value="700" step="5"> cm</div>
         <div class="row">Spessore muri <input type="number" id="plqT" value="30" step="1"> cm</div>
         <button class="btn dark" onclick="plQuickRect()" style="width:100%">Crea i 4 muri</button></details></div>
+    <div class="sec plprops" id="plAmbSec">${plAmbHTML()}</div>
     <div class="sec plprops" id="plBgSec">${plBgHTML()}</div>
     <div class="sec selbox plprops" id="planSelBox"></div>`;
 }
@@ -594,6 +595,20 @@ function plBgHTML() {
     <div class="s">Adesso la piantina è larga ${plFmt(bg.iw * bg.s / 100)} m. Poi disegna i muri sopra col Muro: si agganciano tra loro come sempre.</div>
     <div class="btns"><button class="btn" onclick="plBgRetrace()" title="Toglie muri, porte e finestre disegnati (colonne, scale ed espositori restano) e prende il Muro">Togli i muri e ricalca</button>
       <button class="btn" onclick="plBgPick()">Cambia</button><button class="btn" onclick="plBgDel()"><svg class="ic"><use href="#i-trash"/></svg></button></div>`;
+}
+/* ── luce e pavimento del 3D (realistico, luce3d.js): room.plan.amb = { l luce, f pavimento, w pareti, off } ── */
+function plAmbHTML() {
+  const A = Object.assign({}, AMB_DEF, room.plan.amb || {}), off = !!A.off;
+  const row = (k, lab, opts) => `<div class="s" style="margin:8px 0 4px">${lab}</div><div class="btns" style="margin:0">${Object.entries(opts).map(([v, n]) => `<button class="btn ${A[k] === v ? 'dark' : ''}" onclick="plAmbSet('${k}','${v}')" ${off ? 'disabled' : ''}>${Array.isArray(n) ? n[0] : n.name || n}</button>`).join('')}</div>`;
+  return `<h4>Luce e pavimento del 3D</h4>
+    <div class="btns"><button class="btn ${!off ? 'dark' : ''}" onclick="plAmbSet('off', false)">Realistico</button><button class="btn ${off ? 'dark' : ''}" onclick="plAmbSet('off', true)" title="Il 3D di prima: più leggero, foto senza luci">Semplice</button></div>
+    ${row('l', 'Luce', AMB_LIGHTS)}${row('f', 'Pavimento del negozio', AMB_FLOORS)}${row('w', 'Pareti', AMB_WALLS)}
+    <div class="s" style="margin-top:8px">${ui.roomGL === false ? 'Accendi il 3D veloce (bottone 3D in alto) per vedere luci e materiali.' : 'Le vetrine e le finestre della pianta fanno entrare la luce; i prodotti lucidi e lappati riflettono, quelli opachi no.'}</div>`;
+}
+function plAmbSet(k, v) {
+  room.plan.amb = Object.assign({}, AMB_DEF, room.plan.amb || {}, { [k]: v });
+  saveRoom(); renderRoom();
+  const el = document.getElementById('plAmbSec'); if (el) el.innerHTML = plAmbHTML();
 }
 function plBgRefresh() { const el = document.getElementById('plBgSec'); if (el && room && room.plan) el.innerHTML = plBgHTML(); }
 function plBgPick() {

@@ -11,6 +11,8 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #room3d.gl .camctl, #room3d.gl .roomhint, #room3d.gl .roomtabs, #room3d.gl .showcard { z-index: 5; }
 </style>`);
 
+const RGL_PHONE = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();   // telefono: niente ombre
+const RGL_PLASTER = new Set(['rgb(235, 233, 227)', 'rgb(220, 217, 209)']), RGL_JAMB = 'rgb(220, 217, 209)';   // muri della pianta (PL_C.face, PL_C.jamb)
 const RoomGL = {
   ok: null, on: false, T: null, rdr: null, scene: null, camera: null, view: null, meshes: [], dyn: new Map(), canvas: null,
   until: 0, raf: 0, texCache: {}, imgCache: {}, rev: null, floorTex: null, sharpMeshes: [],
@@ -32,6 +34,7 @@ const RoomGL = {
     const box = document.getElementById('room3d'), root = document.getElementById('roomScene');
     if (!box || !root || !this.wanted() || this.ok === false) { this.detach(); return; }
     try { await loadThree(); } catch (e) { this.ok = false; return; }
+    if (this.realOn()) await ambAreaLib();                // pianta del negozio realistica: pannelli di luce (luce3d.js)
     const T = this.T = window.THREE;
     if (!this.rdr) {
       // profondità precisa (logarithmicDepthBuffer): facce vicine (davanti/retro) senza quadrettature
@@ -85,6 +88,11 @@ const RoomGL = {
     this.scene = new T.Scene(); this.scene.background = new T.Color(window.TOUR && TOUR.on ? TOUR_BG : 0xf3f2ef);   // tour del negozio: fondo scuro
     this.view = new T.Group(); this.view.matrixAutoUpdate = false; this.scene.add(this.view);
     this.meshes = []; this.dyn = new Map(); this.sharpMeshes = [];
+    // pianta del negozio: luce, pavimento, pareti e finiture veri (room.plan.amb, luce3d.js); le altre stanze come prima
+    const real = this.real = this.realOn(), A = real ? Object.assign({}, AMB_DEF, room.plan.amb || {}) : null, shadows = real && !RGL_PHONE;
+    this.rdr.toneMapping = real ? T.ACESFilmicToneMapping : T.NoToneMapping;
+    this.rdr.shadowMap.enabled = shadows; this.rdr.shadowMap.type = T.PCFSoftShadowMap;
+    if (real) this.ambMats(A);
     const FLIP = new DOMMatrix().scale(1, -1, 1);
     this.flip = FLIP;
     const dynOf = new Map();                               // elemento → antenato che si muove (o null = la stanza)
@@ -100,11 +108,23 @@ const RoomGL = {
       if (!url0 && (!ccol || ccol.a === 0)) continue;
       const floor = el.classList.contains('rfloor'), wall = el.classList.contains('rwall');
       const face = url0 && !floor && !/retro_/.test(url0);
-      // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono)
-      const mat = face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
+      // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono); nella pianta realistica
+      // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
+      const fin = face && real ? ctFinish(this.sampleOf(el)) : null;
+      const mat = fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
         : new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0, side: T.DoubleSide, envMapIntensity: 0.3 });
-      let photo = null, metal = false;
-      if (floor) {
+      let photo = null, metal = false, uvMap = null;
+      const plaster = real && el.classList.contains('pwf') && RGL_PLASTER.has(cs.backgroundColor);
+      if (floor && real) {
+        const F = this.AM.floor, bp = cs.backgroundPosition.split(' ').map(v => -parseFloat(v) || 0);
+        Object.assign(mat, { map: F.map, normalMap: F.normalMap, normalScale: new T.Vector2(F.ns, F.ns), roughness: F.r, envMapIntensity: F.env });
+        uvMap = (u, v) => [(u * w + bp[0]) / F.rep, ((1 - v) * h + bp[1]) / F.rep];
+      } else if (plaster) {                               // muri della pianta: intonaco in rilievo del colore scelto
+        const Wt = this.AM.wall;
+        Object.assign(mat, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.9, 0.9), roughness: 0.92, envMapIntensity: Wt.env });
+        if (cs.backgroundColor === RGL_JAMB) mat.color = new T.Color(0.92, 0.92, 0.92);
+        uvMap = (u, v) => [u * w / Wt.rep, (1 - v) * h / Wt.rep];
+      } else if (floor) {
         if (!this.floorTex) { this.floorTex = new T.CanvasTexture(floorTileCanvas()); this.floorTex.encoding = T.sRGBEncoding; this.floorTex.wrapS = this.floorTex.wrapT = T.RepeatWrapping; this.floorTex.anisotropy = 8; }
         const ft = this.floorTex.clone(); ft.needsUpdate = true; ft.repeat.set(w / 60, h / 60); mat.map = ft; mat.roughness = 0.35; mat.color = new T.Color(0xdedcd8);
       } else if (wall) { mat.color = new T.Color(0xf6f5f2).convertSRGBToLinear(); mat.roughness = 0.95; }
@@ -113,7 +133,12 @@ const RoomGL = {
         let rx = 1, ry = 1; if (/%$/.test(sz[0]) && /%$/.test(sz[1] || '')) { rx = Math.round(100 / parseFloat(sz[0]) * 1000) / 1000; ry = Math.round(100 / parseFloat(sz[1]) * 1000) / 1000; }
         const isRetro = /retro_/.test(url0), url = isRetro ? url0 : this.smallUrl(url0);
         photo = { url0, rx, ry, cover: sz[0] === 'cover', w, h };
-        this.tex(url, rx, ry, photo.cover, w, h).then(t => { if (t) { mat.map = t; mat.needsUpdate = true; this.poke(); } });
+        this.tex(url, rx, ry, photo.cover, w, h).then(t => {
+          if (!t) return;
+          mat.map = t;
+          if (fin && fin.n >= 1.5) { const nm = this.nrmOf(t); if (nm) { mat.normalMap = nm; mat.normalScale = new T.Vector2(fin.n, fin.n); } }   // strutturato: il rilievo dalla foto
+          mat.needsUpdate = true; this.poke();
+        });
         if (isRetro && ccol) { const c2 = ccol.c.clone(); c2.lerp(new T.Color(1, 1, 1), 0.45); mat.color = c2; }
         if (!face) { mat.roughness = 0.45; mat.envMapIntensity = 0.22; }
       } else {
@@ -127,21 +152,34 @@ const RoomGL = {
       }
       // angoli tondi del CSS (specchio tondo, top del lavabo stondato, vasca): la forma vera, non il rettangolo
       let g = roundShape(T, cs, w, h);
-      if (!g) { g = new T.PlaneGeometry(1, 1); g.translate(0.5, -0.5, 0); g.scale(w, h, 1); g.scale(1, -1, 1); }   // piano w×h con origine in alto a sinistra (y verso il basso dopo il ribaltamento)
+      if (!g) {
+        g = new T.PlaneGeometry(1, 1); g.translate(0.5, -0.5, 0); g.scale(w, h, 1); g.scale(1, -1, 1);   // piano w×h con origine in alto a sinistra (y verso il basso dopo il ribaltamento)
+        // il ribaltamento gira anche il verso dei triangoli: rimesso giusto, se no la luce vera (pianta realistica) arriva dal lato sbagliato
+        if (real) { const ix = g.index.array; for (let i = 0; i < ix.length; i += 3) { const t = ix[i + 1]; ix[i + 1] = ix[i + 2]; ix[i + 2] = t; } }
+      }
       // la foto sta sullo stesso piano del pannello sotto: la stacco appena verso chi guarda, così non si mescolano a puntini
       if (photo) g.translate(0, 0, 0.08);
       if (metal) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 18, uv.getY(i) * h / 18); }   // grana sempre della stessa misura (18 cm per ripetizione)
+      if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
+      if (real) {
+        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && w * h > 1500;   // ombre: muri, box, pannelli grandi
+        if (!fin && !floor && !plaster && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
+      }
       const D = this.isDyn(el) ? el : findDyn(el);
       const staticM = D === el ? new DOMMatrix() : relTo(el, D);   // senza antenato mobile: fino alla stanza
       mesh.userData = { el, D, staticM, self: D === el, item: el.closest('.ritem'), wall: el.closest('[data-wall]'), photo };
       this.view.add(mesh); this.meshes.push(mesh);
       if (D && !this.dyn.has(D)) this.dyn.set(D, null);
     }
-    this.scene.add(new T.HemisphereLight(0xffffff, 0xb5b0a6, 0.95));
-    const sun = new T.DirectionalLight(0xfff6ec, 0.85); sun.position.set(-0.4, 1, 0.8); this.scene.add(sun);
-    if (!this.envTex) this.envTex = showroomEnv(T, this.rdr);
-    this.scene.environment = this.envTex;
+    this.lights = null;
+    if (real) this.realLights(A, shadows);
+    else {
+      this.scene.add(new T.HemisphereLight(0xffffff, 0xb5b0a6, 0.95));
+      const sun = new T.DirectionalLight(0xfff6ec, 0.85); sun.position.set(-0.4, 1, 0.8); this.scene.add(sun);
+      if (!this.envTex) this.envTex = showroomEnv(T, this.rdr);
+      this.scene.environment = this.envTex;
+    }
     this.updateMatrices(true);
     this.poke(2500);
   },
@@ -173,6 +211,7 @@ const RoomGL = {
     const [pox, poy] = csb.perspectiveOrigin.split(' ').map(v => parseFloat(v) || 0);
     const tr = getComputedStyle(root).transform, view = tr && tr !== 'none' ? new DOMMatrix(tr) : new DOMMatrix();
     this.view.matrix.fromArray(this.flip.multiply(view).toFloat32Array()); this.view.matrixWorldNeedsUpdate = true;
+    if (this.lights) this.placeLights();
     const hd = typeof roomHD !== 'function' || roomHD(), pr = Math.min(window.devicePixelRatio || 1, hd ? 3 : 1.5);   // HD: densità piena dello schermo (iPhone 3×)
     if (this._w !== W || this._h !== H || this._pr !== pr) { this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._w = W; this._h = H; this._pr = pr; }
     const fw = 2 * Math.max(pox, W - pox), fh = 2 * Math.max(poy, H - poy);
@@ -180,6 +219,68 @@ const RoomGL = {
     const c = this.camera; c.fov = 2 * Math.atan(fh / 2 / P) * 180 / Math.PI; c.aspect = fw / fh; c.near = P * 0.05; c.far = P * 6;
     c.position.set(pox, -poy, P); c.lookAt(pox, -poy, 0); c.setViewOffset(fw, fh, fw / 2 - pox, fh / 2 - poy, W, H); c.updateProjectionMatrix();
     return true;
+  },
+  /* ── pianta del negozio realistica (luce3d.js) ── */
+  realOn() { return typeof room !== 'undefined' && !!room && !!room.plan && !(room.plan.amb && room.plan.amb.off); },
+  /* il prodotto di una faccia con la foto: posto (data-slot) dell'espositore o del box */
+  sampleOf(el) {
+    const ri = el.closest('.ritem'), se = el.closest('[data-slot]'); if (!ri || !se || typeof room === 'undefined' || !room) return null;
+    const it = room.items.find(i => i.id === ri.dataset.id), c = it && comps[it.comp], k = c && c.slots[+se.dataset.slot];
+    return (k && SAMPLE[k]) || null;
+  },
+  /* pavimento e intonaco scelti (texture tenute finché non cambiano) */
+  ambMats(A) {
+    this.ambStore = this.ambStore || []; this.ambCache = this.ambCache || {};
+    const an = this.rdr.capabilities.getMaxAnisotropy(), C = this.ambCache;
+    this.AM = { floor: C['f' + A.f] || (C['f' + A.f] = ambFloor(A.f, this.ambStore, an)), wall: C['w' + A.w] || (C['w' + A.w] = ambWall(A.w, this.ambStore, an)) };
+  },
+  /* rilievo delle piastrelle strutturate, dalla foto */
+  nrmOf(t) {
+    this.nrmCache = this.nrmCache || new Map();
+    if (!this.nrmCache.has(t.image)) { let n = null; try { n = ambTex(ctNormalCanvas(t.image, 2.2, 768), true, true, this.ambStore, 8); } catch (e) {} this.nrmCache.set(t.image, n); }
+    return this.nrmCache.get(t.image);
+  },
+  /* luci del negozio: le vetrine e le finestre (pannelli di luce), i pannelli a soffitto o i faretti sui box */
+  realLights(A, shadows) {
+    const T = this.T, P = room.plan, b = { x0: 0, x1: room.w, z0: 0, z1: room.d, fy: 0, top: room.h, wins: [], focus: [] };
+    const info = typeof plInfo !== 'undefined' && plInfo;
+    if (info) P.doors.forEach(d => {
+      const w = d.kind === 'win' && plW(d.wall), n = w && info.perim.has(w.id) && info.nin[w.id]; if (!n) return;
+      const g = plG(w), o = w.t / 2 + 1;
+      b.wins.push({ x: w.x1 + g.ux * d.c + n[0] * o, z: w.z1 + g.uz * d.c + n[1] * o, y: (d.sill || 0) + d.h / 2, w: d.w, h: d.h, nx: n[0], nz: n[1] });
+    });
+    room.items.filter(it => !isUpper(it) && DISP[it.disp]).sort((a, c) => (DISP[c.disp].mode === 'box') - (DISP[a.disp].mode === 'box')).slice(0, 5).forEach(it => {
+      const r = (it.rot || 0) * Math.PI / 180, m = roomModels[it.id] || {}, H = (m.H || 200) + elevY(it);
+      b.focus.push({ x: it.x, y: H * 0.45, z: it.z, px: it.x + Math.sin(r) * 170, pz: it.z + Math.cos(r) * 170 });
+    });
+    const res = ambLights(T, A.l, b);
+    this.lights = res.items; this.lightR = res.R;
+    res.items.forEach(o => { this.scene.add(o.l); if (o.l.target) this.scene.add(o.l.target); });
+    if (res.shadow && shadows) {
+      const l = res.shadow; l.castShadow = true; l.shadow.mapSize.set(4096, 4096); l.shadow.bias = -0.0004; l.shadow.normalBias = 0.8; l.shadow.radius = 5;
+    }
+    this.rdr.toneMappingExposure = res.exp;
+    const ek = A.l + '|' + A.w + '|' + A.f; this.ambEnvs = this.ambEnvs || {};
+    if (!this.ambEnvs[ek]) this.ambEnvs[ek] = ambEnv(T, this.rdr, A.l, A.w, A.f);
+    this.scene.environment = this.ambEnvs[ek];
+  },
+  /* le luci stanno nel negozio (y in su, cm): sullo schermo dove lo mette la vista di adesso, grandi in proporzione */
+  placeLights() {
+    const T = this.T, M = this.view.matrix, s = new T.Vector3().setFromMatrixColumn(M, 0).length(), R = this.lightR || 1000;
+    const at = v => new T.Vector3(v.x, -v.y, v.z).applyMatrix4(M);
+    this.lights.forEach(o => {
+      const l = o.l;
+      if (l.isHemisphereLight) { l.position.set(0, -1, 0).transformDirection(M); return; }
+      if (o.p) l.position.copy(at(o.p));
+      if (o.t) { if (l.target) { l.target.position.copy(at(o.t)); l.target.updateMatrixWorld(); } else l.lookAt(at(o.t)); }
+      if (l.isRectAreaLight) { l.width = o.w * s; l.height = o.h * s; }
+      if (l.castShadow) {
+        const c = l.shadow.camera;
+        if (l.isDirectionalLight) Object.assign(c, { left: -R * 1.3 * s, right: R * 1.3 * s, top: R * 1.3 * s, bottom: -R * 1.3 * s, near: 1, far: R * 8 * s });
+        else c.far = R * 8 * s;
+        c.updateProjectionMatrix();
+      }
+    });
   },
   /* disegna per un po' (animazioni CSS in corso); fuori da lì non consuma niente */
   poke(ms = 1400) {

@@ -1,7 +1,8 @@
 'use strict';
 /* ════════════════════════════════════════════════════════════
    COSTRUZIONE DEL BOX ("cantiere"): il box in un ambiente vero (pavimento e pareti intonacate, finestra), sospeso su uno
-   zoccolo scuro col pavimento tagliato (massetto, isolante, soletta) e i muri in laterizio intonacati. Poi come in
+   zoccolo scuro col pavimento tagliato (massetto, isolante, soletta) e i muri intonacati. Sulle superfici il nome del
+   prodotto (formato e finitura) quando si posa. Luci, pavimenti, pareti e finiture: luce3d.js (come nella pianta). Poi come in
    cantiere: la colla stesa con la spatola dentata (righe in rilievo, il cordolo davanti alla lama), il pavimento posato
    piastrella per piastrella dal fondo, colla e piastrelle su ogni parete da sotto, lo stucco nelle fughe.
    Stessi pezzi, tagli e grafiche del box in 3D (boxSurfacePosa / posaPieceList), foto originali; la finitura decide la
@@ -35,11 +36,11 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .cn-bar { height: 4px; border-radius: 2px; background: rgba(255,255,255,.18); overflow: hidden; }
 .cn-bar i { display: block; height: 100%; width: 0; background: #fff; border-radius: 2px; }
 .cn-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.cn-tag { position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 800; color: var(--cn-ink, #2a2926); white-space: nowrap; transition: opacity .4s; text-shadow: 0 0 6px var(--cn-bg, #e7e4de); }
-.cn-tag::before { content: ''; width: 26px; height: 1.5px; background: currentColor; opacity: .55; }
-.cn-tag.l { flex-direction: row-reverse; }
-.cn-tag.l em { display: none; }
-.cn-tag em { font-style: normal; font-weight: 600; opacity: .7; }
+.cn-lab { position: absolute; left: 0; top: 0; background: rgba(20,21,24,.8); color: #fff; border-radius: 12px; padding: 6px 11px 7px; font-size: 12px; line-height: 1.3; white-space: nowrap; transition: opacity .45s; pointer-events: none;
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); box-shadow: 0 6px 18px rgba(0,0,0,.22); opacity: 0; }
+.cn-lab small { display: block; font-size: 9px; letter-spacing: .14em; text-transform: uppercase; opacity: .62; font-weight: 800; }
+.cn-lab b { font-weight: 800; }
+.cn-lab span { opacity: .8; }
 .cn-load { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--cn-ink, #55524b); }
 @media (max-width: 720px) {
   .cn-top { left: 10px; right: 10px; top: 10px; flex-wrap: wrap; }
@@ -50,46 +51,18 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .cn-row button { padding: 6px 8px; font-size: 10.5px; }
   .cn-step { bottom: 10px; width: calc(100% - 20px); padding: 10px 12px 11px; }
   .cn-step b { font-size: 14px; }
-  .cn-tag { font-size: 10px; }
-  .cn-tag em { display: none; }
-  .cn-tag::before { width: 14px; }
+  .cn-lab { font-size: 10.5px; padding: 5px 9px 6px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
 }
 </style>`);
 
 const CT = { on: false, texs: [] };
-const CT_GLUE = 0.62, CT_TILE = 0.9, CT_STRIP = 40;     // colla (fino alla cima delle righe), spessore della piastrella, larghezza della spatola (cm)
+const CT_GLUE = 0.95, CT_TILE = 0.9, CT_STRIP = 40;     // colla (fino alla cima delle righe), spessore della piastrella, larghezza della spatola (cm)
 const CT_PLINTH = 12;                                    // zoccolo scuro sotto il box: sembra sospeso
 const CT_LAYERS = [['Massetto', 6, 'sabbia e cemento'], ['Isolante', 4, 'polistirene'], ['Soletta', 12, 'calcestruzzo']];   // dall'alto
 const CT_SLAB = CT_LAYERS.reduce((a, l) => a + l[1], 0);
-/* luci: naturale dalla finestra, da ufficio (pannelli freddi dall'alto), calda (faretti di sera) */
-const CT_LIGHTS = {
-  nat: { name: 'Naturale', bg: '#e8e5df', ink: '#1c1c1e', exp: 0.9, glass: '#f3f7ff' },
-  uff: { name: 'Ufficio', bg: '#e3e6e9', ink: '#1c1c1e', exp: 0.85, glass: '#d9e3ee' },
-  cal: { name: 'Calda', bg: '#2a2420', ink: '#f2ebe3', exp: 1.0, glass: '#1f2a3b' },
-};
-const CT_FLOORS = { res: 'Resina', rov: 'Rovere', cem: 'Cemento' };
-const CT_WALLS = { bia: ['Bianche', '#eeece7'], cal: ['Calde', '#e3d7c4'], scu: ['Scure', '#4b4b4f'] };
+const CT_LIGHTS = AMB_LIGHTS, CT_FLOORS = AMB_FLOORS, CT_WALLS = AMB_WALLS;   // luce3d.js
 
-/* ── texture disegnate (sezioni, intonaci, pavimenti) e il loro rilievo ── */
-function ctCanvas(w, h, fn) { const c = document.createElement('canvas'); c.width = w; c.height = h; fn(c.getContext('2d'), w, h); return c; }
-function ctNoise(x, w, h, amt) {
-  const d = x.getImageData(0, 0, w, h), a = d.data;
-  for (let i = 0; i < a.length; i += 4) { const n = (Math.random() - 0.5) * amt; a[i] += n; a[i + 1] += n; a[i + 2] += n; }
-  x.putImageData(d, 0, 0);
-}
-function ctDots(x, w, h, n, rmin, rmax, cols) {
-  for (let k = 0; k < n; k++) { x.fillStyle = cols[k % cols.length]; x.beginPath(); x.ellipse(Math.random() * w, Math.random() * h, rmin + Math.random() * (rmax - rmin), rmin + Math.random() * (rmax - rmin) * 0.8, Math.random() * 3, 0, 7); x.fill(); }
-}
-/* macchie morbide (intonaci, resina, cemento) */
-function ctClouds(x, w, h, n, rmin, rmax, cols, alpha) {
-  x.globalAlpha = alpha;
-  for (let k = 0; k < n; k++) {
-    const cx = Math.random() * w, cy = Math.random() * h, r = rmin + Math.random() * (rmax - rmin), g = x.createRadialGradient(cx, cy, 0, cx, cy, r);
-    g.addColorStop(0, cols[k % cols.length]); g.addColorStop(1, 'rgba(0,0,0,0)'); x.fillStyle = g;
-    for (const [dx, dy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]]) { x.save(); x.translate(dx, dy); x.fillRect(cx - r, cy - r, 2 * r, 2 * r); x.restore(); }   // ripetibile senza giunte
-  }
-  x.globalAlpha = 1;
-}
+/* ── texture disegnate qui (gli altri disegni, gli intonaci e i pavimenti sono in luce3d.js) ── */
 /* sezione del pavimento: 100 cm di lunghezza × gli strati (massetto, isolante, soletta), 5,12 px per cm */
 function ctSectionCanvas() {
   const K = 5.12, W = 512, H = Math.round(CT_SLAB * K);
@@ -118,124 +91,30 @@ function ctScreedCanvas() {
     ctNoise(x, W, H, 18);
   });
 }
-/* intonaco: grezzo (dove va la colla) o finito del colore delle pareti, 100 × 100 cm */
-function ctPlasterCanvas(col, rough) {
-  return ctCanvas(512, 512, (x, W, H) => {
-    x.fillStyle = col; x.fillRect(0, 0, W, H);
-    ctClouds(x, W, H, rough ? 90 : 60, 8, rough ? 30 : 50, ['rgba(0,0,0,.3)', 'rgba(255,255,255,.5)'], rough ? 0.05 : 0.025);
-    ctDots(x, W, H, rough ? 5000 : 2500, 0.3, rough ? 1.2 : 0.8, rough ? ['rgba(0,0,0,.12)', 'rgba(255,255,255,.18)'] : ['rgba(0,0,0,.05)', 'rgba(255,255,255,.08)']);
-    ctNoise(x, W, H, rough ? 22 : 8);
-  });
-}
-/* muro tagliato: intonaco ai due lati e laterizio forato in mezzo (spessore 10 cm); lungo il muro 50 cm, fughe ogni 25 */
-function ctBrickCanvas(alongV) {
-  const L = 256, T = 52;                                  // 5,12 px per cm
-  const c = ctCanvas(L, T, (x) => {
-    x.fillStyle = '#d6d1c7'; x.fillRect(0, 0, L, T);
-    x.fillStyle = '#b75b3c'; x.fillRect(0, 8, L, T - 16);
-    x.fillStyle = '#5e2618';
-    for (let b = 0; b < 2; b++) for (let r = 0; r < 3; r++) for (let k = 0; k < 5; k++) x.fillRect(b * 128 + 8 + k * 23, 11 + r * 11.5, 17, 7);
-    x.fillStyle = '#cfc6b6'; x.fillRect(126, 8, 4, T - 16); x.fillRect(0, 8, 2, T - 16); x.fillRect(254, 8, 2, T - 16);
-    ctNoise(x, L, T, 18);
-  });
-  if (!alongV) return c;
-  return ctCanvas(T, L, (x) => { x.translate(T, 0); x.rotate(Math.PI / 2); x.drawImage(c, 0, 0); });   // girata: il muro lungo v
-}
-/* pavimenti della stanza */
-function ctFloorCanvas(k) {
-  if (k === 'rov') return ctCanvas(1024, 1024, (x, W, H) => {   // parquet di rovere: 240 × 240 cm, doghe da 20 cm
-    const px = W / 240, pw = 20 * px;
-    for (let c = 0; c < 12; c++) {
-      let y = -Math.random() * 160 * px;
-      while (y < H) {
-        const len = (150 + Math.random() * 90) * px, j = Math.random() * 16 - 8, base = [182 + j, 148 + j * 0.85, 108 + j * 0.7];
-        x.fillStyle = `rgb(${base.map(Math.round).join(',')})`; x.fillRect(c * pw, y, pw, len);
-        for (let g = 0; g < 26; g++) {   // venature
-          const gx = c * pw + Math.random() * pw, ph = Math.random() * 6, a = 0.03 + Math.random() * 0.06;
-          x.strokeStyle = `rgba(${Math.random() < 0.5 ? '90,58,30' : '235,205,160'},${a})`; x.lineWidth = 0.6 + Math.random() * 1.6; x.beginPath();
-          for (let t = 0; t <= len; t += 8) x.lineTo(gx + Math.sin(t / (30 + g * 3) + ph) * 2.2, y + t);
-          x.stroke();
-        }
-        if (Math.random() < 0.08) { x.fillStyle = 'rgba(80,50,25,.25)'; x.beginPath(); x.ellipse(c * pw + Math.random() * pw, y + Math.random() * len, 3, 6, 0, 0, 7); x.fill(); }
-        x.fillStyle = 'rgba(40,24,10,.55)'; x.fillRect(c * pw, y, pw, 1.5);
-        y += len;
-      }
-      x.fillStyle = 'rgba(40,24,10,.55)'; x.fillRect(c * pw, 0, 1.5, H);
-    }
-    ctNoise(x, W, H, 10);
-  });
-  if (k === 'cem') return ctCanvas(512, 512, (x, W, H) => {     // microcemento: 200 × 200 cm
-    x.fillStyle = '#aeaba4'; x.fillRect(0, 0, W, H);
-    ctClouds(x, W, H, 70, 15, 90, ['#9a9791', '#c4c1ba', '#a5a29b'], 0.18);
-    x.strokeStyle = 'rgba(255,255,255,.05)'; x.lineWidth = 9;
-    for (let k = 0; k < 30; k++) { x.beginPath(); x.arc(Math.random() * W, Math.random() * H, 40 + Math.random() * 90, Math.random() * 6, Math.random() * 6 + 1); x.stroke(); }
-    ctNoise(x, W, H, 14);
-  });
-  return ctCanvas(512, 512, (x, W, H) => {                      // resina chiara: 300 × 300 cm
-    x.fillStyle = '#d3d0ca'; x.fillRect(0, 0, W, H);
-    ctClouds(x, W, H, 26, 60, 180, ['#c6c3bc', '#dedbd5'], 0.12);
-    ctNoise(x, W, H, 6);
-  });
-}
-/* rilievo da un disegno (chiaro = in alto): mappa delle normali (tangente, y in su come nella texture) */
-function ctNormalCanvas(src, strength, max = 1024) {
-  const k = Math.min(1, max / Math.max(src.width, src.height)), w = Math.max(2, Math.round(src.width * k)), h = Math.max(2, Math.round(src.height * k));
-  const tmp = ctCanvas(w, h, x => x.drawImage(src, 0, 0, w, h)), d = tmp.getContext('2d').getImageData(0, 0, w, h).data, L = new Float32Array(w * h);
-  for (let i = 0; i < w * h; i++) L[i] = (d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11) / 255;
-  tmp.width = tmp.height = 0;
-  const at = (x, y) => L[((y + h) % h) * w + ((x + w) % w)];
-  return ctCanvas(w, h, (x) => {
-    const o = x.createImageData(w, h), a = o.data;
-    for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) {
-      const dx = (at(xx + 1, y) - at(xx - 1, y)) * strength, dy = (at(xx, y + 1) - at(xx, y - 1)) * strength, l = Math.hypot(dx, dy, 1), i = (y * w + xx) * 4;
-      a[i] = (-dx / l * 0.5 + 0.5) * 255; a[i + 1] = (dy / l * 0.5 + 0.5) * 255; a[i + 2] = (1 / l * 0.5 + 0.5) * 255; a[i + 3] = 255;
-    }
-    x.putImageData(o, 0, 0);
-  });
-}
 /* spatola dentata: lama con i denti sul bordo (alfa) */
 function ctTeethCanvas() {
   return ctCanvas(256, 96, (x, W, H) => {
     x.fillStyle = '#fff'; x.fillRect(0, 0, W, H);
-    x.fillStyle = '#000'; const n = 30, s = W / n;
+    x.fillStyle = '#000'; const n = 16, s = W / n;
     for (let k = 0; k < n; k++) x.fillRect(k * s + s * 0.5, H - 8, s * 0.5, 8);   // denti quadri
   });
 }
 function ctShadowCanvas() {
   return ctCanvas(256, 256, (x, W, H) => { const g = x.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2); g.addColorStop(0, 'rgba(20,18,15,.55)'); g.addColorStop(0.6, 'rgba(20,18,15,.18)'); g.addColorStop(1, 'rgba(20,18,15,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); });
 }
-/* texture da un disegno: i pixel si copiano subito (il browser può svuotare le tele che non sono nella pagina) */
-function ctTex(cv, rep, linear) {
-  const T3 = window.THREE, w = cv.width, h = cv.height, src = cv.getContext('2d').getImageData(0, 0, w, h).data, d = new Uint8Array(w * h * 4);
-  for (let y = 0; y < h; y++) d.set(src.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);   // righe dal basso: v = 0 sotto
-  const tx = new T3.DataTexture(d, w, h, T3.RGBAFormat);
-  Object.assign(tx, { magFilter: T3.LinearFilter, minFilter: T3.LinearMipmapLinearFilter, generateMipmaps: true, encoding: linear ? T3.LinearEncoding : T3.sRGBEncoding, anisotropy: CT.aniso || 1, needsUpdate: true });
-  if (rep) tx.wrapS = tx.wrapT = T3.RepeatWrapping;
-  cv.width = cv.height = 0; CT.texs.push(tx);
-  return tx;
-}
-/* colore e rilievo dallo stesso disegno */
-function ctPair(cv, strength) { const n = ctTex(ctNormalCanvas(cv, strength), true, true); return { map: ctTex(cv, true), normalMap: n }; }
-
-/* la finitura del prodotto decide la superficie: r ruvidità, cc vetrificato, n rilievo, env riflessi */
-function ctFinish(s) {
-  const f = String((s && s.f && s.f[0]) || '').toLowerCase();
-  if (/lux|lucid|levigat|polish|gloss|brillant/.test(f)) return { r: 0.07, cc: 1, n: 0, env: 1.3, name: 'lucido' };
-  if (/lappat/.test(f)) return { r: 0.2, cc: 0.4, n: 0.15, env: 1.05, name: 'lappato' };
-  if (/struttur|bocciard|tecnica|grip|r11|r12/.test(f)) return { r: 0.85, cc: 0, n: 1.6, env: 0.45, name: 'strutturato' };
-  if (/silk/.test(f)) return { r: 0.52, cc: 0, n: 0.5, env: 0.7, name: 'satinato' };
-  return { r: 0.74, cc: 0, n: 0.7, env: 0.55, name: 'opaco' };
-}
+/* texture del cantiere (si liberano alla chiusura) */
+function ctTex(cv, rep, linear) { return ambTex(cv, rep, linear, CT.texs, CT.aniso); }
+function ctPair(cv, strength) { return ambPair(cv, strength, CT.texs, CT.aniso); }
 
 /* ── apertura ── */
-async function cantiere(cid) {
+async function cantiere(cid, amb0) {
   const c = comps[cid];
   if (!c || !DISP[c.disp] || DISP[c.disp].mode !== 'box') return;
   if (![0, 1, 2, 3].some(i => boxHas(c, i))) { toast('Scegli prima i materiali del box'); return; }
   ctClose();
   if (CT.cid !== cid) CT.lost = 0;
   CT.cid = cid;
-  const amb = CT.amb = Object.assign({ l: 'nat', f: 'res', w: 'bia' }, ui.ctAmb || {});
+  const amb = CT.amb = Object.assign({}, AMB_DEF, amb0 || ui.ctAmb || {});
   const host = document.fullscreenElement || document.body;   // nel tour a schermo intero: dentro lo schermo intero
   const seg = (k, lab, opts) => `<div class="cn-row" data-k="${k}"><span>${lab}</span>${Object.entries(opts).map(([v, n]) => `<button data-v="${v}" class="${amb[k] === v ? 'on' : ''}">${Array.isArray(n) ? n[0] : n.name || n}</button>`).join('')}</div>`;
   host.insertAdjacentHTML('beforeend', `<div id="cantiere"><div class="cn-load">Preparo il cantiere…</div>
@@ -251,6 +130,7 @@ async function cantiere(cid) {
   el.querySelectorAll('.cn-row button').forEach(b => b.onclick = ev => { ev.stopPropagation(); ctAmbSet(b.parentElement.dataset.k, b.dataset.v); });
   ctAmbCss();
   try { await loadThree(); } catch (e) { toast('Il 3D non è disponibile (three.js non raggiungibile)'); ctClose(); return; }
+  await ambAreaLib();
   if (!document.getElementById('cantiere')) return;
   try { await ctBuild(c, el); } catch (e) { console.error(e); toast('Non riesco a costruire il box: ' + e.message); ctClose(); return; }
   if (!document.getElementById('cantiere')) return;
@@ -266,7 +146,7 @@ function ctClose() {
   Object.values(CT.envs || {}).forEach(t => t.dispose());
   // il motore 3D resta (CT.rdr0) per la prossima volta: crearne e distruggerne tanti fa bloccare il 3D al browser
   if (CT.rdr) { CT.rdr.renderLists.dispose(); CT.rdr.shadowMap.needsUpdate = true; }
-  Object.assign(CT, { scene: null, rdr: null, texs: [], envs: {}, roomTex: null, tl: null, tags: null, camNow: null, camTo: null, capNow: null, lightG: null });
+  Object.assign(CT, { scene: null, rdr: null, texs: [], envs: {}, roomTex: null, tl: null, labels: null, camNow: null, camTo: null, capNow: null, lightG: null });
   if (el) el.remove();
 }
 function ctButton(a) {
@@ -336,10 +216,9 @@ async function ctBuild(c, el) {
   const M = {
     sect: std(Object.assign(ctPair(ctSectionCanvas(), 3), { normalScale: nv(0.8) })), screed: std(Object.assign(ctPair(ctScreedCanvas(), 2.5), { normalScale: nv(0.7) })),
     rough: std(Object.assign(ctPair(ctPlasterCanvas('#cdc7bb', true), 3.5), { normalScale: nv(1) })),
-    brickU: std(Object.assign(ctPair(ctBrickCanvas(false), 3), { normalScale: nv(1) })), brickV: std(Object.assign(ctPair(ctBrickCanvas(true), 3), { normalScale: nv(1) })),
+    white: std(Object.assign(ctPair(ctPlasterCanvas('#f2f0eb', false), 2), { normalScale: nv(0.6) })),   // fuori, sopra e in testa: lo stesso intonaco bianco
     plinth: std({ color: new T3.Color('#1b1b1d'), roughness: 0.6 }),
   };
-  M.outer = std({ roughness: 0.9 });                     // fuori dal box: intonaco del colore delle pareti (ctRoomMats)
   CT.M = M;
   const V = (x, y, z) => new T3.Vector3(x, y, z);
   /* un rettangolo: angolo o, lati u (w cm) e v (h cm); la texture si ripete ogni su × sv cm */
@@ -363,21 +242,21 @@ async function ctBuild(c, el) {
   // zoccolo scuro rientrato: il box sembra sospeso sopra il pavimento della stanza
   const pi = 9, fy = -CT_SLAB - CT_PLINTH;
   const pl = new T3.Mesh(new T3.BoxGeometry(Wd - 2 * pi, CT_PLINTH, D - 2 * pi), M.plinth); pl.position.set((x0 + x1) / 2, fy + CT_PLINTH / 2, (zb + zf) / 2); pl.castShadow = pl.receiveShadow = true; scene.add(pl);
-  // muri in laterizio intonacati: dentro intonaco grezzo (dove va la colla), fuori finito, sopra e in testa il taglio
+  // muri del box: dentro intonaco grezzo (dove va la colla), fuori, sopra e in testa tutto lo stesso intonaco bianco
   const wall = (o, u, len, n) => {                        // o = angolo in basso sul filo interno, u lungo il muro, n verso l'interno del box
     const back = o.clone().addScaledVector(n, -t);
     quad(o, u, Y, len, WH, M.rough, 100, 100);
-    quad(back, u, Y, len, WH, M.outer, 100, 100);
-    quad(back.clone().setY(WH), u, n, len, t, M.brickU, 50, t);
-    quad(back, n, Y, t, WH, M.brickV, t, 50);
-    quad(back.clone().addScaledVector(u, len), n, Y, t, WH, M.brickV, t, 50);
+    quad(back, u, Y, len, WH, M.white, 100, 100);
+    quad(back.clone().setY(WH), u, n, len, t, M.white, 100, 100);
+    quad(back, n, Y, t, WH, M.white, 100, 100);
+    quad(back.clone().addScaledVector(u, len), n, Y, t, WH, M.white, 100, 100);
   };
   wall(V(x0, 0, 0), X, x1 - x0, Z);
   if (wl) wall(V(0, 0, P2), nZ, P2, X);
   if (wr) wall(V(L, 0, 0), Z, P3, nX);
   // la stanza: pavimento, parete dietro e parete a sinistra con la finestra, battiscopa
   const R = Math.hypot(Wd, WH + CT_SLAB + CT_PLINTH, D) / 2, ctr = V((x0 + x1) / 2, (WH - CT_SLAB) / 2, (zb + zf) / 2);
-  CT.ctr = ctr; CT.R = R; CT.geo = { x0, x1, zb, zf, yb, WH, L, P, H, fy };
+  CT.ctr = ctr; CT.R = R; CT.geo = { x0, x1, zb, zf, yb, WH, L, P, H, fy, wl, wr };
   ctRoom(T3, scene, quad);
   // ombra di contatto sotto lo zoccolo
   const sh = new T3.Mesh(new T3.PlaneGeometry(1, 1), new T3.MeshBasicMaterial({ map: ctTex(ctShadowCanvas()), transparent: true, depthWrite: false }));
@@ -396,7 +275,7 @@ async function ctBuild(c, el) {
   const photo = (url, fin) => {                          // foto originale (nitida), col rilievo della finitura
     const key = url + '|' + fin.name;
     if (photos[key]) return photos[key];
-    const mat = new T3.MeshPhysicalMaterial({ roughness: fin.r, metalness: 0, clearcoat: fin.cc, clearcoatRoughness: 0.05, envMapIntensity: fin.env, color: 0xffffff });
+    const mat = ambTileMat(T3, null, fin);
     photos[key] = mat;
     waits.push(new Promise(res => {
       const im = new Image(); im.decoding = 'async';
@@ -414,7 +293,10 @@ async function ctBuild(c, el) {
   const tl = [];                                         // cosa succede e quando (secondi)
   let T = 0;
   const step = (txt, sub, dur, cam) => { tl.push({ k: 'cap', t0: T, txt, sub, cam }); T += dur; };
-  step('Il massetto', 'Pavimento tagliato: massetto, isolante e soletta · muri in laterizio intonacati', 1.4, { az: 32, el: 17, d: 1 });
+  // i prodotti del box: nome, formato e finitura (nelle scritte e sulle superfici quando si posano)
+  const prod = s => `${glTitle(s.s)} ${glTitle(s.c)} · ${fmt(s.z)} · ${String((s.f || [])[0] || '').replace(/\s*Rett\.?$/, '')}`;
+  const labels = [];
+  step(c.name, FR.map(f => SAMPLE[c.slots[f.i]] ? glTitle(SAMPLE[c.slots[f.i]].s) + ' ' + glTitle(SAMPLE[c.slots[f.i]].c) : '').filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(' · '), 1.4, { az: 32, el: 17, d: 1 });
   const glueMat = std({ color: new T3.Color('#b9b7b0'), roughness: 0.6 });    // colla cementizia grigia, appena stesa
   FR.forEach(f => {
     const bands = f.i === 1 ? [{ s: 1, x: 0, w: L, n: 0 }] : boxBands(c, f.i, f.W);
@@ -439,6 +321,10 @@ async function ctBuild(c, el) {
       const o = hasPhoto(s) && IMG[photoKey(s)], url = o && ((typeof AVIF_OK !== 'undefined' && AVIF_OK) || !/\.avif$/i.test(o) ? o : (FOTO_MED[o] || o));   // sempre la foto originale
       const face = url ? photo(url, fin) : null;
       if (!f.grout) f.grout = grout;
+      // l'etichetta del prodotto, al centro della sua superficie (o della fascia)
+      const li = labels.push({ txt: prod(s), where: (f.i === 1 ? 'Pavimento' : f.name[0].toUpperCase() + f.name.slice(1)) + (p.s >= 4 ? ' · fascia' : ''), f,
+        at: f.O.clone().addScaledVector(f.U, p.x + p.w / 2).addScaledVector(f.Vd, f.H / 2).addScaledVector(f.N, 4), t0: Infinity }) - 1;
+      f.prods = (f.prods || []).concat(prod(s));
       const place = (w, h, cx, cy, uvf, mat) => {          // un pezzo w × h col centro in (cx, cy) sulla superficie
         const g = new T3.BoxGeometry(w, h, CT_TILE), uv = g.attributes.uv, pos = g.attributes.position, ix = Array.from(g.index.array);
         for (let v = 16; v < 20; v++) { const q = uvf(pos.getX(v), -pos.getY(v)); uv.setXY(v, q[0], q[1]); }
@@ -447,7 +333,7 @@ async function ctBuild(c, el) {
         const m = new T3.Mesh(g, [body, mat]); m.receiveShadow = true;   // piatte e incollate: niente ombra da calcolare
         const ctrW = f.O.clone().addScaledVector(f.U, p.x + cx).addScaledVector(f.Vd, cy).addScaledVector(f.N, D0 + CT_GLUE + CT_TILE / 2);
         m.matrixAutoUpdate = false; m.userData.base = new T3.Matrix4().makeBasis(f.U, f.Vd.clone().negate(), f.N).setPosition(ctrW);
-        m.visible = false; scene.add(m); tiles.push({ m, cx: p.x + cx, cy });
+        m.visible = false; scene.add(m); tiles.push({ m, cx: p.x + cx, cy, li });
       };
       if (list) {
         const g = lay.cont ? 0 : BOX_GAP / 2;
@@ -472,9 +358,9 @@ async function ctBuild(c, el) {
     // ordine di posa: dal fondo verso il davanti (pavimento), da sotto in su (pareti); nella fila dall'angolo
     tiles.sort((a, b) => f.i === 1 ? (a.cy - b.cy) || (a.cx - b.cx) : (b.cy - a.cy) || (f.right ? b.cx - a.cx : a.cx - b.cx));
     const dt = Math.max(0.015, Math.min(0.14, 2.2 / tiles.length));
-    step(f.i === 1 ? 'Posa del pavimento' : 'Posa della ' + f.name, `${tiles.length} pezzi, ognuno premuto e battuto sulla colla`, 0.01, ctCamFor(f.i));
+    step(f.i === 1 ? 'Posa del pavimento' : 'Posa della ' + f.name, f.prods.filter((v, i, a) => a.indexOf(v) === i).join('  ·  '), 0.01, ctCamFor(f.i));
     T -= 0.01;
-    tiles.forEach((o, j) => tl.push({ k: 'tile', f, m: o.m, t0: T + j * dt, dur: 0.5 }));
+    tiles.forEach((o, j) => { tl.push({ k: 'tile', f, m: o.m, t0: T + j * dt, dur: 0.5 }); labels[o.li].t0 = Math.min(labels[o.li].t0, T + j * dt); });
     T += tiles.length * dt + 0.45;
   });
   // stucco nelle fughe: copre la colla che si vede tra i pezzi
@@ -492,11 +378,9 @@ async function ctBuild(c, el) {
   step('Finito', `${c.name} · trascina per girarlo, rotella per avvicinarti`, 0.01, { az: 30, el: 20, d: 1, spin: true });
   CT.tl = tl; CT.T = T; CT.trowel = ctTrowel(T3, scene, glueMat); CT.speed = 1; CT.on = true;
   ctLights();
-  // etichette degli strati sulla sezione davanti
-  const tags = el.querySelector('.cn-tags');
-  const tagDef = [['Piastrella', '', yb ? CT_GLUE + CT_TILE / 2 : null], ['Colla', '', yb ? CT_GLUE / 2 : null]];
-  let y = 0; CT_LAYERS.forEach(([n, th, d]) => { tagDef.push([n, `${th} cm · ${d}`, -(y + th / 2)]); y += th; });
-  CT.tags = tagDef.filter(d => d[2] != null).map(([n, d, yy]) => { const e = document.createElement('div'); e.className = 'cn-tag'; e.innerHTML = `${n}${d ? ` <em>${d}</em>` : ''}`; tags.appendChild(e); return { e, y: yy, n }; });
+  // le etichette dei prodotti (compaiono quando si posano)
+  const box = el.querySelector('.cn-tags');
+  CT.labels = labels.map(o => { const e = document.createElement('div'); e.className = 'cn-lab'; e.innerHTML = `<small>${esc(o.where)}</small><b>${esc(o.txt.split(' · ')[0])}</b> <span>· ${esc(o.txt.split(' · ').slice(1).filter(Boolean).join(' · '))}</span>`; box.appendChild(e); return Object.assign(o, { e }); });
   await Promise.race([Promise.all(waits), new Promise(r => setTimeout(r, 8000))]);
   ctBind(rdr.domElement);
   CT.ro = new ResizeObserver(() => ctResize()); CT.ro.observe(el); ctResize();
@@ -520,6 +404,7 @@ function ctRoom(T3, scene, quad) {
   [[bz, wz0 - bz, 0, RH], [wz0 + ww, fz1 - wz0 - ww, 0, RH], [wz0, ww, 0, wy0], [wz0, ww, wy0 + wh, RH - wy0 - wh]].forEach(([z, w, y, h]) => addTo(left, quad(V(lx, fy + y, z), Z, Y, w, h, mats.wall, 150, 150, false)));
   addTo(left, quad(V(lx + 1.2, fy, bz), Z, Y, wz0 - bz, 9, mats.skirt, 100, 9, false));
   addTo(left, quad(V(lx + 1.2, fy, wz0 + ww), Z, Y, fz1 - wz0 - ww, 9, mats.skirt, 100, 9, false));
+  CT.win = { x: lx + 2, y: fy + wy0 + wh / 2, z: wz0 + ww / 2, w: ww, h: wh, nx: 1, nz: 0 };   // la finestra: un pannello di luce (luce3d.js)
   const glass = new T3.Mesh(new T3.PlaneGeometry(ww, wh), mats.glass); glass.rotation.y = Math.PI / 2; glass.position.set(lx - 8, fy + wy0 + wh / 2, wz0 + ww / 2); left.add(glass);
   const fr = (w, h, d, x, y, z) => { const m = new T3.Mesh(new T3.BoxGeometry(w, h, d), mats.frame); m.position.set(x, y, z); m.castShadow = true; left.add(m); };
   const cy = fy + wy0 + wh / 2, czw = wz0 + ww / 2;
@@ -527,78 +412,45 @@ function ctRoom(T3, scene, quad) {
   fr(16, 3, ww + 14, lx + 4, fy + wy0 - 1.5, czw);         // davanzale
   CT.backG = back; CT.leftG = left;
 }
-/* materiali della stanza secondo le scelte (pavimento e pareti) */
+/* materiali della stanza secondo le scelte (pavimento e pareti, luce3d.js) */
 function ctRoomMats() {
   const T3 = window.THREE, a = CT.amb, R = CT.RM; if (!R) return;
-  const fk = a.f, wk = a.w, cache = CT.roomTex || (CT.roomTex = {});
-  if (!cache['f' + fk]) cache['f' + fk] = ctPair(ctFloorCanvas(fk), fk === 'rov' ? 2.5 : fk === 'cem' ? 2.2 : 1.2);
-  const F = cache['f' + fk];
-  Object.assign(R.floor, { map: F.map, normalMap: F.normalMap, normalScale: new T3.Vector2(fk === 'rov' ? 0.7 : 0.4, fk === 'rov' ? 0.7 : 0.4), roughness: fk === 'res' ? 0.26 : fk === 'rov' ? 0.55 : 0.62, envMapIntensity: fk === 'res' ? 0.8 : 0.5 });
-  // la texture del pavimento: resina 300 cm, rovere 240, cemento 200
-  const rep = fk === 'res' ? 300 : fk === 'rov' ? 240 : 200, uv = CT.floorMesh.geometry.attributes.uv, pos = CT.floorMesh.geometry.attributes.position;
-  for (let i = 0; i < 4; i++) uv.setXY(i, (pos.getX(i) - CT.room.lx) / rep, (pos.getZ(i) - CT.room.bz) / rep);
+  const cache = CT.roomTex || (CT.roomTex = {});
+  const F = cache['f' + a.f] || (cache['f' + a.f] = ambFloor(a.f, CT.texs, CT.aniso));
+  Object.assign(R.floor, { map: F.map, normalMap: F.normalMap, normalScale: new T3.Vector2(F.ns, F.ns), roughness: F.r, envMapIntensity: F.env });
+  const uv = CT.floorMesh.geometry.attributes.uv, pos = CT.floorMesh.geometry.attributes.position;
+  for (let i = 0; i < 4; i++) uv.setXY(i, (pos.getX(i) - CT.room.lx) / F.rep, (pos.getZ(i) - CT.room.bz) / F.rep);
   uv.needsUpdate = true;
-  if (!cache['w' + wk]) cache['w' + wk] = ctPair(ctPlasterCanvas(CT_WALLS[wk][1], false), 2.2);
-  const Wt = cache['w' + wk];
-  [R.wall, CT.M.outer].forEach(m => Object.assign(m, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T3.Vector2(0.9, 0.9) }));
-  R.skirt.color = new T3.Color(wk === 'scu' ? '#2a2a2c' : '#f4f2ee');
-  [R.floor, R.wall, CT.M.outer, R.skirt].forEach(m => { m.needsUpdate = true; });
+  const Wt = cache['w' + a.w] || (cache['w' + a.w] = ambWall(a.w, CT.texs, CT.aniso));
+  Object.assign(R.wall, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T3.Vector2(0.9, 0.9) });
+  R.skirt.color = new T3.Color(a.w === 'scu' ? '#2a2a2c' : '#f4f2ee');
+  [R.floor, R.wall, R.skirt].forEach(m => { m.needsUpdate = true; });
 }
-/* luci ed ambiente dei riflessi */
+/* luci (luce3d.js): la finestra della stanza, i pannelli a soffitto o i faretti sul box; riflessi della stanza */
 function ctLights() {
-  const T3 = window.THREE, scene = CT.scene, rdr = CT.rdr, a = CT.amb, Lk = a.l, L = CT_LIGHTS[Lk], ctr = CT.ctr, R = CT.R, g = CT.geo, room = CT.room;
+  const T3 = window.THREE, scene = CT.scene, rdr = CT.rdr, a = CT.amb, L = CT_LIGHTS[a.l], ctr = CT.ctr, R = CT.R, g = CT.geo, room = CT.room;
   if (CT.lightG) { scene.remove(CT.lightG); CT.lightG.traverse(o => { if (o.shadow && o.shadow.map) o.shadow.map.dispose(); }); }
   const G = CT.lightG = new T3.Group(); scene.add(G);
-  rdr.toneMappingExposure = L.exp;
   CT.RM.glass.color = new T3.Color(L.glass);
-  const V = (x, y, z) => new T3.Vector3(x, y, z), top = room.fy + 330;
-  const shadowed = (l, size) => {
-    l.castShadow = true; l.shadow.mapSize.set(LOWMEM ? 2048 : 4096, LOWMEM ? 2048 : 4096); l.shadow.bias = -0.0003; l.shadow.normalBias = 0.6;
-    if (l.isDirectionalLight) Object.assign(l.shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: 1, far: R * 12 });
-    else { l.shadow.camera.near = 20; l.shadow.camera.far = R * 10; }
-    if ('radius' in l.shadow) l.shadow.radius = 4;
-  };
-  if (Lk === 'nat') {
-    // giorno: cielo chiaro, sole dalla finestra (a sinistra, davanti), luce che rimbalza dal pavimento
-    G.add(new T3.HemisphereLight(0xe6eeff, 0x9a8d7c, 0.12));
-    const sun = new T3.DirectionalLight(0xfff0dc, 1.35); sun.position.copy(ctr).add(V(-R * 1.4, R * 2.8, R * 2.4)); sun.target.position.copy(ctr); shadowed(sun, R * 1.9); G.add(sun, sun.target);
-    const sky = new T3.DirectionalLight(0xdfe8ff, 0.15); sky.position.copy(ctr).add(V(R * 2, R * 1.5, R * 2.5)); G.add(sky);
-  } else if (Lk === 'uff') {
-    // ufficio: pannelli LED freddi dal soffitto, luce uniforme
-    G.add(new T3.HemisphereLight(0xf3f6ff, 0xa6a39d, 0.15));
-    const main = new T3.DirectionalLight(0xf4f7ff, 1.0); main.position.copy(ctr).add(V(-R * 0.6, R * 3.5, R * 1.4)); main.target.position.copy(ctr); shadowed(main, R * 1.9); G.add(main, main.target);
-    [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([i, j]) => { const p = new T3.PointLight(0xeef3ff, 0.16, 0, 1); p.position.set(ctr.x + i * R * 0.9, top, ctr.z + j * R * 0.9); G.add(p); });
-  } else {
-    // sera: faretti caldi dall'alto sul box, poca luce intorno
-    G.add(new T3.HemisphereLight(0xffe2c2, 0x3b2f26, 0.08));
-    const spot = (x, z, I, tgt, sh) => {
-      const s = new T3.SpotLight(0xffc48a, I, 0, 0.5, 0.65, 1); s.position.set(x, top, z); s.target.position.copy(tgt); if (sh) shadowed(s); G.add(s, s.target); return s;
-    };
-    spot(ctr.x, g.zf + R * 1.3, 2.0, V(ctr.x, g.H * 0.4, (g.zb + g.zf) / 2), true);
-    spot(g.x0 + 40, g.zf + R * 0.6, 1.0, V(g.x0 + 20, g.H * 0.6, 0));
-    spot(g.x1 - 40, g.zf + R * 0.6, 1.0, V(g.x1 - 20, g.H * 0.6, 0));
-    const fill = new T3.PointLight(0xffb873, 0.2, 0, 1); fill.position.set(ctr.x + R * 1.5, g.fy + 60, g.zf + R * 1.5); G.add(fill);
+  // faretti (sera): sulla parete di fondo e sulle pareti laterali, da davanti
+  const focus = [{ x: ctr.x, y: g.H * 0.45, z: 4, px: ctr.x, pz: g.zf + 150 }];
+  if (g.wl) focus.push({ x: 4, y: g.H * 0.5, z: g.P * 0.5, px: g.x1 - 30, pz: g.zf + 90 });
+  if (g.wr) focus.push({ x: g.L - 4, y: g.H * 0.5, z: g.P * 0.5, px: g.x0 + 30, pz: g.zf + 90 });
+  const res = ambLights(T3, a.l, { x0: g.x0 - 160, x1: g.x1 + 160, z0: room.bz, z1: g.zf + 220, fy: room.fy, top: room.fy + 330, wins: [CT.win], focus });
+  res.items.forEach(({ l, p, t }) => {
+    if (p) l.position.copy(p);
+    G.add(l);
+    if (t) { if (l.target) { l.target.position.copy(t); G.add(l.target); } else l.lookAt(t); }
+  });
+  const sh = res.shadow;
+  if (sh) {
+    sh.castShadow = true; sh.shadow.mapSize.set(LOWMEM ? 2048 : 4096, LOWMEM ? 2048 : 4096); sh.shadow.bias = -0.0003; sh.shadow.normalBias = 0.6; sh.shadow.radius = 6;
+    if (sh.isDirectionalLight) Object.assign(sh.shadow.camera, { left: -R * 1.9, right: R * 1.9, top: R * 1.9, bottom: -R * 1.9, near: 1, far: R * 12 });
+    else { sh.shadow.camera.near = 20; sh.shadow.camera.far = R * 10; }
   }
-  // riflessi: una stanza col colore delle pareti, la finestra (giorno), i pannelli (ufficio) o i faretti (sera)
-  const ek = Lk + '|' + a.w + '|' + a.f;
-  if (!CT.envs[ek]) {
-    // con un po' di contrasto (pavimento più scuro, montanti della finestra, mobili scuri): sul lucido si vede il riflesso
-    const env = new T3.Scene(), wc = new T3.Color(CT_WALLS[a.w][1]).multiplyScalar(0.72);
-    if (Lk === 'cal') wc.multiplyScalar(0.3);
-    env.add(new T3.Mesh(new T3.BoxGeometry(20, 8, 20), new T3.MeshBasicMaterial({ color: wc, side: T3.BackSide })));
-    const fc = new T3.Color(a.f === 'rov' ? '#7a5636' : a.f === 'cem' ? '#77746f' : '#8f8c86'); if (Lk === 'cal') fc.multiplyScalar(0.35);
-    const fl = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: fc })); fl.rotation.x = -Math.PI / 2; fl.position.y = -3.9; env.add(fl);
-    const lamp = c => new T3.MeshBasicMaterial({ color: c, side: T3.DoubleSide }), dark = new T3.MeshBasicMaterial({ color: Lk === 'cal' ? 0x0d0b0a : 0x2a2a2c, side: T3.DoubleSide });
-    [[9.9, -4, 3.5, 4.5], [9.9, 4, 2.5, 3], [-2, -9.9, 5, 3]].forEach(([x, z, w, h], i) => { const m = new T3.Mesh(new T3.PlaneGeometry(w, h), dark); m.position.set(x, -3.9 + h / 2, z); if (i < 2) m.rotation.y = Math.PI / 2; env.add(m); });
-    if (Lk === 'nat') {
-      const w = new T3.Mesh(new T3.PlaneGeometry(6, 5), lamp(new T3.Color(5, 5, 4.7))); w.rotation.y = Math.PI / 2; w.position.set(-9.9, 0.5, 1.5); env.add(w);
-      [[0, 5.2, 0.18], [0, 0.18, 6.2]].forEach(([, h, wd]) => { const bar = new T3.Mesh(new T3.PlaneGeometry(wd, h), dark); bar.rotation.y = Math.PI / 2; bar.position.set(-9.85, 0.5, 1.5); env.add(bar); });
-    }
-    else if (Lk === 'uff') for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { const p = new T3.Mesh(new T3.PlaneGeometry(2.4, 2.4), lamp(new T3.Color(3, 3.1, 3.3))); p.rotation.x = Math.PI / 2; p.position.set(i * 6, 3.95, j * 6); env.add(p); }
-    else for (let i = -1; i <= 1; i++) { const p = new T3.Mesh(new T3.CircleGeometry(0.5, 20), lamp(new T3.Color(6, 4.2, 2.4))); p.rotation.x = Math.PI / 2; p.position.set(i * 3, 3.95, 2); env.add(p); }
-    const pm = new T3.PMREMGenerator(rdr); CT.envs[ek] = pm.fromScene(env, 0.02).texture; pm.dispose();
-    env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-  }
+  rdr.toneMappingExposure = res.exp;
+  const ek = a.l + '|' + a.w + '|' + a.f;
+  if (!CT.envs[ek]) CT.envs[ek] = ambEnv(T3, rdr, a.l, a.w, a.f);
   scene.environment = CT.envs[ek];
   rdr.shadowMap.needsUpdate = true;
   scene.fog = new T3.Fog(new T3.Color(L.bg), R * 5, R * 14);
@@ -616,13 +468,13 @@ function ctPieceUV(q, lay, turn, g) {
 }
 /* striscia di colla con le righe in rilievo (sezione a dentini, un po' mossa dalla mano), lunga fino a len lungo la passata */
 function ctGlueStrip(T3, w, len, mat) {
-  const ridges = Math.max(2, Math.round(w / 1.25)), Np = ridges * 4 + 1, seg = 7, Nr = Math.max(2, Math.ceil(len / seg) + 1);
+  const ridges = Math.max(2, Math.round(w / 2.3)), Np = ridges * 10 + 1, seg = 7, Nr = Math.max(2, Math.ceil(len / seg) + 1);
   const vs = new Float32Array(Np), hs = new Float32Array(Np);
   for (let j = 0; j < Np; j++) {
     const v = j / (Np - 1) * w, t = (v / (w / ridges)) % 1, edge = Math.min(1, v / 1.2, (w - v) / 1.2);
-    // dentino col bordo un po' squadrato (spatola a denti quadri) sopra uno strato sottile
-    const bead = Math.min(1, Math.max(0, 1.5 * (0.5 - 0.5 * Math.cos(2 * Math.PI * t)) - 0.12));
-    vs[j] = v; hs[j] = (0.07 + 0.48 * bead) * Math.max(0.2, edge);
+    // riga larga e tonda (spatola da 10 mm, una riga ogni 2,3 cm), tra una riga e l'altra la colla è sottile
+    const d = Math.abs(t - 0.5), bead = d < 0.3 ? Math.pow(Math.cos(d / 0.3 * Math.PI / 2), 0.6) : 0;
+    vs[j] = v; hs[j] = (0.05 + 0.82 * bead) * Math.max(0.2, edge);
   }
   const us = Array.from({ length: Nr }, (_, i) => Math.min(len, i * seg)), pos = new Float32Array(Nr * Np * 3), idx = [];
   for (let i = 0; i < Nr - 1; i++) for (let j = 0; j < Np - 1; j++) { const A = i * Np + j, B = A + 1, C = A + Np, D = C + 1; idx.push(A, C, B, B, C, D); }
@@ -656,7 +508,7 @@ function ctTrowel(T3, scene, glueMat) {
   const cap = new T3.Mesh(new T3.SphereGeometry(2.2, 16, 12), new T3.MeshStandardMaterial({ color: 0xc0102a, roughness: 0.4 })); cap.position.set(8.5, 18, 2);
   g.add(blade, brk, hd, cap); g.visible = false; g.matrixAutoUpdate = false; scene.add(g);
   // cordolo di colla davanti alla lama (si vede solo mentre stende)
-  const bead = new T3.Mesh(new T3.CylinderGeometry(1, 1, 37, 14, 1), glueMat); bead.matrixAutoUpdate = false; bead.visible = false; scene.add(bead);
+  const bead = new T3.Mesh(new T3.CylinderGeometry(1.4, 1.4, 37, 14, 1), glueMat); bead.matrixAutoUpdate = false; bead.visible = false; scene.add(bead);
   CT.bead = bead;
   return g;
 }
@@ -710,9 +562,7 @@ function ctApply(t, dt) {
   ctCamUpdate(dt);
   // le pareti della stanza tra la telecamera e il box non si vedono
   const cp = CT.cam.position; CT.backG.visible = cp.z > CT.room.bz + 5; CT.leftG.visible = cp.x > CT.room.lx + 5;
-  // le etichette: Piastrella e Colla solo quando ci sono
-  const fl = tl.filter(e => e.k === 'tile' && e.f.i === 1), gl = tl.filter(e => e.k === 'glue' && e.f.i === 1);
-  ctTags({ Piastrella: fl.some(e => e.p > 0), Colla: gl.some(e => e.p > 0) });
+  ctLabels(t);
 }
 /* dove sta la spatola al tempo t: sulla striscia che si sta stendendo, sollevata tra una striscia e l'altra */
 function ctTrowelAt(e, t) {
@@ -756,23 +606,16 @@ function ctResize() {
   const el = document.getElementById('cantiere'); if (!el || !CT.rdr) return;
   const W = el.clientWidth, H = el.clientHeight; CT.rdr.setSize(W, H, false); CT.cam.aspect = W / H; CT.cam.updateProjectionMatrix(); CT.rdr.shadowMap.needsUpdate = true;
 }
-/* etichette degli strati: accanto all'angolo davanti della sezione, dal lato dove c'è più posto */
-function ctTags(shown) {
-  const el = document.getElementById('cantiere'); if (!el || !CT.tags) return;
-  const g = CT.geo, cam = CT.cam, W = el.clientWidth, H = el.clientHeight, T3 = window.THREE;
-  const at = x => { const v = new T3.Vector3(x, 0, g.zf).project(cam); return (v.x + 1) / 2 * W; };
-  const need = W < 600 ? 90 : 200, rr = W - at(g.x1), rl = at(g.x0);
-  let right = Math.sin(CT.camNow.az * Math.PI / 180) >= 0;
-  if (right ? rr < need : rl < need) right = rr >= rl;
-  const x = right ? g.x1 : g.x0;
-  let lastY = -1e9;
-  CT.tags.forEach(o => {
-    const v = new T3.Vector3(x, o.y, g.zf).project(cam);
-    const sx = (v.x + 1) / 2 * W; let sy = (1 - v.y) / 2 * H;
-    sy = Math.max(sy, lastY + 17); lastY = sy;
-    o.e.style.opacity = (o.n in shown ? shown[o.n] : true) ? 1 : 0;
-    o.e.classList.toggle('l', !right);                   // sezione a sinistra: l'etichetta va a sinistra
-    o.e.style.transform = `translate(${(sx + (right ? 6 : -6)).toFixed(1)}px,${(sy - 7).toFixed(1)}px)${right ? '' : ' translateX(-100%)'}`;
+/* etichette dei prodotti: al centro della loro superficie quando si posano (e alla fine), se la superficie si vede */
+function ctLabels(t) {
+  const el = document.getElementById('cantiere'); if (!el || !CT.labels) return;
+  const cam = CT.cam, W = el.clientWidth, H = el.clientHeight;
+  CT.labels.forEach(o => {
+    const v = o.at.clone(), toCam = cam.position.clone().sub(v), faces = toCam.dot(o.f.N) > 0;
+    v.project(cam);
+    const on = faces && t >= o.t0 && v.z < 1;
+    o.e.style.opacity = on ? 1 : 0;
+    if (on) o.e.style.transform = `translate(${((v.x + 1) / 2 * W).toFixed(1)}px,${((1 - v.y) / 2 * H).toFixed(1)}px) translate(-50%,-50%)`;
   });
 }
 /* trascina per girare, rotella o due dita per avvicinarti */

@@ -402,7 +402,7 @@ function tourCard() {
     <button onclick="TOUR.list = !TOUR.list; tourCard()">${TOUR.list ? 'Chiudi elenco' : `Elenco · ${S.length}`}</button>${m === 'build' ? '<span style="margin-left:auto">Costruzione… clic per saltare</span>' : ''}</div>`;
   const what = inside ? (st.box ? 'Dentro il box' : 'Davanti all\'espositore') : (st.box ? 'Box in posa' : 'Espositore');
   // box: anche la costruzione (colla, piastrelle, fughe), da solo e staccato da terra
-  const build = st.box ? `<button class="tr-btn" onclick="tourStopAuto(); cantiere('${st.it.comp}')" title="Il box da solo, col pavimento tagliato: colla stesa con la spatola e piastrelle posate una per una">Costruisci</button>` : '';
+  const build = st.box ? `<button class="tr-btn" onclick="tourStopAuto(); cantiere('${st.it.comp}', room.plan && room.plan.amb)" title="Il box da solo, col pavimento tagliato: colla stesa con la spatola e piastrelle posate una per una">Costruisci</button>` : '';
   const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button>${build}<button class="tr-btn w" onclick="tourUp()">Torna su</button>`
     : `${build}<button class="tr-btn w" onclick="tourGo(TOUR.i)">Entra</button>`;
   c.innerHTML = `${inside ? '' : head}${list}<div class="tr-row"><div class="tr-num">${trPad(TOUR.i)}</div><i class="tr-sw" style="${st.sw}"></i>
