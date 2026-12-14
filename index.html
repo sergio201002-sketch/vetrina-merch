@@ -2269,7 +2269,7 @@ function copyCodes() {
     () => { showCopy('Copia l\'elenco:', txt); });
 }
 let toastT;
-function toast(m) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2600); }
+function toast(m, ms) { const t = document.getElementById('toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), ms || 2600); }
 
 /* ════════════════════════════════════════════════════════════
    GESTIONE FOTO (modal)
@@ -2424,6 +2424,6 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>/* sempre l'ultima versione del programma (niente copie vecchie rimaste nel browser) */
-['salva.js', 'clienti.js', 'ambiente.js', 'pianta.js', 'espositori3d.js', 'campioni.js', 'render.js', 'galleria.js', 'roomgl.js', 'galleria2.js', 'misure.js', 'pacchetti.js', 'box.js', 'metticampioni.js', 'scheda.js', 'novita.js', 'serie.js', 'merch_data.js', 'culle.js', 'etichette.js', 'etichette-carrelli.js', 'ricerca.js'].forEach(f => document.write('<script src="' + f + '?v=' + APPV + '"><\/script>'));</script>
+['salva.js', 'clienti.js', 'ambiente.js', 'pianta.js', 'tour.js', 'espositori3d.js', 'campioni.js', 'render.js', 'galleria.js', 'roomgl.js', 'galleria2.js', 'misure.js', 'pacchetti.js', 'box.js', 'metticampioni.js', 'scheda.js', 'novita.js', 'serie.js', 'merch_data.js', 'culle.js', 'etichette.js', 'etichette-carrelli.js', 'ricerca.js'].forEach(f => document.write('<script src="' + f + '?v=' + APPV + '"><\/script>'));</script>
 </body>
 </html>

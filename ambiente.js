@@ -325,9 +325,10 @@ function openRoom(id, mode) {
   if (ui.client !== room.client) { ui.client = room.client; saveUI(); }
   const v = document.getElementById('viewRoom');
   const clName = esc(clients[room.client] ? clients[room.client].name : 'Cliente');
-  v.classList.remove('present', 'planroom', 'pl-big', 'pl-3d');
+  v.classList.remove('present', 'planroom', 'pl-big', 'pl-3d', 'tour', 'tr-in');
+  if (window.TOUR) tourReset();                     // tour del negozio lasciato a metà (tour.js)
   // pianta del negozio (pianta.js): camminata e muri bassi
-  const planBtns = room.plan ? `<button class="rWalk" onclick="event.stopPropagation(); planWalk()" title="Entra nel negozio e cammina all'altezza degli occhi"><svg class="ic"><use href="#i-play"/></svg> Cammina</button><button class="rLow ${ui.planLow ? 'on' : ''}" onclick="event.stopPropagation(); planLowToggle()" title="Tutti i muri tagliati bassi, per vedere dentro da ogni lato">Muri bassi</button>` : '';
+  const planBtns = room.plan ? `<button class="rTour" onclick="event.stopPropagation(); tourStart()" title="Tour del negozio: arrivi dall'alto, i muri si alzano, poi clicchi i punti numerati per entrare nei box e davanti agli espositori"><svg class="ic"><use href="#i-sparkles"/></svg> Tour</button><button class="rWalk" onclick="event.stopPropagation(); planWalk()" title="Entra nel negozio e cammina all'altezza degli occhi"><svg class="ic"><use href="#i-play"/></svg> Cammina</button><button class="rLow ${ui.planLow ? 'on' : ''}" onclick="event.stopPropagation(); planLowToggle()" title="Tutti i muri tagliati bassi, per vedere dentro da ogni lato">Muri bassi</button>` : '';
   if (roomMode === 'show') {
     v.innerHTML = `
     <aside class="room-side">
@@ -508,13 +509,14 @@ function hideBlockers() {
 let orbitMoved = false;
 function bindOrbit(el) {
   let st = null;
-  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad')) return;   // comandi e scheda campione: non sono clic sulla stanza
+  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad') || e.target.closest('.tr-ui')) return;   // comandi e scheda campione: non sono clic sulla stanza
     st = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt, wy: cam.walk ? cam.walk.yaw : 0, wp: cam.walk ? cam.walk.pitch : 0 }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', e => {
     if (!st) return;
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) orbitMoved = true;
     if (!orbitMoved) return;
+    if (window.TOUR && TOUR.on && tourDrag(dx, dy, st)) return;   // tour del negozio (tour.js): dall'alto si gira intorno
     if (room && room.plan && cam.walk && !cam.focus) {   // camminata: ti guardi intorno (la vista segue il dito)
       cam.walk.yaw = st.wy - dx * 0.2; cam.walk.pitch = Math.max(-50, Math.min(50, st.wp + dy * 0.2));
       applyCam(); if (window.plWalkPlan) plWalkPlan(); return;
@@ -528,7 +530,8 @@ function bindOrbit(el) {
     // clic senza trascinare: l'espositore sotto il puntatore (la cattura del puntatore nasconde il vero bersaglio)
     if (st && !orbitMoved && !(e.target.closest && e.target.closest('.camctl'))) {
       const hit = (window.RoomGL && RoomGL.on && RoomGL.hit(e.clientX, e.clientY)) || document.elementFromPoint(e.clientX, e.clientY), ri = hit && hit.closest('.ritem');
-      if (ri && roomMode === 'show') {
+      if (window.TOUR && TOUR.on) tourClick(ri && ri.dataset.id);
+      else if (ri && roomMode === 'show') {
         const se = hit.closest('[data-slot]') || hit.closest('[data-t]'), ho = hit.closest('.holder');
         const slot = se ? +(se.dataset.slot != null ? se.dataset.slot : se.dataset.t) : ho ? +ho.dataset.h : null;
         openSample(ri.dataset.id, slot);
@@ -538,7 +541,7 @@ function bindOrbit(el) {
     }
     st = null; setTimeout(() => orbitMoved = false, 0);
   });
-  el.addEventListener('wheel', e => { e.preventDefault(); if (room && room.plan && cam.walk && !cam.focus) { plWalkMove(e.deltaY < 0 ? 40 : -40, 0); return; } cam.zoom =Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
+  el.addEventListener('wheel', e => { e.preventDefault(); if (window.TOUR && TOUR.on && tourWheel(e)) return; if (room && room.plan && cam.walk && !cam.focus) { plWalkMove(e.deltaY < 0 ? 40 : -40, 0); return; } cam.zoom =Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
 }
 
 /* ── pianta vista dall'alto: trascina per spostare ── */

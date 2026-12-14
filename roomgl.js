@@ -72,7 +72,7 @@ const RoomGL = {
     });
   },
   /* elementi che si muovono (aperture, carrelli, cassetti, espositori trascinati): la loro posizione si ricalcola */
-  isDyn(e) { return e.classList && (e.classList.contains('ritem') || e.classList.contains('ttile') || e.classList.contains('drawer3d') || e.classList.contains('holder') || e.classList.contains('panel')); },
+  isDyn(e) { return e.classList && (e.classList.contains('ritem') || e.classList.contains('ttile') || e.classList.contains('drawer3d') || e.classList.contains('holder') || e.classList.contains('panel') || e.classList.contains('pgrow')); },   // pgrow: muri che si alzano nel tour
   local(e) {
     const cs = getComputedStyle(e), t = cs.transform && cs.transform !== 'none' ? new DOMMatrix(cs.transform) : new DOMMatrix();
     const [ox = 0, oy = 0, oz = 0] = cs.transformOrigin.split(' ').map(v => parseFloat(v) || 0);
@@ -82,7 +82,7 @@ const RoomGL = {
     const T = this.T, root = document.getElementById('roomScene'); if (!root || !this.on) return;
     // pulizia
     if (this.scene) this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
-    this.scene = new T.Scene(); this.scene.background = new T.Color(0xf3f2ef);
+    this.scene = new T.Scene(); this.scene.background = new T.Color(window.TOUR && TOUR.on ? TOUR_BG : 0xf3f2ef);   // tour del negozio: fondo scuro
     this.view = new T.Group(); this.view.matrixAutoUpdate = false; this.scene.add(this.view);
     this.meshes = []; this.dyn = new Map(); this.sharpMeshes = [];
     const FLIP = new DOMMatrix().scale(1, -1, 1);
