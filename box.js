@@ -265,6 +265,7 @@ function renderBoxHead() {
       <button class="tb" onclick="pasteCodes()" title="Incolla i codici: vanno nelle superfici vuote (fondo, pavimento, sinistra, destra)"><svg class="ic"><use href="#i-paste"/></svg><span class="lbl2"> Incolla codici</span></button>
       <button class="tb" onclick="exportSchedaPDF()" title="Scheda PDF del box con i materiali"><svg class="ic"><use href="#i-download"/></svg><span class="lbl2"> Scheda PDF</span></button>
       <button class="tb" onclick="exportProposta([comp()])" title="Proposta PDF come i progetti (A3): copertina col cliente, render del box con i numeri sulle superfici e i prodotti"><svg class="ic"><use href="#i-clipboard"/></svg><span class="lbl2"> Proposta</span></button>
+      <button class="tb" onclick="cantiere(comp().id)" title="Costruzione del box: da solo, col pavimento tagliato; la colla stesa con la spatola dentata e le piastrelle posate una per una"><svg class="ic"><use href="#i-play"/></svg><span class="lbl2"> Costruisci</span></button>
       <button class="tb on" onclick="compPlaceDialog()" title="Metti il box nella sala mostra di un cliente"><svg class="ic"><use href="#i-store"/></svg><span class="lbl2"> Metti in sala mostra</span></button>
       <button class="tb" onclick="bxPresent()" title="Vista a schermo intero"><svg class="ic"><use href="#i-maximize"/></svg></button>
       <button class="tb" onclick="bxMenu(this)" title="Altre azioni"><svg class="ic"><use href="#i-more"/></svg></button>`;

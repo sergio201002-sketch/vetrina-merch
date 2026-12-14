@@ -448,15 +448,22 @@ function boxPieces(W, H, tw, th, off, bottom, right, mid, midY) {
 }
 /* una superficie posata: contenitore (colore della fuga) con i pezzi; tf = dove sta nel box; salt = quale fascia della parete
    (le due fasce ai lati, dello stesso posto, con le grafiche girate in modo diverso) */
+/* la posa del posto i: mattonella, posa, fuga, scelta delle grafiche (hash) e da dove si parte (B file da sotto,
+   R colonne da destra); null se il posto è vuoto. La usano il box in 3D e la costruzione del box (cantiere.js) */
+function boxSurfacePosa(c, i, bottom, right, salt) {
+  const s = SAMPLE[c.slots[i]]; if (!s) return null;
+  const lay = boxLay(c, i), grout = posaGrout(s, lay.cont);
+  const seed = boxOf(c).seed, hash = (a, b) => { let x = Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ Math.imul(seed * 7 + i + 1 + (salt || 0) * 131, 83492791); x = Math.imul(x ^ (x >>> 13), 1274126177); return (x ^ (x >>> 16)) >>> 0; };
+  // dove va l'avanzo, se l'hai scelto (altrimenti come dice chi disegna la superficie: dall'angolo o dal bordo della fascia)
+  const R = lay.cx === 'l' ? true : lay.cx === 'r' ? false : right, B = !lay.cy ? bottom : i === 1 ? lay.cy === 'b' : lay.cy !== 'b';
+  return { s, lay, grout, hash, R, B };
+}
 function boxSurfaceHTML(c, i, W, H, tf, bottom, right, sel, salt) {
   const s = SAMPLE[c.slots[i]], { L } = boxOf(c);
   const box = (cls, inner, st) => `<div class="bx${cls}" data-slot="${i}" style="width:${rn(W)}px;height:${rn(H)}px;transform:${tf};transform-style:preserve-3d;${st || ''}">${inner}</div>`;
   const ring = sel ? `<div class="bx" style="width:${rn(W)}px;height:${rn(H)}px;box-shadow:inset 0 0 0 ${Math.max(1.2, L / 200)}px rgba(200,16,46,.9);transform:translateZ(0.5px)"></div>` : '';
   if (!s) return LITE3D ? '' : box(' empty boxghost', `<span>${i >= 4 ? 'Fascia' : esc(slotName(DISP.BOX || {}, i, 4))}<br><small>scegli la mattonella</small></span>${ring}`);
-  const lay = boxLay(c, i), grout = posaGrout(s, lay.cont);
-  const seed = boxOf(c).seed, hash = (a, b) => { let x = Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ Math.imul(seed * 7 + i + 1 + (salt || 0) * 131, 83492791); x = Math.imul(x ^ (x >>> 13), 1274126177); return (x ^ (x >>> 16)) >>> 0; };
-  // dove va l'avanzo, se l'hai scelto (altrimenti come dice chi disegna la superficie: dall'angolo o dal bordo della fascia)
-  const R = lay.cx === 'l' ? true : lay.cx === 'r' ? false : right, B = !lay.cy ? bottom : i === 1 ? lay.cy === 'b' : lay.cy !== 'b';
+  const { lay, grout, hash, R, B } = boxSurfacePosa(c, i, bottom, right, salt);
   const ps = posaPiecesHTML(s, W, H, lay, B, R, hash, LITE3D ? ROOM_RES : FACE_RES, grout);
   if (ps == null) return box('', '', `background-color:${grout};${faceBg(s, W, H, true)}`);   // formati piccolissimi: posa ripetuta, senza variare i pezzi
   return box('', ps + ring, `background-color:${grout}`);
@@ -466,18 +473,19 @@ function posaGrout(s, cont) { const t = backTint(s); return t ? `rgb(${cont ? t 
 /* i pezzi di una posa su una superficie W×H (box in posa e pannelli posati): lay = { tw, th, off, cont, mid, sq, col };
    B / R = file da sotto / colonne da destra; hash(r, k) sceglie la grafica di ogni pezzo; r = risoluzione delle foto.
    col: sfalsate le colonne in altezza invece delle file di lato (pezzi in verticale: si sfalsa lungo il lato lungo).
-   null se i pezzi sono più di max (formati piccolissimi) */
-function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
+   null se i pezzi sono più di max (formati piccolissimi).
+   posaPieceList: i pezzi con la grafica di ognuno (p.v, una di BOX_VAR) e se la foto va girata di 90° (turn); posaPiecesHTML li disegna */
+function posaPieceList(s, W, H, lay, B, R, hash, max = 600) {
   const { tw, th, cont } = lay, k = photoKey(s), url = hasPhoto(s) ? imgFor(k) : null, col = lay.col && lay.off && !cont;
   // posa continua: la foto si gira solo se il foglio è posato di traverso rispetto alla foto, anche se è quasi quadrata
   const wh = cont && url && dimOf(k), turn = wh ? Math.abs(wh[0] - wh[1]) > 1 && (wh[1] > wh[0]) !== (th > tw) : !!url && photoTurn(k, th > tw);
-  const g = cont ? 0 : BOX_GAP / 2, ps = !col ? boxPieces(W, H, tw, th, lay.off, B, R, lay.mid)
+  const ps = !col ? boxPieces(W, H, tw, th, lay.off, B, R, lay.mid)
     : boxPieces(H, W, th, tw, lay.off, false, B, false, lay.mid).map(p => ({ r: p.r, k: p.k, x: p.y, y: p.x, w: p.h, h: p.w, ox: p.oy, oy: p.ox, full: p.full }));   // colonne: la posa girata e poi rimessa dritta
   if (ps.length > max) return null;
   const [MX, MY] = col ? ['scaleY(-1)', 'scaleX(-1)'] : ['scaleX(-1)', 'scaleY(-1)'];   // colonne: il pezzo prima nella colonna sta sopra, non a fianco
   // ogni pezzo: mai uguale al pezzo accanto e a quello della fila prima, e mai il loro specchio sulla fuga in comune
   // (si vedrebbe la "V" delle venature che si specchiano); conta come appare davvero (anche la foto girata di 90°)
-  const got = new Map(), out = [], TM = BOX_M[turn ? 'rotate(90deg)' : ''];
+  const got = new Map(), TM = BOX_M[turn ? 'rotate(90deg)' : ''];
   ps.forEach(p => {
     const vars = p.full && lay.sq ? BOX_VAR_SQ : BOX_VAR, lf = got.get(p.r + '|' + (p.k - 1)), dn = got.get((p.r - 1) + '|' + p.k), bad = new Set();
     if (lf) bad.add(lf.join()).add(mmul(BOX_M[MX], lf).join());
@@ -485,12 +493,20 @@ function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
     let v = cont ? 0 : hash(p.r, p.k) % vars.length;   // continua: tutti i fogli uguali, il disegno prosegue
     for (let n = 0; !cont && n < vars.length && bad.has(mmul(TM, BOX_M[vars[v]]).join()); n++) v = (v + 1) % vars.length;
     got.set(p.r + '|' + p.k, mmul(TM, BOX_M[vars[v]]));
+    p.v = vars[v];
+  });
+  return { ps, turn, url, k };
+}
+function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
+  const list = posaPieceList(s, W, H, lay, B, R, hash, max); if (!list) return null;
+  const { tw, th, cont } = lay, { turn, url } = list, g = cont ? 0 : BOX_GAP / 2, out = [];
+  list.ps.forEach(p => {
     const w = p.w - 2 * g, h = p.h - 2 * g, fx = p.w / tw, fy = p.h / th;
     const [ew, eh, sx, sy] = turn ? [h, w, fy, fx] : [w, h, fx, fy];     // foto girata di 90°: il pezzo si disegna coricato e si gira
     const pos = !cont ? '0 0' : turn ? `${rn(-p.oy * r)}px ${rn(-(tw - p.ox - w) * r)}px` : `${rn(-p.ox * r)}px ${rn(-p.oy * r)}px`;   // pezzo tagliato: la sua parte di foglio
     const bg = url ? `background-image:url(${url});background-size:${rn(100 / sx)}% ${rn(100 / sy)}%;background-position:${pos};background-repeat:no-repeat;background-color:${grout}`
       : `background:${rgb(placeholderRGB(s), (hash(p.k, p.r) % 15) - 7)}`;
-    out.push(`<div class="bx" style="width:${rn(ew * r)}px;height:${rn(eh * r)}px;${bg};transform:translate3d(${rn(p.x + g)}px,${rn(p.y + g)}px,0.1px) scale(${(1 / r).toFixed(5)}) translate(${rn(w * r / 2)}px,${rn(h * r / 2)}px)${turn ? ' rotate(90deg)' : ''} ${vars[v]} translate(${rn(-ew * r / 2)}px,${rn(-eh * r / 2)}px)"></div>`);
+    out.push(`<div class="bx" style="width:${rn(ew * r)}px;height:${rn(eh * r)}px;${bg};transform:translate3d(${rn(p.x + g)}px,${rn(p.y + g)}px,0.1px) scale(${(1 / r).toFixed(5)}) translate(${rn(w * r / 2)}px,${rn(h * r / 2)}px)${turn ? ' rotate(90deg)' : ''} ${p.v} translate(${rn(-ew * r / 2)}px,${rn(-eh * r / 2)}px)"></div>`);
   });
   return out.join('');
 }

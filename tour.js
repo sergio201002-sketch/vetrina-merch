@@ -342,6 +342,7 @@ function tourClick(id) {
   if (i >= 0 && !(TOUR.mode === 'in' && i === TOUR.i)) tourGo(i);
 }
 function tourKey(e) {
+  if (document.getElementById('cantiere')) return false;   // costruzione del box aperta: i tasti sono suoi (cantiere.js)
   const k = e.key, m = TOUR.mode;
   if (k === 'Escape') { if (TOUR.list) { TOUR.list = false; tourUI(); } else if (m === 'in' || m === 'fly') tourUp(); else tourEnd(); return true; }
   if (m === 'build') { if (k === ' ' || k === 'Enter') { tourSkip(); return true; } return false; }
@@ -400,8 +401,10 @@ function tourCard() {
   const head = `<div class="tr-head"><button onclick="tourStep(-1)" title="Precedente">‹</button><button onclick="tourStep(1)" title="Prossimo">›</button>
     <button onclick="TOUR.list = !TOUR.list; tourCard()">${TOUR.list ? 'Chiudi elenco' : `Elenco · ${S.length}`}</button>${m === 'build' ? '<span style="margin-left:auto">Costruzione… clic per saltare</span>' : ''}</div>`;
   const what = inside ? (st.box ? 'Dentro il box' : 'Davanti all\'espositore') : (st.box ? 'Box in posa' : 'Espositore');
-  const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button><button class="tr-btn w" onclick="tourUp()">Torna su</button>`
-    : `<button class="tr-btn w" onclick="tourGo(TOUR.i)">Entra</button>`;
+  // box: anche la costruzione (colla, piastrelle, fughe), da solo e staccato da terra
+  const build = st.box ? `<button class="tr-btn" onclick="tourStopAuto(); cantiere('${st.it.comp}')" title="Il box da solo, col pavimento tagliato: colla stesa con la spatola e piastrelle posate una per una">Costruisci</button>` : '';
+  const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button>${build}<button class="tr-btn w" onclick="tourUp()">Torna su</button>`
+    : `${build}<button class="tr-btn w" onclick="tourGo(TOUR.i)">Entra</button>`;
   c.innerHTML = `${inside ? '' : head}${list}<div class="tr-row"><div class="tr-num">${trPad(TOUR.i)}</div><i class="tr-sw" style="${st.sw}"></i>
     <div class="tr-txt"><small>${what} · ${TOUR.i + 1} di ${S.length}</small><b>${esc(st.name)}</b><span>${esc(st.sub)}</span></div><div class="tr-btns">${btns}</div></div>`;
 }

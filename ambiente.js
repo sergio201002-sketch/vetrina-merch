@@ -509,7 +509,7 @@ function hideBlockers() {
 let orbitMoved = false;
 function bindOrbit(el) {
   let st = null;
-  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad') || e.target.closest('.tr-ui')) return;   // comandi e scheda campione: non sono clic sulla stanza
+  el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad') || e.target.closest('.tr-ui') || e.target.closest('#cantiere')) return;   // comandi e scheda campione: non sono clic sulla stanza
     st = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt, wy: cam.walk ? cam.walk.yaw : 0, wp: cam.walk ? cam.walk.pitch : 0 }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
   el.addEventListener('pointermove', e => {
     if (!st) return;
