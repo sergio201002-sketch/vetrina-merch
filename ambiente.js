@@ -700,6 +700,7 @@ function openSample(id, slot) {
 /* telecamera sul campione aperto: vista di sbieco, oppure con lo Zoom dritta di fronte e a tutto schermo */
 function focusCam(animate) {
   if (!showSel) return;
+  if (room.plan && cam.walk) { applyCam(); return; }   // camminando nella pianta del negozio: il campione si apre lì, tu resti dove sei
   const it = room.items.find(i => i.id === showSel.item), m = it && roomModels[it.id]; if (!m || !m.focus) return;
   const f = m.focus, r = (it.rot || 0) * Math.PI / 180, y0 = elevY(it);
   cam.focus = { x: it.x + f.x * Math.cos(r) + f.z * Math.sin(r), y: f.y - y0, z: it.z - f.x * Math.sin(r) + f.z * Math.cos(r), w: f.w, h: f.h };

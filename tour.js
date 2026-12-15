@@ -294,7 +294,7 @@ function tourGo(i, o = {}) {
   tourFly(to, inside ? Math.min(2400, 1100 + far * 0.8) : 2300, () => {
     TOUR.mode = 'in'; tourUI();
     if (window.RoomGL && RoomGL.on) RoomGL.sharpItem(st.it.id);   // da vicino: le foto in definizione piena
-    if (!o.auto) tourMsg('Trascina per guardarti intorno');
+    if (!o.auto) tourMsg(tourSwOk(st) ? 'Tocca un carrello per aprirlo' : 'Trascina per guardarti intorno');
     if (o.after) o.after();
   }, inside ? { arc: Math.min(260, 60 + far * 0.18), dip: -14 } : {});
 }
@@ -352,13 +352,19 @@ function tourClick(id, hit) {
   if (!id || TOUR.mode === 'fly') return;
   // un mobile impilato: la tappa è quello sotto
   const i = TOUR.stops.findIndex(s => s.it.id === id || stackedAbove(s.it).some(o => o.id === id));
-  // davanti a un girevole: clic su un carrello = esce quello, col lato che hai toccato
-  if (TOUR.mode === 'in' && i === TOUR.i && tourSwOk(TOUR.stops[i]) && hit && hit.closest) {
-    const st = TOUR.stops[i], L = tourSwGeo(st.it).g.L, s = tourSwOf(st), se = hit.closest('[data-slot]'), ho = hit.closest('.holder');
-    let h = null, side = s.side;
+  // dentro il negozio (anche camminando lontano dalla tappa): clic su un carrello di un girevole = esce quello, col lato
+  // che hai toccato, e tu resti dove sei; clic sul carrello già aperto = rientra
+  if (TOUR.mode === 'in' && i >= 0 && tourSwOk(TOUR.stops[i]) && hit && hit.closest) {
+    const st = TOUR.stops[i], L = tourSwGeo(st.it).g.L, se = hit.closest('[data-slot]'), ho = hit.closest('.holder');
+    let h = null, side = null;
     if (se) { const k = +se.dataset.slot; h = k % L; side = k >= L ? 'B' : 'A'; } else if (ho) h = +ho.dataset.h;
-    if (h != null && !(s.pose !== 'in' && s.h === h && s.side === side)) tourSwTo({ h, pose: s.pose === 'in' ? 'out' : s.pose, side });
-    return;
+    if (h != null) {
+      if (i !== TOUR.i) { tourSwShut(); TOUR.i = i; }
+      const s = tourSwOf(st);
+      if (s.pose !== 'in' && s.h === h) tourSwTo({ h, pose: 'in', side: s.side }, { stay: true });
+      else tourSwTo({ h, pose: s.pose === 'in' ? 'out' : s.pose, side: side || s.side }, { stay: true });
+      return;
+    }
   }
   if (i >= 0 && !(TOUR.mode === 'in' && i === TOUR.i)) tourGo(i);
 }
@@ -426,7 +432,7 @@ function tourCard() {
   const build = st.box ? `<button class="tr-btn" onclick="tourStopAuto(); cantiere('${st.it.comp}', room.plan && room.plan.amb)" title="Il box da solo, col pavimento tagliato: colla stesa con la spatola e piastrelle posate una per una">Costruisci</button>` : '';
   // girevole: "Apri" fa uscire un carrello; aperto, sotto ci sono carrello, posizione e lato
   const swOk = inside && tourSwOk(st), sw = swOk && tourSwOf(st), swOpen = !!sw && sw.pose !== 'in';
-  const open = swOk && !swOpen ? `<button class="tr-btn" onclick="tourSwSet('out')" title="Un carrello esce verso di te, come nelle schede del catalogo (ingombro aperto)">Apri</button>` : '';
+  const open = swOk && !swOpen ? `<button class="tr-btn" onclick="tourSwSet('out', { stay: false })" title="Un carrello esce verso di te, come nelle schede del catalogo (ingombro aperto). Camminando puoi anche toccare il carrello che vuoi">Apri</button>` : '';
   const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button>${build}${open}<button class="tr-btn w" onclick="tourUp()">Torna su</button>`
     : `${build}<button class="tr-btn w" onclick="tourGo(TOUR.i)">Entra</button>`;
   c.innerHTML = `${inside ? '' : head}${list}<div class="tr-row"><div class="tr-num">${trPad(TOUR.i)}</div><i class="tr-sw" style="${st.sw}"></i>
@@ -502,27 +508,42 @@ function tourSwMove(it, g, from, to) {
   }, i * 580));
   if (window.RoomGL) RoomGL.poke(seq.length * 580 + 1000);
 }
-function tourSwTo(next) {
+/* sei in mezzo a dove esce il carrello? (allora la telecamera si sposta anche camminando) */
+function tourSwInWay(st, s) {
+  const k = cam.walk; if (!k) return false;
+  const it = st.it, { g } = tourSwGeo(it), r = (it.rot || 0) * Math.PI / 180, dx = k.x - it.x, dz = k.z - it.z, M = 35;
+  const lx = dx * Math.cos(r) - dz * Math.sin(r), lz = dx * Math.sin(r) + dz * Math.cos(r);
+  if (s.pose === 'table') { const C = tourSwCenter(g, s); return Math.abs(lx - C.lx) < g.h / 2 + M && Math.abs(lz - C.lz) < g.w / 2 + M; }
+  return Math.abs(lx + swingZ(g, s.h)) < 10 + M && lz > g.W / 2 - M && lz < g.x0 + g.travel + g.w + g.gap + g.post + M;
+}
+/* o.stay: aperto toccandolo nel 3D, mentre cammini: la telecamera resta dov'è (vale anche per i comandi dopo, finché non si chiude);
+   con "Apri" la telecamera va a inquadrarlo */
+function tourSwTo(next, o = {}) {
   const st = TOUR.stops[TOUR.i]; if (!TOUR.on || TOUR.mode !== 'in' || !tourSwOk(st)) return;
   tourStopAuto();
   const it = st.it, { d, c, g } = tourSwGeo(it), from = tourSwOf(st);
   const to = { id: it.id, h: Math.max(0, Math.min(g.L - 1, next.h)), pose: d.noTable && next.pose === 'table' ? 'out' : next.pose, side: next.side === 'B' ? 'B' : 'A' };
   tourSwMove(it, g, from, to);
+  if (o.stay != null) TOUR.swStay = o.stay;
   TOUR.sw = to; tourCard();
-  if (to.pose === 'in') { tourFly(tourStopPose(st), 1300, () => { if (window.RoomGL && RoomGL.on) RoomGL.sharpItem(it.id); }); return; }
+  if (to.pose === 'in') {
+    const sh = () => { if (window.RoomGL && RoomGL.on) RoomGL.sharpItem(it.id); };
+    if (TOUR.swStay) sh(); else tourFly(tourStopPose(st), 1300, sh);
+    return;
+  }
   if (from.pose === 'in' && tourSwHit(st, to)) tourMsg('Aperto tocca un muro o un espositore');
   const slots = [to.h, to.h + g.L];
-  tourFly(tourSwPose(st, to), from.pose === 'in' ? 1500 : 1100, () => {
-    // da vicino: le due facce del carrello aperto in definizione piena
-    if (window.RoomGL && RoomGL.on && TOUR.sw === to) RoomGL.sharpBy(u => { const e = u.el.closest('[data-slot]'); return u.item.dataset.id === it.id && !!e && slots.includes(+e.dataset.slot); });
-  });
+  // da vicino: le due facce del carrello aperto in definizione piena
+  const sharp = () => { if (window.RoomGL && RoomGL.on && TOUR.sw === to) RoomGL.sharpBy(u => { const e = u.el.closest('[data-slot]'); return u.item.dataset.id === it.id && !!e && slots.includes(+e.dataset.slot); }); };
+  if (TOUR.swStay && !tourSwInWay(st, to)) { sharp(); return; }
+  tourFly(tourSwPose(st, to), from.pose === 'in' ? 1500 : 1100, sharp);
 }
-function tourSwSet(p) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h, pose: p, side: s.side }); }
+function tourSwSet(p, o) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h, pose: p, side: s.side }, o); }
 function tourSwStep(dh) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h + dh, pose: s.pose === 'in' ? 'out' : s.pose, side: s.side }); }
 function tourSwSide(side) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h, pose: s.pose === 'in' ? 'out' : s.pose, side }); }
 /* uscendo dalla tappa il carrello rientra (senza muovere la telecamera) */
 function tourSwShut() {
-  const s = TOUR.sw; TOUR.sw = null; if (!s || s.pose === 'in') return;
+  const s = TOUR.sw; TOUR.sw = null; TOUR.swStay = false; if (!s || s.pose === 'in') return;
   const it = room && room.items.find(o => o.id === s.id); if (!it || !DISP[it.disp] || !comps[it.comp]) return;
   tourSwMove(it, swingDims(DISP[it.disp], comps[it.comp], 1), s, Object.assign({}, s, { pose: 'in' }));
 }
