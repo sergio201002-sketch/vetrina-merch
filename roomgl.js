@@ -13,6 +13,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 
 const RGL_PHONE = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();   // telefono: ombre e riflessi solo in HD
 const RGL_PLASTER = new Set(['rgb(235, 233, 227)', 'rgb(220, 217, 209)']), RGL_JAMB = 'rgb(220, 217, 209)';   // muri della pianta (PL_C.face, PL_C.jamb)
+const RGL_GLASS = 'rgba(150, 190, 215, 0.3)';   // vetri delle finestre della pianta (PL_C.glass)
 const RoomGL = {
   ok: null, on: false, T: null, rdr: null, scene: null, camera: null, view: null, meshes: [], dyn: new Map(), canvas: null,
   until: 0, raf: 0, texCache: {}, imgCache: {}, rev: null, floorTex: null, sharpMeshes: [],
@@ -119,8 +120,9 @@ const RoomGL = {
       const face = url0 && !floor && !/retro_/.test(url0);
       // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono); nella pianta realistica
       // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
-      const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp');
+      const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp'), glassEl = real && cs.backgroundColor === RGL_GLASS;
       const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
+        : glassEl ? new T.MeshBasicMaterial({ map: this.sky(A.l), side: T.DoubleSide, toneMapped: false })
         : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
         : new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0, side: T.DoubleSide, envMapIntensity: 0.3 });
       let photo = null, metal = false, uvMap = null;
@@ -134,8 +136,8 @@ const RoomGL = {
         Object.assign(mat, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.9, 0.9), roughness: 0.92, envMapIntensity: Wt.env });
         if (cs.backgroundColor === RGL_JAMB) mat.color = new T.Color(0.92, 0.92, 0.92);
         uvMap = (u, v) => [u * w / Wt.rep, (1 - v) * h / Wt.rep];
-      } else if (lampEl) {
-        // (il colore è già quello della luce)
+      } else if (lampEl || glassEl) {
+        // (il colore è già quello della luce; fuori dalla finestra il cielo)
       } else if (floor) {
         if (!this.floorTex) { this.floorTex = new T.CanvasTexture(floorTileCanvas()); this.floorTex.encoding = T.sRGBEncoding; this.floorTex.wrapS = this.floorTex.wrapT = T.RepeatWrapping; this.floorTex.anisotropy = 8; }
         const ft = this.floorTex.clone(); ft.needsUpdate = true; ft.repeat.set(w / 60, h / 60); mat.map = ft; mat.roughness = 0.35; mat.color = new T.Color(0xdedcd8);
@@ -175,7 +177,8 @@ const RoomGL = {
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
       if (real) {
-        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && w * h > 1500;   // ombre: muri, box, pannelli grandi
+        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && !glassEl && w * h > 1500;   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
+        if (lampEl) this.glow(mesh, w, h, ccol);
         if (!fin && !floor && !plaster && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
         if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : rglShO;
         if (floor) this.floors.push(mesh);
@@ -188,10 +191,12 @@ const RoomGL = {
       if (D && !this.dyn.has(D)) this.dyn.set(D, null);
     }
     this.lights = null;
-    if (real && this.reflOn) {   // il soffitto: c'è solo nel riflesso del pavimento (dall'alto il negozio resta aperto)
-      const H = room.h || 300, cg = new T.PlaneGeometry(room.w + 400, room.d + 400);
-      const cm = new T.MeshStandardMaterial({ color: new T.Color((AMB_WALLS[A.w] || AMB_WALLS.bia)[1]).convertSRGBToLinear(), roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.27 });
-      const ce = this.ceil = new T.Mesh(cg, cm); ce.matrixAutoUpdate = false; ce.visible = false;
+    if (real) {   // il soffitto: da dentro (camminata, tour) e nel riflesso del pavimento; dall'alto il negozio resta aperto
+      const H = room.h || 300, Wt = this.AM.wall, cg = new T.PlaneGeometry(room.w, room.d), uv = cg.attributes.uv, wc = new T.Color((AMB_WALLS[A.w] || AMB_WALLS.bia)[1]);
+      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * room.w / Wt.rep, uv.getY(i) * room.d / Wt.rep);
+      const cm = new T.MeshStandardMaterial({ map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.5, 0.5), roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.27,
+        emissive: wc.clone().convertSRGBToLinear().multiplyScalar(A.l === 'cal' ? 0.03 : 0.1) });
+      const ce = this.ceil = new T.Mesh(cg, cm); ce.matrixAutoUpdate = false; ce.visible = false; ce.receiveShadow = false;
       ce.matrix.fromArray(new DOMMatrix().translate(room.w / 2, -H, room.d / 2).rotate(90, 0, 0).toFloat32Array());
       this.view.add(ce);
     } else this.ceil = null;
@@ -250,8 +255,36 @@ const RoomGL = {
      le ombre delle luci), poi la vista che li usa */
   draw() {
     let re = false;
+    if (this.ceil) {
+      const e = this.camera.position.clone().applyMatrix4(this.U.uW2S.value);   // occhi nelle misure del negozio (y in giù)
+      this.ceilIn = -e.y < (room.h || 300) - 2 && e.x > 0 && e.x < room.w && e.z > 0 && e.z < room.d;
+      this.ceil.visible = this.ceilIn;
+    }
     if (this.real && this.U) { this.aoTick(); if (this.reflOn && this.floors.length) re = this.reflPass(); }
     this.rdr.shadowMap.autoUpdate = !re; this.rdr.render(this.scene, this.camera); this.rdr.shadowMap.autoUpdate = true;
+  },
+  /* fuori dalla finestra: cielo chiaro e un po' di verde in basso (giorno), grigio chiaro (ufficio), blu scuro (sera); più luminoso del negozio */
+  sky(l) {
+    this.skyTex = this.skyTex || {};
+    if (!this.skyTex[l]) {
+      const C = { nat: ['#d4e6f7', '#f2f6f8', '#e6ece2', '#c9d3bf'], uff: ['#dde5ee', '#f1f3f5', '#e3e6e2', '#cdd1c9'], cal: ['#0b1426', '#1d2940', '#2a3244', '#1a1e28'] }[l] || [];
+      const cv = ctCanvas(8, 256, (x, w, h) => { const g = x.createLinearGradient(0, 0, 0, h); g.addColorStop(0, C[0]); g.addColorStop(0.55, C[1]); g.addColorStop(0.62, C[2]); g.addColorStop(1, C[3]); x.fillStyle = g; x.fillRect(0, 0, w, h); });
+      this.skyTex[l] = ambTex(cv, false, false, null, 1);
+    }
+    return this.skyTex[l];
+  },
+  /* alone intorno alle luci accese (faretti, strisce LED): si vede anche nel riflesso del pavimento */
+  glow(mesh, w, h, ccol) {
+    const T = this.T;
+    if (!this.glowTex) {
+      const cv = ctCanvas(64, 64, (x, W, H) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); });
+      this.glowTex = ambTex(cv, false, true, null, 1);
+    }
+    const n = w > 2 * h ? Math.max(1, Math.round(w / 10)) : 1, sz = n > 1 ? 26 : 46;   // striscia LED: tanti aloni piccoli e fitti, una luce continua
+    for (let i = 0; i < n; i++) {
+      const sp = new T.Sprite(new T.SpriteMaterial({ map: this.glowTex, color: ccol ? ccol.c : 0xffffff, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: n > 1 ? 0.16 : 0.55, toneMapped: false }));
+      sp.position.set(n > 1 ? w * (i + 0.5) / n : w / 2, h / 2, 0); sp.scale.set(sz, sz, 1); mesh.add(sp);
+    }
   },
   /* valori in comune tra i materiali della pianta realistica (rglPatch) */
   rglU() {
@@ -341,7 +374,7 @@ const RoomGL = {
     const hide = this.flat.filter(m => m.visible), bg = this.scene.background;
     hide.forEach(m => { m.visible = false; }); this.scene.background = this.reflBg; if (this.ceil) this.ceil.visible = true;
     this.rdr.setRenderTarget(this.rt); this.rdr.render(this.scene, v); this.rdr.setRenderTarget(null);
-    hide.forEach(m => { m.visible = true; }); this.scene.background = bg; if (this.ceil) this.ceil.visible = false;
+    hide.forEach(m => { m.visible = true; }); this.scene.background = bg; if (this.ceil) this.ceil.visible = !!this.ceilIn;
     return true;
   },
   /* ── pianta del negozio realistica (luce3d.js) ── */

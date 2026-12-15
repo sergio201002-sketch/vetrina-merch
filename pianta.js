@@ -62,7 +62,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 
 const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
 const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
-const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
+const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', frame: '#3a3b3f', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
 const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights' };
 // viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
 const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
@@ -248,7 +248,11 @@ function plWall3D(w, i, J) {
   const g = plG(w), rot = `rotateY(${(Math.atan2(-g.uz, g.ux) * 180 / Math.PI).toFixed(3)}deg)`;
   let full = '', low = '';
   plPieces(w, J).forEach(p => {
-    if (p.glass) { full += plFace(p.b - p.a, p.y1 - p.y0, PL_C.glass, plT3(p.a, -p.y1, 0)); return; }
+    if (p.glass) {
+      const gw = p.b - p.a, gh = p.y1 - p.y0, f = 5, fr = (x, y, w, h) => [1, -1].map(s => plFace(w, h, PL_C.frame, plT3(p.a + x, -(p.y0 + y + h), s * 0.8))).join('');
+      full += plFace(gw, gh, PL_C.glass, plT3(p.a, -p.y1, 0)) + fr(0, 0, f, gh) + fr(gw - f, 0, f, gh) + fr(0, 0, gw, f) + fr(0, gh - f, gw, f) + (gw > 160 ? fr(gw / 2 - f / 2, 0, f, gh) : '');
+      return;
+    }
     full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top);
     if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low);
   });
