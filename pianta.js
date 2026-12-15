@@ -69,6 +69,7 @@ const plSame = (ax, az, bx, bz) => Math.abs(ax - bx) < 0.6 && Math.abs(az - bz) 
 const plFmt = v => String(Math.round(v * 10) / 10).replace('.', ',');
 const plR5 = v => Math.round(v / 5) * 5;
 const plR1 = v => Math.round(v * 10) / 10;
+const plCenterOn = () => ui.plCenter !== false;       // ancoraggio al centro dei muri (bottone "Centro")
 function plG(w) { const dx = w.x2 - w.x1, dz = w.z2 - w.z1, L = Math.hypot(dx, dz) || 0.001; return { L, ux: dx / L, uz: dz / L, nx: -dz / L, nz: dx / L }; }
 function plSeg(px, pz, x1, z1, x2, z2) {
   const dx = x2 - x1, dz = z2 - z1, L2 = dx * dx + dz * dz || 1e-6;
@@ -401,8 +402,10 @@ function plWalkTurn(d) { const k = cam.walk; if (!k) return; k.yaw += d; applyCa
    agli altri e negli angoli; in mezzo al negozio si accostano di fianco o schiena contro schiena
    ════════════════════════════════════════════════════════════ */
 function planSnapItem(it, skip) {
-  it.free = true;
-  const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), S = 18;
+  it.free = true; PLS.cmark = [];
+  const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), S = 18, JJ = plJoints();
+  // centro del muro (da muro a muro, come le quote): punto sulla faccia e posizione lungo il muro
+  const mid = w => { const g = plG(w), J = JJ[w.id], ua = J.a.o / 2, ub = g.L - J.b.o / 2; return { g, ua, ub, uc: (ua + ub) / 2 }; };
   const others = room.items.filter(o => o !== it && !(skip && skip.has(o.id)) && !isUpper(o) && roomModels[o.id]);
   const r = (it.rot || 0) * Math.PI / 180, fx = Math.sin(r), fz = Math.cos(r);
   let best = null;
@@ -430,10 +433,29 @@ function planSnapItem(it, skip) {
       const uo = (o.x - w.x1) * g.ux + (o.z - w.z1) * g.uz, ho = ofc ? mo.L / 2 : mo.P / 2, gp = pairGap(it, o);
       tryU(uo + ho + hl + gp); tryU(uo - ho - hl - gp);
     });
-    const J = plJoints()[w.id];
+    const J = JJ[w.id];
     tryU(J.a.o / 2 + wallGap(it) + hl); tryU(g.L - J.b.o / 2 - wallGap(it) - hl);   // negli angoli
+    // "Centro": al centro del muro, anche se lì vicino c'è un altro aggancio
+    const c = mid(w);
+    if (plCenterOn() && c.ub - c.ua > 2 * hl && Math.abs(c.uc - u) < Math.max(35, (c.ub - c.ua) * 0.05)) {
+      bu = { d: 0, u: c.uc };
+      PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + best.nx * w.t / 2, z1: w.z1 + g.uz * c.uc + best.nz * w.t / 2, w, uc: c.uc });
+    }
     if (bu) { it.x += g.ux * (bu.u - u); it.z += g.uz * (bu.u - u); }
   } else {
+    // "Centro": in mezzo al negozio si allinea al centro dei muri (il più vicino per ogni direzione)
+    if (plCenterOn()) {
+      const dirs = [];
+      room.plan.walls.map(w => ({ w, s: plSeg(it.x, it.z, w.x1, w.z1, w.x2, w.z2) })).filter(o => o.s.t > 0.001 && o.s.t < 0.999)
+        .sort((a, b) => a.s.d - b.s.d).forEach(({ w }) => {
+          const c = mid(w), g = c.g; if (dirs.some(d => Math.abs(d.ux * g.ux + d.uz * g.uz) > 0.7)) return;
+          dirs.push(g);
+          const u = (it.x - w.x1) * g.ux + (it.z - w.z1) * g.uz; if (Math.abs(c.uc - u) >= 25) return;
+          it.x += g.ux * (c.uc - u); it.z += g.uz * (c.uc - u);
+          const sd = Math.sign((it.x - w.x1) * g.nx + (it.z - w.z1) * g.nz) || 1;
+          PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + g.nx * sd * w.t / 2, z1: w.z1 + g.uz * c.uc + g.nz * sd * w.t / 2, w, uc: c.uc });
+        });
+    }
     const e = extOf(it); let bx = null, bz = null;
     others.forEach(o => {
       const eo = extOf(o), gp = pairGap(it, o);
@@ -444,10 +466,11 @@ function planSnapItem(it, skip) {
     else if (bz) { it.z = bz.z; if (bz.x != null) it.x = bz.x; }
   }
   it.x = plR1(Math.max(0, Math.min(room.w, it.x))); it.z = plR1(Math.max(0, Math.min(room.d, it.z)));
+  PLS.cmark = PLS.cmark.filter(k => { const g = plG(k.w); k.x2 = it.x; k.z2 = it.z; return Math.abs((it.x - k.w.x1) * g.ux + (it.z - k.w.z1) * g.uz - k.uc) < 0.6; });
   return best ? 'muro' : '';
 }
-/* "Al muro": al muro più vicino, con la schiena, girato verso il negozio */
-function planToWall() {
+/* "Al muro": al muro più vicino, con la schiena, girato verso il negozio; "Al centro del muro" (c): anche nel mezzo del muro */
+function planToWall(c) {
   const it = selItem(); if (!it) return;
   const m = roomModels[it.id] || roomModel(it), kids = stackedAbove(it);
   let best = null;
@@ -456,9 +479,12 @@ function planToWall() {
   const g = plG(best.w), side = Math.sign((it.x - best.w.x1) * g.nx + (it.z - best.w.z1) * g.nz) || 1, nx = g.nx * side, nz = g.nz * side;
   it.rot = ((Math.round(Math.atan2(nx, nz) * 180 / Math.PI) % 360) + 360) % 360;
   const off = best.w.t / 2 + m.P / 2 + wallGap(it);
-  it.x = plR1(best.s.x + nx * off); it.z = plR1(best.s.z + nz * off);
+  it.x = best.s.x + nx * off; it.z = best.s.z + nz * off;
+  if (c) { const J = plJoints()[best.w.id], du = (J.a.o / 2 + g.L - J.b.o / 2) / 2 - (it.x - best.w.x1) * g.ux - (it.z - best.w.z1) * g.uz; it.x += g.ux * du; it.z += g.uz * du; }
+  it.x = plR1(it.x); it.z = plR1(it.z);
   kids.forEach(o => { o.rot = it.rot; o.x = it.x; o.z = it.z; });
   delete roomModels[it.id]; saveRoom(); renderRoom();
+  if (c) toast('Al centro del muro');
 }
 /* posto libero per un espositore nuovo: dentro il negozio, lontano da muri, colonne, scale e altri espositori
    (si parte dal muro di fondo, così si appoggia subito lì) */
@@ -738,7 +764,7 @@ function planShell(box) {
     <div class="pl-bar"><div class="pl-tools">${PL_TOOLS.map(([k, l]) => `<button data-t="${k}" title="${l}"><svg viewBox="0 0 16 16">${PL_GLY[k]}</svg><span class="lb">${l}</span></button>`).join('')}</div>
       <div><button id="plUndoB" title="Annulla (Ctrl+Z)"><svg class="ic"><use href="#i-undo"/></svg></button><button id="plRedoB" title="Rifai (Ctrl+Y)"><svg class="ic" style="transform:scaleX(-1)"><use href="#i-undo"/></svg></button>
         <button id="plFitB" title="Tutta la pianta nello schermo">Adatta</button><button id="plOrthoB" title="Muri dritti (orizzontali e verticali). Tieni premuto Maiusc per l'opposto">Orto</button>
-        <button id="plQuoteB" title="Misure da muro a muro">Quote</button><button id="plLayB" title="Pianta più grande o più piccola"></button></div></div>
+        <button id="plCenterB" title="Ancoraggio al centro: box ed espositori si agganciano al centro dei muri (e in mezzo al negozio sull'asse del centro)">Centro</button><button id="plQuoteB" title="Misure da muro a muro">Quote</button><button id="plLayB" title="Pianta più grande o più piccola"></button></div></div>
     <div class="pl-hint"><span id="plHintTxt"></span><span class="pl-len" id="plLenBox" hidden>Lunghezza <input id="plLen" inputmode="decimal" autocomplete="off"> cm
       <button onclick="plLenGo()" title="Nella direzione del mouse">OK</button><button onclick="plLenGo('r')" title="Verso destra">→</button><button onclick="plLenGo('d')" title="Verso il basso">↓</button><button onclick="plLenGo('l')" title="Verso sinistra">←</button><button onclick="plLenGo('u')" title="Verso l'alto">↑</button></span></div>
     <div class="plan-room" style="display:none"></div>`;
@@ -747,6 +773,7 @@ function planShell(box) {
   box.querySelector('#plFitB').onclick = () => planFit();
   box.querySelector('#plOrthoB').onclick = () => { PLS.ortho = !PLS.ortho; planDraw(true); toast(PLS.ortho ? 'Orto: muri dritti, orizzontali e verticali' : 'Angoli liberi (si agganciano a 45°)'); };
   box.querySelector('#plQuoteB').onclick = () => { PLS.quote = !PLS.quote; plStatic = null; planDraw(); };
+  box.querySelector('#plCenterB').onclick = () => { ui.plCenter = !plCenterOn(); saveUI(); planDraw(true); toast(plCenterOn() ? 'Ancoraggio al centro: trascinando un box vicino a un muro si ferma al centro del muro' : 'Ancoraggio al centro spento'); };
   box.querySelector('#plLayB').onclick = plLay;
   box.onpointerdown = null;                     // (la pianta rettangolare usava questo per deselezionare)
   planBind(box.querySelector('#plSvg'));
@@ -759,6 +786,7 @@ function plToolbarSync() {
   if (u) u.disabled = !plUndo.length; if (r) r.disabled = !plRedo.length;
   const o = box.querySelector('#plOrthoB'), q = box.querySelector('#plQuoteB'), l = box.querySelector('#plLayB');
   if (o) o.classList.toggle('on', PLS.ortho); if (q) q.classList.toggle('on', PLS.quote);
+  const ce = box.querySelector('#plCenterB'); if (ce) ce.classList.toggle('on', plCenterOn());
   if (l) l.textContent = ['Pianta grande', '3D grande', 'Metà e metà'][ui.planLay || 0];
 }
 function plHintSync() {
@@ -928,6 +956,14 @@ function plOverlaySVG() {
     const q = plSnap(PLS.cur, null, {}); g += mark(q, qcol(q));
   }
   if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
+  // ancoraggio al centro: l'asse dal centro del muro attraverso l'espositore, e la scritta "centro" oltre
+  if (PLS.drag && PLS.drag.kind === 'item' && PLS.cmark) PLS.cmark.forEach(k => {
+    const gg = plG(k.w), tk = 9 * px, L = Math.hypot(k.x2 - k.x1, k.z2 - k.z1) || 1, dx = (k.x2 - k.x1) / L, dz = (k.z2 - k.z1) / L;
+    const e = extOf(PLS.drag.it), r = L + Math.abs(dx) * e.hx + Math.abs(dz) * e.hz + 8 * px, q = 22 * px;
+    g += `<path d="M${k.x1} ${k.z1}L${k.x1 + dx * r} ${k.z1 + dz * r}" stroke="#c0102a" stroke-width="1.5" stroke-dasharray="5 4" ${plNS}/>
+      <path d="M${k.x1 - gg.ux * tk} ${k.z1 - gg.uz * tk}L${k.x1 + gg.ux * tk} ${k.z1 + gg.uz * tk}" stroke="#c0102a" stroke-width="3" ${plNS}/>`
+      + label(k.x1 + dx * (r + q), k.z1 + dz * (r + q), 'centro');
+  });
   if (PLS.led && PLS.cur) { const a = PLS.led, b = plLedEnd(a, PLS.cur); g += `<path d="M${a.x} ${a.z}L${b.x} ${b.z}" stroke="#e0a800" stroke-width="${(6 * px).toFixed(2)}" stroke-linecap="round" opacity=".8"/>` + label((a.x + b.x) / 2, (a.z + b.z) / 2 - 14 * px, plFmt(Math.hypot(b.x - a.x, b.z - a.z)) + ' cm'); }
   if (PLS.meas) {
     const a = PLS.meas.a, b = PLS.meas.b || (PLS.cur && (PLS.meas.bg ? PLS.cur : plSnap(PLS.cur, a, { shift: PLS.shift, noSeg: true })));
