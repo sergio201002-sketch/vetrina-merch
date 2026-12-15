@@ -398,7 +398,7 @@ function plWalkMove(fwd, side) {
 function plWalkTurn(d) { const k = cam.walk; if (!k) return; k.yaw += d; applyCam(); plWalkPlan(); }
 
 /* ════════════════════════════════════════════════════════════
-   ESPOSITORI NELLA PIANTA: vicino a un muro si girano e si appoggiano con la schiena; lungo il muro si accostano
+   ESPOSITORI NELLA PIANTA: vicino a un muro ci si appoggiano così come sono girati (li gira solo l'utente); lungo il muro si accostano
    agli altri e negli angoli; in mezzo al negozio si accostano di fianco o schiena contro schiena
    ════════════════════════════════════════════════════════════ */
 function planSnapItem(it, skip) {
@@ -420,7 +420,6 @@ function planSnapItem(it, skip) {
   });
   if (best) {
     const { w, g } = best;
-    if (best.facing) it.rot = ((Math.round(Math.atan2(best.nx, best.nz) * 180 / Math.PI) % 360) + 360) % 360;
     const off = w.t / 2 + best.half + wallGap(it);
     it.x = best.s.x + best.nx * off; it.z = best.s.z + best.nz * off;
     const u = (it.x - w.x1) * g.ux + (it.z - w.z1) * g.uz, hl = best.facing ? m.L / 2 : m.P / 2, dI = Math.abs((it.x - w.x1) * g.nx + (it.z - w.z1) * g.nz) - best.half;
@@ -469,7 +468,7 @@ function planSnapItem(it, skip) {
   PLS.cmark = PLS.cmark.filter(k => { const g = plG(k.w); k.x2 = it.x; k.z2 = it.z; return Math.abs((it.x - k.w.x1) * g.ux + (it.z - k.w.z1) * g.uz - k.uc) < 0.6; });
   return best ? 'muro' : '';
 }
-/* "Al muro": al muro più vicino, con la schiena, girato verso il negozio; "Al centro del muro" (c): anche nel mezzo del muro */
+/* "Al muro": al muro più vicino, senza girarlo; "Al centro del muro" (c): anche nel mezzo del muro */
 function planToWall(c) {
   const it = selItem(); if (!it) return;
   const m = roomModels[it.id] || roomModel(it), kids = stackedAbove(it);
@@ -477,8 +476,8 @@ function planToWall(c) {
   room.plan.walls.forEach(w => { const s = plSeg(it.x, it.z, w.x1, w.z1, w.x2, w.z2); if (s.t > 0.02 && s.t < 0.98 && (!best || s.d - w.t / 2 < best.d)) best = { w, s, d: s.d - w.t / 2 }; });
   if (!best) { toast('Nella pianta non ci sono muri'); return; }
   const g = plG(best.w), side = Math.sign((it.x - best.w.x1) * g.nx + (it.z - best.w.z1) * g.nz) || 1, nx = g.nx * side, nz = g.nz * side;
-  it.rot = ((Math.round(Math.atan2(nx, nz) * 180 / Math.PI) % 360) + 360) % 360;
-  const off = best.w.t / 2 + m.P / 2 + wallGap(it);
+  const r = (it.rot || 0) * Math.PI / 180, facing = Math.abs(Math.sin(r) * nx + Math.cos(r) * nz) > 0.5;   // fronte o retro verso il muro
+  const off = best.w.t / 2 + (facing ? m.P : m.L) / 2 + wallGap(it);
   it.x = best.s.x + nx * off; it.z = best.s.z + nz * off;
   if (c) { const J = plJoints()[best.w.id], du = (J.a.o / 2 + g.L - J.b.o / 2) / 2 - (it.x - best.w.x1) * g.ux - (it.z - best.w.z1) * g.uz; it.x += g.ux * du; it.z += g.uz * du; }
   it.x = plR1(it.x); it.z = plR1(it.z);
