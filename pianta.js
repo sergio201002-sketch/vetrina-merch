@@ -434,25 +434,35 @@ function planSnapItem(it, skip) {
     });
     const J = JJ[w.id];
     tryU(J.a.o / 2 + wallGap(it) + hl); tryU(g.L - J.b.o / 2 - wallGap(it) - hl);   // negli angoli
-    // "Centro": al centro del muro, anche se lì vicino c'è un altro aggancio
+    // "Centro": al centro del muro il centro dell'espositore o uno dei suoi lati, anche se lì vicino c'è un altro aggancio
     const c = mid(w);
-    if (plCenterOn() && c.ub - c.ua > 2 * hl && Math.abs(c.uc - u) < Math.max(35, (c.ub - c.ua) * 0.05)) {
-      bu = { d: 0, u: c.uc };
-      PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + best.nx * w.t / 2, z1: w.z1 + g.uz * c.uc + best.nz * w.t / 2, w, uc: c.uc });
+    if (plCenterOn()) {
+      let bc = null;
+      [[0, Math.max(35, (c.ub - c.ua) * 0.05)], [-hl, 25], [hl, 25]].forEach(([o, lim]) => {
+        const cu = c.uc + o, d = Math.abs(cu - u);
+        if (d < lim && cu - hl >= c.ua - 0.5 && cu + hl <= c.ub + 0.5 && (!bc || d < bc.d)) bc = { d, u: cu };
+      });
+      if (bc) {
+        bu = { d: 0, u: bc.u };
+        PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + best.nx * w.t / 2, z1: w.z1 + g.uz * c.uc + best.nz * w.t / 2, dx: best.nx, dz: best.nz, w, uc: c.uc, hu: hl });
+      }
     }
     if (bu) { it.x += g.ux * (bu.u - u); it.z += g.uz * (bu.u - u); }
   } else {
-    // "Centro": in mezzo al negozio si allinea al centro dei muri (il più vicino per ogni direzione)
+    // "Centro": in mezzo al negozio si allinea al centro dei muri (il più vicino per ogni direzione), col centro o con un lato
     if (plCenterOn()) {
       const dirs = [];
       room.plan.walls.map(w => ({ w, s: plSeg(it.x, it.z, w.x1, w.z1, w.x2, w.z2) })).filter(o => o.s.t > 0.001 && o.s.t < 0.999)
         .sort((a, b) => a.s.d - b.s.d).forEach(({ w }) => {
           const c = mid(w), g = c.g; if (dirs.some(d => Math.abs(d.ux * g.ux + d.uz * g.uz) > 0.7)) return;
           dirs.push(g);
-          const u = (it.x - w.x1) * g.ux + (it.z - w.z1) * g.uz; if (Math.abs(c.uc - u) >= 25) return;
-          it.x += g.ux * (c.uc - u); it.z += g.uz * (c.uc - u);
+          const ex = extOf(it), hu = Math.abs(g.ux) * ex.hx + Math.abs(g.uz) * ex.hz, u = (it.x - w.x1) * g.ux + (it.z - w.z1) * g.uz;
+          let bd = null;
+          [0, -hu, hu].forEach(o => { const d = c.uc + o - u; if (Math.abs(d) < 25 && (bd == null || Math.abs(d) < Math.abs(bd))) bd = d; });
+          if (bd == null) return;
+          it.x += g.ux * bd; it.z += g.uz * bd;
           const sd = Math.sign((it.x - w.x1) * g.nx + (it.z - w.z1) * g.nz) || 1;
-          PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + g.nx * sd * w.t / 2, z1: w.z1 + g.uz * c.uc + g.nz * sd * w.t / 2, w, uc: c.uc });
+          PLS.cmark.push({ x1: w.x1 + g.ux * c.uc + g.nx * sd * w.t / 2, z1: w.z1 + g.uz * c.uc + g.nz * sd * w.t / 2, dx: g.nx * sd, dz: g.nz * sd, w, uc: c.uc, hu });
         });
     }
     const e = extOf(it); let bx = null, bz = null;
@@ -465,7 +475,7 @@ function planSnapItem(it, skip) {
     else if (bz) { it.z = bz.z; if (bz.x != null) it.x = bz.x; }
   }
   it.x = plR1(Math.max(0, Math.min(room.w, it.x))); it.z = plR1(Math.max(0, Math.min(room.d, it.z)));
-  PLS.cmark = PLS.cmark.filter(k => { const g = plG(k.w); k.x2 = it.x; k.z2 = it.z; return Math.abs((it.x - k.w.x1) * g.ux + (it.z - k.w.z1) * g.uz - k.uc) < 0.6; });
+  PLS.cmark = PLS.cmark.filter(k => { const g = plG(k.w), du = (it.x - k.w.x1) * g.ux + (it.z - k.w.z1) * g.uz - k.uc; return [0, -k.hu, k.hu].some(o => Math.abs(du - o) < 0.6); });
   return best ? 'muro' : '';
 }
 /* "Al muro": al muro più vicino, senza girarlo; "Al centro del muro" (c): anche nel mezzo del muro */
@@ -957,8 +967,8 @@ function plOverlaySVG() {
   if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
   // ancoraggio al centro: l'asse dal centro del muro attraverso l'espositore, e la scritta "centro" oltre
   if (PLS.drag && PLS.drag.kind === 'item' && PLS.cmark) PLS.cmark.forEach(k => {
-    const gg = plG(k.w), tk = 9 * px, L = Math.hypot(k.x2 - k.x1, k.z2 - k.z1) || 1, dx = (k.x2 - k.x1) / L, dz = (k.z2 - k.z1) / L;
-    const e = extOf(PLS.drag.it), r = L + Math.abs(dx) * e.hx + Math.abs(dz) * e.hz + 8 * px, q = 22 * px;
+    const gg = plG(k.w), tk = 9 * px, it = PLS.drag.it, dx = k.dx, dz = k.dz, e = extOf(it);
+    const r = (it.x - k.x1) * dx + (it.z - k.z1) * dz + Math.abs(dx) * e.hx + Math.abs(dz) * e.hz + 8 * px, q = 22 * px;
     g += `<path d="M${k.x1} ${k.z1}L${k.x1 + dx * r} ${k.z1 + dz * r}" stroke="#c0102a" stroke-width="1.5" stroke-dasharray="5 4" ${plNS}/>
       <path d="M${k.x1 - gg.ux * tk} ${k.z1 - gg.uz * tk}L${k.x1 + gg.ux * tk} ${k.z1 + gg.uz * tk}" stroke="#c0102a" stroke-width="3" ${plNS}/>`
       + label(k.x1 + dx * (r + q), k.z1 + dz * (r + q), 'centro');
