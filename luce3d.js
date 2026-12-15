@@ -91,7 +91,7 @@ function ctFloorCanvas(k) {
   });
   return ctCanvas(512, 512, (x, W, H) => {
     x.fillStyle = '#d3d0ca'; x.fillRect(0, 0, W, H);
-    ctClouds(x, W, H, 20, 90, 220, ['#cbc8c1', '#dbd8d2'], 0.06);
+    ctClouds(x, W, H, 20, 90, 220, ['#cbc8c1', '#dbd8d2'], 0.03);   // resina lucida: appena mossa, senza macchie
     ctNoise(x, W, H, 4);
   });
 }
