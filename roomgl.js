@@ -219,7 +219,10 @@ const RoomGL = {
     if (this._w !== W || this._h !== H || this._pr !== pr) { this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._w = W; this._h = H; this._pr = pr; }
     const fw = 2 * Math.max(pox, W - pox), fh = 2 * Math.max(poy, H - poy);
     if (!this.camera) this.camera = new T.PerspectiveCamera(30, 1, 5, 100000);
-    const c = this.camera; c.fov = 2 * Math.atan(fh / 2 / P) * 180 / Math.PI; c.aspect = fw / fh; c.near = P * 0.05; c.far = P * 6;
+    // fin dove si vede: tutta la stanza, anche con la telecamera lontana (tour dall'alto sul telefono), se no il fondo si taglia
+    let far = P * 6;
+    if (typeof room !== 'undefined' && room) for (const x of [0, room.w || 0]) for (const y of [0, -(room.h || 300)]) for (const z of [0, room.d || 0]) far = Math.max(far, (P - view.transformPoint(new DOMPoint(x, y, z)).z) * 1.3);
+    const c = this.camera; c.fov = 2 * Math.atan(fh / 2 / P) * 180 / Math.PI; c.aspect = fw / fh; c.near = P * 0.05; c.far = far;
     c.position.set(pox, -poy, P); c.lookAt(pox, -poy, 0); c.setViewOffset(fw, fh, fw / 2 - pox, fh / 2 - poy, W, H); c.updateProjectionMatrix();
     return true;
   },

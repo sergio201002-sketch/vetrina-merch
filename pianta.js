@@ -305,9 +305,11 @@ function planScene3D() {
 function planCutaway() {
   if (!plInfo || !room || !room.plan) return;
   const walk = cam.walk && !cam.focus, a = cam.yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
+  // tour: muri bassi solo se scelti, e solo dall'alto (dentro e mentre si costruisce i muri sono interi)
+  const tour = window.TOUR && TOUR.on, tourLow = tour && !!ui.planLow && (TOUR.mode === 'over' || (TOUR.mode === 'fly' && !TOUR.wasIn));
   room.plan.walls.forEach((w, i) => {
     const n = plInfo.nin[w.id] || [0, 0];
-    const cut = !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && cam.tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
+    const cut = tour ? tourLow : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && cam.tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
     const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
     if (f) f.style.visibility = cut ? 'hidden' : '';
     if (l) l.style.visibility = cut ? '' : 'hidden';

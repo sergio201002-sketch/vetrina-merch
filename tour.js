@@ -375,7 +375,7 @@ function tourUI() {
   const u = document.querySelector('#room3d .tr-ui'); if (!u || !room) return;
   const m = TOUR.mode, inside = m === 'in' || (m === 'fly' && TOUR.wasIn), S = TOUR.stops, st = S[TOUR.i], cl = clients[room.client];
   u.querySelector('.tr-top').innerHTML = `<div class="tr-title"><b>${esc(cl ? cl.name : room.name)}</b><span>${esc(room.name)} · ${plFmt(room.w / 100)} × ${plFmt(room.d / 100)} m</span></div>
-    <div class="tr-seg tr-glass"><button class="${!inside && !TOUR.auto ? 'on' : ''}" onclick="tourUp()">Dall'alto</button><button class="${TOUR.auto ? 'on' : ''}" onclick="tourAuto()">${TOUR.auto ? 'Ferma il giro' : 'Giro'}</button><button class="${m === 'build' ? 'on' : ''}" onclick="tourBuild()">Costruisci</button></div>
+    <div class="tr-seg tr-glass"><button class="${!inside && !TOUR.auto ? 'on' : ''}" onclick="tourUp()">Dall'alto</button><button class="${TOUR.auto ? 'on' : ''}" onclick="tourAuto()">${TOUR.auto ? 'Ferma il giro' : 'Giro'}</button><button class="${m === 'build' ? 'on' : ''}" onclick="tourBuild()">Costruisci</button>${inside ? '' : `<button class="${ui.planLow ? 'on' : ''}" onclick="planLowToggle(); tourUI()" title="Muri tagliati bassi: si vede dentro tutto il negozio">Muri bassi</button>`}</div>
     <div class="tr-right">${document.fullscreenEnabled ? `<button class="tr-ic tr-glass" onclick="tourFull()" title="Schermo intero"><svg class="ic"><use href="#i-maximize"/></svg></button>` : ''}<button class="tr-ic tr-glass" onclick="tourEnd()" title="Chiudi il tour (Esc)">✕</button></div>`;
   // punti numerati sopra le tappe
   const pins = u.querySelector('.tr-pins');
