@@ -44,6 +44,18 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .plhelp b { color: var(--dark); }
 details.plq { margin-top: 8px; font-size: 12px; }
 details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); margin-bottom: 8px; }
+.pl-link { position: absolute; left: 6px; right: 6px; bottom: 6px; z-index: 4; background: rgba(255,255,255,.96); border: 1px solid var(--border); border-radius: 12px; padding: 7px 8px; box-shadow: 0 4px 16px rgba(0,0,0,.1); font-size: 12px; }
+.pl-link[hidden], .pl-linking .pl-hint { display: none; }
+.pl-link .h { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; color: var(--mid); }
+.pl-link .h b { color: #1f6fd1; font-size: 13px; }
+.pl-link .l { margin: 4px 0 6px; color: var(--dark); font-weight: 700; line-height: 1.6; }
+.pl-link .l i { font-style: normal; display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px; border-radius: 50%; background: #1f6fd1; color: #fff; font-size: 10.5px; margin-right: 3px; }
+.pl-link .b { display: flex; gap: 4px; flex-wrap: wrap; }
+.pl-link button { border: 1px solid var(--border); background: #fff; font-size: 12px; font-weight: 700; padding: 6px 9px; border-radius: 8px; cursor: pointer; color: var(--dark); }
+.pl-link button:hover { background: #efeee9; }
+.pl-link button:disabled { opacity: .35; cursor: default; background: #fff; }
+.pl-link button.dark { background: var(--dark); color: #fff; border-color: var(--dark); }
+.pl-link button.blue { background: #1f6fd1; color: #fff; border-color: #1f6fd1; }
 @media (max-width: 1000px) { .pl-tools .lb { display: none; } .pl-bar button { padding: 6px 7px; } }
 @media (max-width: 720px) { #viewRoom.planroom .room-main { height: 88vh; } #viewRoom.planroom .room-plan { flex: 1.5; } #plHintTxt { display: none; } }
 </style>`);
@@ -58,7 +70,7 @@ let plV = null;               // vista della pianta: s = px per cm, ox / oy = do
 let plStatic = null;          // disegno fisso della pianta (si rifà solo quando cambia qualcosa)
 let plInfo = null;            // perimetro, verso l'interno di ogni muro, pavimento
 let plUndo = [], plRedo = [], plRoomId = null, plLastWalk = null;
-const PLS = { tool: 'sel', sel: null, chain: null, cur: null, meas: null, ortho: true, quote: true, shift: false, drag: null, ptrs: new Map(), pinch: null, hoverNode: null };
+const PLS = { tool: 'sel', sel: null, chain: null, cur: null, meas: null, ortho: true, quote: true, shift: false, drag: null, ptrs: new Map(), pinch: null, hoverNode: null, multi: [] };
 
 /* ── geometria ── */
 const plList = k => room.plan[PL_KEY[k]];
@@ -495,6 +507,157 @@ function planToWall(c) {
   delete roomModels[it.id]; saveRoom(); renderRoom();
   if (c) toast('Al centro del muro');
 }
+/* ════════════════════════════════════════════════════════════
+   COLLEGATI: elementi con lo stesso grp si spostano insieme; "Collega" sceglie gli elementi e li mette precisi
+   tra loro (centro su centro, allineati, in mezzo a due). r = { k, id }, k = item (espositore o box) o un elemento della pianta
+   ════════════════════════════════════════════════════════════ */
+const PL_LINKABLE = ['item', 'wall', 'col', 'stair', 'text', 'light'];
+const plObj = r => r.k === 'item' ? room.items.find(i => i.id === r.id) : plEl(r.k, r.id);
+function plRefs() {
+  const out = room.items.map(it => ({ k: 'item', id: it.id }));
+  PL_LINKABLE.slice(1).forEach(k => (plList(k) || []).forEach(o => out.push({ k, id: o.id })));
+  return out;
+}
+function plGroupOf(r) { const o = plObj(r); if (!o || !o.grp) return [r]; return plRefs().filter(q => { const x = plObj(q); return x && x.grp === o.grp; }); }
+function plName(r) {
+  const o = plObj(r); if (!o) return '';
+  if (r.k === 'item') { const c = comps[o.comp], d = DISP[o.disp]; return c ? c.name : d ? d.name : 'Espositore'; }
+  if (r.k === 'wall') return (o.t >= 20 ? 'Muro ' : 'Parete ') + plFmt(Math.round(plG(o).L) / 100) + ' m';
+  if (r.k === 'light') return o.k === 'led' ? 'Striscia LED' : 'Faretto';
+  return { col: 'Colonna', stair: 'Scala' }[r.k] || '"' + o.s + '"';
+}
+/* centro: dei muri quello da muro a muro (come le quote e l'ancoraggio al centro) */
+function plCenterOf(r) {
+  const o = plObj(r);
+  if (r.k === 'wall') { const g = plG(o), J = plJoints()[o.id], u = (J.a.o / 2 + g.L - J.b.o / 2) / 2; return { x: o.x1 + g.ux * u, z: o.z1 + g.uz * u }; }
+  if (r.k === 'light' && o.k === 'led') return { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 };
+  return { x: o.x, z: o.z };
+}
+/* metà ingombro nella direzione dx, dz */
+function plHalf(r, dx, dz) {
+  const o = plObj(r), ab = Math.abs;
+  const rot = (w, l) => { const a = (o.rot || 0) * Math.PI / 180; return ab(dx * Math.cos(a) - dz * Math.sin(a)) * w / 2 + ab(dx * Math.sin(a) + dz * Math.cos(a)) * l / 2; };
+  if (r.k === 'item') { const m = roomModels[o.id] || (roomModels[o.id] = roomModel(o)); return rot(m.L, m.P); }
+  if (r.k === 'stair') return rot(o.w, o.l);
+  if (r.k === 'wall') { const g = plG(o); return ab(dx * g.ux + dz * g.uz) * g.L / 2 + ab(dx * g.nx + dz * g.nz) * o.t / 2; }
+  if (r.k === 'col') return o.round ? o.w / 2 : ab(dx) * o.w / 2 + ab(dz) * o.d / 2;
+  if (r.k === 'light' && o.k === 'led') return ab(dx * (o.x2 - o.x1) + dz * (o.z2 - o.z1)) / 2;
+  return 0;
+}
+/* da dove partono, per spostarli insieme: i muri si spostano interi e quelli attaccati si allungano (come trascinando un muro) */
+function plGrab(refs) {
+  const ends = new Map(), els = [], seen = new Set(), wids = new Set(refs.filter(r => r.k === 'wall').map(r => r.id));
+  const keep = (o, keys, item) => { if (seen.has(o)) return; seen.add(o); const st = {}; keys.forEach(k => { if (o[k] != null) st[k] = o[k]; }); els.push({ o, s: st, item }); };
+  refs.forEach(r => {
+    const o = plObj(r); if (!o) return;
+    if (r.k === 'wall') [[o.x1, o.z1], [o.x2, o.z2]].forEach(([x, z]) => plEndsAt(x, z).forEach(E => ends.set(E.o.id + E.e, { o: E.o, e: E.e, x, z })));
+    else if (r.k === 'item') [o, ...stackedAbove(o)].forEach(it => keep(it, ['x', 'z'], true));
+    else keep(o, ['x', 'z', 'x1', 'z1', 'x2', 'z2', 'tx', 'tz'], false);
+  });
+  return { ends: [...ends.values()], els, abs: plDoorAbs().filter(a => !wids.has(a.d.wall)) };
+}
+function plMoveGrab(G, mx, mz) {
+  G.ends.forEach(E => plSetEnd(E.o, E.e, plR1(E.x + mx), plR1(E.z + mz)));
+  G.els.forEach(({ o, s: st }) => Object.keys(st).forEach(k => { o[k] = plR1(st[k] + (k[0] === 'x' || k === 'tx' ? mx : mz)); }));
+  plDoorFix(G.abs);
+}
+function plLinkStart(k, id) { plTool('link'); PLS.multi = [{ k, id }]; planDraw(true); plSideRefresh(); }
+function plMultiClear() { PLS.multi = []; planDraw(true); plSideRefresh(); }
+function plLinkGo() {
+  const M = PLS.multi.filter(r => plObj(r)); if (M.length < 2) return;
+  plPush(); const g = 'g' + uid(), all = [];
+  M.forEach(r => plGroupOf(r).forEach(q => all.push(q)));   // anche quelli già collegati a uno di loro
+  all.forEach(q => { plObj(q).grp = g; });
+  plCommit(); toast(`Collegati ${new Set(all.map(q => q.k + q.id)).size} elementi: trascinandone uno si spostano insieme`);
+}
+function plUnlink(refs) {
+  refs = refs.filter(r => plObj(r)); if (!refs.length) return;
+  plPush(); refs.forEach(r => { delete plObj(r).grp; });
+  const n = {}; plRefs().forEach(q => { const o = plObj(q); if (o.grp) n[o.grp] = (n[o.grp] || 0) + 1; });
+  plRefs().forEach(q => { const o = plObj(q); if (o.grp && n[o.grp] < 2) delete o.grp; });   // un gruppo di uno solo non serve
+  plCommit(); toast('Scollegato');
+}
+/* mettili precisi rispetto al n. 1 (che resta fermo): c = centro su centro (sul muro: centrato sul muro), x = stessa colonna,
+   z = stessa riga, mid = il 3 (e gli altri) in mezzo tra 1 e 2, con lo stesso spazio dai due lati.
+   Chi si sposta si porta dietro i suoi collegati (se non sono collegati anche al n. 1) */
+function plAlign(mode) {
+  const M = PLS.multi.filter(r => plObj(r)); if (M.length < (mode === 'mid' ? 3 : 2)) return;
+  const A = M[0], ca = plCenterOf(A), ga = plObj(A).grp;
+  const move = (r, mx, mz) => {
+    if (Math.abs(mx) < 0.05 && Math.abs(mz) < 0.05) return;
+    const o = plObj(r); plMoveGrab(plGrab(o.grp && o.grp !== ga ? plGroupOf(r) : [r]), mx, mz);
+  };
+  if (mode === 'mid') {
+    const B = M[1], cb = plCenterOf(B);
+    let d;
+    if (A.k === 'wall' || B.k === 'wall') { const g = plG(plObj(A.k === 'wall' ? A : B)); d = { x: g.nx, z: g.nz }; }
+    else {
+      const L = Math.hypot(cb.x - ca.x, cb.z - ca.z); if (L < 1) { toast('1 e 2 sono nello stesso punto'); return; }
+      d = { x: (cb.x - ca.x) / L, z: (cb.z - ca.z) / L };
+      if (Math.abs(d.x) > 0.966) d = { x: Math.sign(d.x), z: 0 }; else if (Math.abs(d.z) > 0.966) d = { x: 0, z: Math.sign(d.z) };   // quasi dritti: in orizzontale o in verticale
+    }
+    if ((cb.x - ca.x) * d.x + (cb.z - ca.z) * d.z < 0) d = { x: -d.x, z: -d.z };
+    const pr = c => c.x * d.x + c.z * d.z, t = ((pr(ca) + plHalf(A, d.x, d.z)) + (pr(cb) - plHalf(B, d.x, d.z))) / 2;
+    plPush();
+    M.slice(2).forEach(r => { const k = t - pr(plCenterOf(r)); move(r, d.x * k, d.z * k); });
+  } else {
+    plPush();
+    M.slice(1).forEach(r => {
+      const c = plCenterOf(r); let mx = ca.x - c.x, mz = ca.z - c.z;
+      if (mode === 'x') mz = 0;
+      if (mode === 'z') mx = 0;
+      if (mode === 'c' && A.k === 'wall') { const g = plG(plObj(A)), k = mx * g.ux + mz * g.uz; mx = g.ux * k; mz = g.uz * k; }
+      move(r, mx, mz);
+    });
+  }
+  settleStacks(); plCommit();
+  toast({ c: 'Centro su centro', x: 'Allineati in verticale', z: 'Allineati in orizzontale', mid: 'In mezzo tra 1 e 2' }[mode]);
+}
+/* nel pannello di un elemento: collegarlo ad altri, o scollegarlo */
+function plLinkRow(r) {
+  if (!r || !PL_LINKABLE.includes(r.k)) return '';
+  const o = plObj(r); if (!o) return '';
+  const n = o.grp ? plGroupOf(r).length - 1 : 0;
+  return `<div class="btns"><button class="btn" onclick="plLinkStart('${r.k}', '${r.id}')" title="Collegalo ad altri elementi per spostarli insieme, o mettili precisi tra loro"><svg class="ic"><use href="#i-link"/></svg> ${n ? 'Collega o allinea' : 'Collega ad altri'}</button>${n ? `<button class="btn" onclick="plUnlink([{ k: '${r.k}', id: '${r.id}' }])">Scollega</button>` : ''}</div>
+    ${n ? `<div class="s" style="margin-top:0">Collegato con ${n} element${n > 1 ? 'i' : 'o'} (contorno blu): trascinandolo si spostano insieme.</div>` : ''}`;
+}
+/* riquadro in basso nella pianta, mentre si collega */
+function plLinkSync(box) {
+  const el = box.querySelector('#plLink'); if (!el) return;
+  const on = PLS.tool === 'link'; box.classList.toggle('pl-linking', on); el.hidden = !on; if (!on) { el.innerHTML = ''; return; }
+  const M = PLS.multi.filter(r => plObj(r)), n = M.length, key = PLS.tool + M.map(r => r.k + r.id + (plObj(r).grp || '')).join();
+  if (el.dataset.key === key) return;
+  el.dataset.key = key;
+  const b = (fn, lab, ok, tip, cl) => `<button ${cl ? `class="${cl}"` : ''} onclick="${fn}" ${ok ? '' : 'disabled'} title="${tip || ''}">${lab}</button>`;
+  el.innerHTML = `<div class="h"><b>Collega e allinea</b><span>${n ? 'il n. 1 resta fermo' : 'tocca gli elementi uno dopo l\'altro'}</span></div>
+    <div class="l">${n ? M.map((r, i) => `<span><i>${i + 1}</i>${esc(plName(r))}${plObj(r).grp ? ' 🔗' : ''}</span>`).join(' &nbsp; ') : '<span style="color:var(--mid);font-weight:600">box, espositori, muri, pareti, colonne, scale, scritte, luci</span>'}</div>
+    <div class="b">${b('plLinkGo()', '🔗 Collega', n >= 2, 'Si spostano insieme', 'blue')}${M.some(r => plObj(r).grp) ? b('plUnlink(PLS.multi)', 'Scollega', true) : ''}
+      ${b("plAlign('c')", 'Centro su centro', n >= 2, 'Gli altri con il centro sul centro del n. 1 (sul muro: centrati sul muro)')}
+      ${b("plAlign('z')", 'Allinea ↔', n >= 2, 'Stessa riga del n. 1 (in orizzontale)')}${b("plAlign('x')", 'Allinea ↕', n >= 2, 'Stessa colonna del n. 1 (in verticale)')}
+      ${b("plAlign('mid')", 'In mezzo tra 1 e 2', n >= 3, 'Il n. 3 (e gli altri) alla stessa distanza da 1 e 2')}
+      ${b('plMultiClear()', 'Ricomincia', n > 0)}${b("plTool('sel')", 'Fatto', true, '', 'dark')}</div>`;
+}
+function plOutline(r, num) {
+  const o = plObj(r); if (!o) return '';
+  const px = 1 / plV.s, p = 4 * px, st = `fill="none" stroke="#1f6fd1" stroke-width="2.5"${num ? '' : ' stroke-dasharray="6 4"'} ${plNS}`;
+  const box = (x, z, rot, w, l) => `<rect transform="translate(${x} ${z}) rotate(${-(rot || 0)})" x="${-w / 2 - p}" y="${-l / 2 - p}" width="${w + 2 * p}" height="${l + 2 * p}" ${st}/>`;
+  let h = '';
+  if (r.k === 'item') { const m = roomModels[o.id] || (roomModels[o.id] = roomModel(o)); h = box(o.x, o.z, o.rot, m.L, m.P); }
+  else if (r.k === 'stair') h = box(o.x, o.z, o.rot, o.w, o.l);
+  else if (r.k === 'col') h = o.round ? `<circle cx="${o.x}" cy="${o.z}" r="${o.w / 2 + p}" ${st}/>` : box(o.x, o.z, 0, o.w, o.d);
+  else if (r.k === 'text') { const sz = o.size || 30; h = box(o.x, o.z, 0, sz * 0.66 * o.s.length, sz); }
+  else if (r.k === 'wall') {
+    const g = plG(o), a = o.t / 2 + p, P = (u, v) => plPt([o.x1 + g.ux * u + g.nx * v, o.z1 + g.uz * u + g.nz * v]);
+    h = `<polygon points="${P(-p, -a)} ${P(g.L + p, -a)} ${P(g.L + p, a)} ${P(-p, a)}" ${st}/>`;
+  } else if (r.k === 'light') h = o.k === 'led' ? `<path d="M${o.x1} ${o.z1}L${o.x2} ${o.z2}" stroke="#1f6fd1" stroke-width="${(16 * px).toFixed(2)}" stroke-linecap="round" opacity=".35"/>`
+    : `<circle cx="${o.x}" cy="${o.z}" r="${(Math.max(10, 7 * px) * 1.9 + p).toFixed(1)}" ${st}/>`;
+  if (num) {
+    // il numero: sullo spigolo in alto a sinistra (sui muri e sulle luci nel mezzo), così non copre il nome
+    const c0 = plCenterOf(r), mid = r.k === 'wall' || r.k === 'light', c = mid ? c0 : { x: c0.x - plHalf(r, 1, 0) - p, z: c0.z - plHalf(r, 0, 1) - p };
+    h += `<circle cx="${c.x}" cy="${c.z}" r="${9 * px}" fill="#1f6fd1" stroke="#fff" stroke-width="1.5" ${plNS}/><text x="${c.x}" y="${c.z}" font-size="${11 * px}" fill="#fff" font-weight="800" text-anchor="middle" dominant-baseline="central">${num}</text>`;
+  }
+  return h;
+}
 /* posto libero per un espositore nuovo: dentro il negozio, lontano da muri, colonne, scale e altri espositori
    (si parte dal muro di fondo, così si appoggia subito lì) */
 function planFreeSpot(L, P) {
@@ -514,11 +677,11 @@ function planFreeSpot(L, P) {
 /* ════════════════════════════════════════════════════════════
    MODIFICHE: annulla / rifai, ripartenza da 0, 0, salvataggio
    ════════════════════════════════════════════════════════════ */
-function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0]) }); }
+function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0, it.grp || '']) }); }
 function plPush() { plUndo.push(plSnapshot()); if (plUndo.length > 80) plUndo.shift(); plRedo = []; }
 function plRestore(s) {
   const o = JSON.parse(s); room.plan = o.plan;
-  o.items.forEach(([id, x, z, r]) => { const it = room.items.find(i => i.id === id); if (it) { it.x = x; it.z = z; it.rot = r; delete roomModels[it.id]; } });
+  o.items.forEach(([id, x, z, r, g]) => { const it = room.items.find(i => i.id === id); if (it) { it.x = x; it.z = z; it.rot = r; if (g) it.grp = g; else delete it.grp; delete roomModels[it.id]; } });
   PLS.sel = null; PLS.chain = null; plCommit();
 }
 function plUndoGo() { if (!plUndo.length) { toast('Niente da annullare'); return; } plRedo.push(plSnapshot()); plRestore(plUndo.pop()); }
@@ -585,8 +748,9 @@ const PL_GLY = {
   meas: '<path d="M1.5 8h13M1.5 4.5v7M14.5 4.5v7M5 6.5v3M8 6.5v3M11 6.5v3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   spot: '<circle cx="8" cy="6" r="3" fill="currentColor"/><path d="M5 10l-2 4M8 10v4.5M11 10l2 4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   led: '<rect x="1" y="6.5" width="14" height="3" rx="1.5" fill="currentColor"/><path d="M3 11.5v2M6 11.5v2M10 11.5v2M13 11.5v2" stroke="currentColor" stroke-width="1.2"/>',
+  link: '<path d="M6.6 9.4a2.9 2.9 0 0 0 4.1 0l2.5-2.5a2.9 2.9 0 0 0-4.1-4.1L8 3.9M9.4 6.6a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['spot', 'Faretto'], ['led', 'LED']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['spot', 'Faretto'], ['led', 'LED'], ['link', 'Collega']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
@@ -595,6 +759,7 @@ const PL_HINT = {
   door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
   spot: 'Faretto: clicca dove metterlo (poi colore della luce, potenza, fascio, e se puntarlo su un box)',
   led: 'Striscia LED: clicca dove comincia e dove finisce (sul soffitto)',
+  link: 'Collega: tocca gli elementi uno dopo l\'altro (il primo resta fermo), poi Collega per spostarli insieme o i comandi per metterli precisi',
   bgscale: 'Metti in scala la piantina: clicca le due estremità di una misura che conosci (es. una quota scritta), poi scrivi quanti cm è',
   bgmove: 'Sposta la piantina: trascinala sotto i muri · Esc per finire',
 };
@@ -602,7 +767,7 @@ function planOpen() {
   const v = document.getElementById('viewRoom');
   const fresh = plRoomId !== room.id;
   if (fresh) { plUndo = []; plRedo = []; plRoomId = room.id; plLastWalk = null; Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1 }); }
-  Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null }); PLS.ptrs.clear();
+  Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null, multi: [] }); PLS.ptrs.clear();
   plV = null; plStatic = null; plInfo = null;
   ['walls', 'cols', 'stairs', 'doors', 'texts', 'lights'].forEach(k => { room.plan[k] = room.plan[k] || []; });
   room.items.forEach(it => { it.free = true; });
@@ -776,6 +941,7 @@ function planShell(box) {
         <button id="plCenterB" title="Ancoraggio al centro: box ed espositori si agganciano al centro dei muri (e in mezzo al negozio sull'asse del centro)">Centro</button><button id="plQuoteB" title="Misure da muro a muro">Quote</button><button id="plLayB" title="Pianta più grande o più piccola"></button></div></div>
     <div class="pl-hint"><span id="plHintTxt"></span><span class="pl-len" id="plLenBox" hidden>Lunghezza <input id="plLen" inputmode="decimal" autocomplete="off"> cm
       <button onclick="plLenGo()" title="Nella direzione del mouse">OK</button><button onclick="plLenGo('r')" title="Verso destra">→</button><button onclick="plLenGo('d')" title="Verso il basso">↓</button><button onclick="plLenGo('l')" title="Verso sinistra">←</button><button onclick="plLenGo('u')" title="Verso l'alto">↑</button></span></div>
+    <div class="pl-link" id="plLink" hidden></div>
     <div class="plan-room" style="display:none"></div>`;
   box.querySelectorAll('.pl-tools button').forEach(b => { b.onclick = () => plTool(b.dataset.t); });
   box.querySelector('#plUndoB').onclick = plUndoGo; box.querySelector('#plRedoB').onclick = plRedoGo;
@@ -795,6 +961,7 @@ function plToolbarSync() {
   if (u) u.disabled = !plUndo.length; if (r) r.disabled = !plRedo.length;
   const o = box.querySelector('#plOrthoB'), q = box.querySelector('#plQuoteB'), l = box.querySelector('#plLayB');
   if (o) o.classList.toggle('on', PLS.ortho); if (q) q.classList.toggle('on', PLS.quote);
+  plLinkSync(box);
   const ce = box.querySelector('#plCenterB'); if (ce) ce.classList.toggle('on', plCenterOn());
   if (l) l.textContent = ['Pianta grande', '3D grande', 'Metà e metà'][ui.planLay || 0];
 }
@@ -807,7 +974,7 @@ function plHintSync() {
   t.textContent = s; if (lb) lb.hidden = !PLS.chain;
 }
 function plTool(t) {
-  PLS.tool = t; PLS.chain = null; PLS.meas = null; PLS.led = null;
+  PLS.tool = t; PLS.chain = null; PLS.meas = null; PLS.led = null; if (t !== 'link') PLS.multi = [];
   if (window.innerWidth < 720 && t !== 'sel') toast(PL_HINT[t]);   // sul telefono la riga dei suggerimenti è nascosta
   if (t !== 'sel') { PLS.sel = null; if (roomSel) { plHintSync(); selectItem(null); return; } }
   plStatic = null; planDraw(); plHintSync(); plSideRefresh();
@@ -965,8 +1132,13 @@ function plOverlaySVG() {
     const q = plSnap(PLS.cur, null, {}); g += mark(q, qcol(q));
   }
   if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
+  if (PLS.tool === 'link') PLS.multi.forEach((r, i) => { g += plOutline(r, i + 1); });
+  else {
+    const r = roomSel ? { k: 'item', id: roomSel } : PLS.sel, o = r && PL_LINKABLE.includes(r.k) && plObj(r);
+    if (o && o.grp) plGroupOf(r).forEach(q => { if (q.k !== r.k || q.id !== r.id) g += plOutline(q); });
+  }
   // ancoraggio al centro: l'asse dal centro del muro attraverso l'espositore, e la scritta "centro" oltre
-  if (PLS.drag && PLS.drag.kind === 'item' && PLS.cmark) PLS.cmark.forEach(k => {
+  if (PLS.drag && PLS.drag.it && (PLS.drag.kind === 'item' || PLS.drag.kind === 'group') && PLS.cmark) PLS.cmark.forEach(k => {
     const gg = plG(k.w), tk = 9 * px, it = PLS.drag.it, dx = k.dx, dz = k.dz, e = extOf(it);
     const r = (it.x - k.x1) * dx + (it.z - k.z1) * dz + Math.abs(dx) * e.hx + Math.abs(dz) * e.hz + 8 * px, q = 22 * px;
     g += `<path d="M${k.x1} ${k.z1}L${k.x1 + dx * r} ${k.z1 + dz * r}" stroke="#c0102a" stroke-width="1.5" stroke-dasharray="5 4" ${plNS}/>
@@ -1142,7 +1314,7 @@ function plDup() {
   plPush();
   const x = s.k === 'light' ? Object.assign({}, el, el.k === 'led' ? { id: uid(), z1: el.z1 + 80, z2: el.z2 + 80 } : { id: uid(), x: el.x + 100, tx: el.tx != null ? el.tx + 100 : undefined })
     : Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 });
-  plList(s.k).push(x);
+  delete x.grp; plList(s.k).push(x);
   PLS.sel = { k: s.k, id: x.id }; plCommit();
 }
 function plSplit() {
@@ -1220,7 +1392,17 @@ function plSet(f, v) {
 function plSideRefresh() {
   plBgRefresh();
   const box = document.getElementById('planSelBox'); if (!box) return;
-  const rb = document.getElementById('roomSelBox'); if (rb) rb.hidden = !roomSel;
+  const rb = document.getElementById('roomSelBox'); if (rb) rb.hidden = !roomSel || PLS.tool === 'link';
+  if (PLS.tool === 'link') {
+    box.hidden = false;
+    box.innerHTML = `<h4>Collega e allinea</h4><div class="plhelp">
+      <p>Tocca nella pianta gli elementi uno dopo l'altro: box, espositori, muri, pareti, colonne, scale, scritte, luci. Si vedono col contorno blu e il numero.</p>
+      <p><b>Collega</b>: da quel momento trascinandone uno si spostano tutti insieme (i muri attaccati si allungano). <b>Scollega</b> li separa.</p>
+      <p><b>Centro su centro</b>, <b>Allinea ↔ / ↕</b>: gli altri si mettono rispetto al n. 1, che resta fermo (sul muro: centrati sul muro).
+        <b>In mezzo tra 1 e 2</b>: il 3 va alla stessa distanza dai due.</p>
+      <p>I comandi sono in basso nella pianta. Esc o Fatto per finire.</p></div>`;
+    return;
+  }
   const s = PLS.sel, el = s && plEl(s.k, s.id);
   if (!el) {
     box.hidden = !!roomSel;
@@ -1235,7 +1417,7 @@ function plSideRefresh() {
   }
   box.hidden = false;
   const inp = (lab, f, val, unit = 'cm', step = 1) => `<div class="row">${lab} <input type="number" step="${step}" value="${plR1(val)}" onchange="plSet('${f}', this.value)"> ${unit}</div>`;
-  const tail = (dup) => `<div class="btns">${dup ? `<button class="btn" onclick="plDup()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>` : ''}<button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
+  const tail = (dup) => plLinkRow(s) + `<div class="btns">${dup ? `<button class="btn" onclick="plDup()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>` : ''}<button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
   let h = '';
   if (s.k === 'wall') {
     const J = plJoints(), g = plG(el), ds = plDoorsOf(el).length;
@@ -1308,9 +1490,19 @@ function plItemDom(it) { const el = document.querySelector(`#roomScene .ritem[da
 function plDragStart(D) {
   const h = D.hit;
   if (PLS.tool === 'bgmove' && room.plan.bg) { plPush(); D.kind = 'bg'; D.o = { x: room.plan.bg.x, z: room.plan.bg.z }; return; }
-  if (!h) { D.kind = 'pan'; return; }
+  if (!h || PLS.tool === 'link') { D.kind = 'pan'; return; }
   D.kind = h.k;
   if (h.k === 'walker') return;
+  // collegato ad altri: si spostano tutti insieme (un espositore trascinato si aggancia come sempre, gli altri lo seguono)
+  const o0 = PL_LINKABLE.includes(h.k) && plObj(h);
+  if (o0 && o0.grp) {
+    plPush(); D.kind = 'group'; D.G = plGrab(plGroupOf(h));
+    if (h.k === 'item') {
+      Object.assign(D, { it: o0, lo: { x: o0.x, z: o0.z }, skip: new Set(D.G.els.filter(e => e.item).map(e => e.o.id)) });
+      if (roomSel !== o0.id) { roomSel = o0.id; PLS.sel = null; renderRoom(); }
+    } else { PLS.sel = { k: h.k, id: h.id }; if (roomSel) { roomSel = null; renderRoom(); } else plSideRefresh(); }
+    return;
+  }
   if (h.k === 'item') {
     const it = room.items.find(i => i.id === h.id); if (!it) { D.kind = 'pan'; return; }
     if (roomSel !== it.id) { roomSel = it.id; PLS.sel = null; renderRoom(); }
@@ -1337,6 +1529,12 @@ function plDragMove(D, p, e) {
     case 'pan': plV.ox = D.ox + (e.clientX - D.sx); plV.oy = D.oy + (e.clientY - D.sy); plStatic = null; planDraw(); return;
     case 'bg': room.plan.bg.x = plR1(D.o.x + dx); room.plan.bg.z = plR1(D.o.z + dz); plStatic = null; planDraw(); return;
     case 'walker': cam.walk.x = p.x; cam.walk.z = p.z; applyCam(); planDraw(true); return;
+    case 'group': {
+      let mx = plR5(dx), mz = plR5(dz); const L = D.it;
+      if (L && !D.G.ends.length) { L.x = D.lo.x + mx; L.z = D.lo.z + mz; snapItem(L, D.skip); mx = L.x - D.lo.x; mz = L.z - D.lo.z; }   // con dei muri collegati niente agganci (si aggancerebbe ai suoi muri)
+      plMoveGrab(D.G, mx, mz); D.G.els.forEach(e => { if (e.item) plItemDom(e.o); });
+      break;
+    }
     case 'item': {
       const it = D.it; it.x = plR5(D.o.x + dx); it.z = plR5(D.o.z + dz); if (!isSystem(it)) it.y = D.o.y;
       snapItem(it, D.skip);
@@ -1362,6 +1560,7 @@ function plDragEnd(D) {
   if (D.kind === 'pan' || D.kind === 'walker') return;
   if (D.kind === 'bg') { saveRoom(); return; }
   if (D.kind === 'item') { settleStacks(); saveRoom(); renderRoom(); return; }
+  if (D.kind === 'group') settleStacks();
   plCommit();
 }
 function plClick(p, hit, e) {
@@ -1390,6 +1589,13 @@ function plClick(p, hit, e) {
       planDraw(true); plHintSync(); return;
     }
     case 'bgscale': plBgScaleClick(p); return;
+    case 'link': {
+      if (hit && hit.k === 'node') { const nw = plNearWall(p, 10); hit = nw ? { k: 'wall', id: nw.w.id } : null; }
+      if (!hit || !PL_LINKABLE.includes(hit.k)) return;
+      const i = PLS.multi.findIndex(r => r.k === hit.k && r.id === hit.id);
+      if (i >= 0) PLS.multi.splice(i, 1); else PLS.multi.push({ k: hit.k, id: hit.id });
+      planDraw(true); plSideRefresh(); return;
+    }
     case 'spot': plAddLight({ k: 'spot', x: plR5(p.x), z: plR5(p.z) }); return;
     case 'led':
       if (!PLS.led) { PLS.led = { x: plR5(p.x), z: plR5(p.z) }; planDraw(true); return; }
@@ -1409,7 +1615,7 @@ function planBind(svg) {
       return;
     }
     const p = plToW(e); PLS.shift = e.shiftKey;
-    PLS.drag = { hit: PLS.tool === 'sel' ? plHit(p) : null, p0: p, sx: e.clientX, sy: e.clientY, moved: false, ox: plV.ox, oy: plV.oy };
+    PLS.drag = { hit: PLS.tool === 'sel' || PLS.tool === 'link' ? plHit(p) : null, p0: p, sx: e.clientX, sy: e.clientY, moved: false, ox: plV.ox, oy: plV.oy };
   });
   svg.addEventListener('pointermove', e => {
     if (PLS.ptrs.has(e.pointerId)) PLS.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });

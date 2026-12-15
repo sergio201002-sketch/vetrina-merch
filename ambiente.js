@@ -632,6 +632,7 @@ function renderRoomSide() {
         <button class="btn ${sel.free ? 'dark' : ''}" onclick="setFree(true)" title="Si può mettere in qualsiasi punto della stanza, anche in mezzo"><svg class="ic"><use href="#i-move"/></svg> Staccato dal muro</button></div>`}
       <div class="btns"><button class="btn" onclick="toWall()" title="${room.plan ? 'Lo appoggia al muro più vicino, senza girarlo' : 'Lo appoggia al muro di fondo, girato verso la stanza'}"><svg class="ic"><use href="#i-towall"/></svg> Al muro</button>${room.plan ? `<button class="btn" onclick="toWall(true)" title="Al muro più vicino, nel centro esatto del muro, senza girarlo"><svg class="ic"><use href="#i-towall"/></svg> Al centro del muro</button>` : ''}
         <button class="btn" onclick="dupItem()"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button><button class="btn" onclick="removeItem()"><svg class="ic"><use href="#i-trash"/></svg> Togli</button></div>
+      ${room.plan && typeof plLinkRow === 'function' ? plLinkRow({ k: 'item', id: sel.id }) : ''}
       ${d.slots ? `<div class="btns"><button class="btn dark" onclick="editItem()" style="flex:1"><svg class="ic"><use href="#i-pencil"/></svg> ${d.mode === 'box' ? 'Apri il box: materiali e posa' : 'Apri e modifica i campioni'}</button></div>` : ''}
       <div class="row" style="margin-top:4px">X <input type="number" step="5" value="${sel.x}" onchange="setItemPos('x', this.value)"> cm
         ${room.plan ? `· Y <input type="number" step="5" value="${Math.round(sel.z)}" onchange="setItemPos('z', this.value)"> cm` : sel.free ? `· dal muro <input type="number" step="5" value="${Math.round(sel.z - m.P / 2)}" onchange="setItemPos('z', +this.value + ${m.P / 2})"> cm` : '<span style="color:var(--mid)">· a filo muro</span>'}</div>`;
@@ -932,7 +933,7 @@ function cloneCompFor(it, n) {
 }
 function dupItem() {
   const it = selItem(); if (!it) return;
-  const x = Object.assign({}, it, { id: uid() }); const m = roomModels[it.id], p = freeSpot(m.L, m.P); x.x = p.x; x.z = p.z;
+  const x = Object.assign({}, it, { id: uid() }); const m = roomModels[it.id], p = freeSpot(m.L, m.P); x.x = p.x; x.z = p.z; delete x.grp;
   if (comps[it.comp]) { x.comp = cloneCompFor(it, room.items.filter(o => o.disp === it.disp).length + 1); saveComps(); }   // la copia ha i suoi campioni
   if (isSystem(x)) x.y = 0;
   room.items.push(x); roomModels[x.id] = m; snapItem(x); roomSel = x.id; saveRoom(); renderRoom();
