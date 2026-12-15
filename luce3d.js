@@ -155,6 +155,7 @@ function ambAreaLib() {
     const s = document.createElement('script'); s.src = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/lights/RectAreaLightUniformsLib.js';
     s.onload = () => { try { THREE.RectAreaLightUniformsLib.init(); window.AMB_AREA_OK = true; res(true); } catch (e) { res(false); } };
     s.onerror = () => res(false);
+    setTimeout(() => res(false), 6000);             // rete lenta o bloccata: il 3D parte lo stesso, senza pannelli di luce
     document.head.appendChild(s);
   }).then(ok => { window.AMB_AREA_OK = ok; return ok; }));
 }
@@ -174,7 +175,7 @@ function ambLights(T3, key, b) {
   let exp = 1, shadow = null;
   if (key === 'uff') {
     // pannelli LED a soffitto, luce uniforme e fredda; la luce diffusa della stanza; poca luce diretta per le ombre
-    add(new T3.HemisphereLight(0xf2f5ff, 0x9a978f, 0.55 * A));
+    add(new T3.HemisphereLight(0xf2f5ff, 0x9a978f, 0.55 * A * (user ? 0.8 : 1)));
     const nx = Math.max(1, Math.min(3, Math.round(W / 320))), nz = Math.max(1, Math.min(2, Math.round(D / 320)));
     const pw = Math.min(180, W / nx * 0.5), pd = Math.min(180, D / nz * 0.5);
     if (!user) for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
@@ -194,11 +195,13 @@ function ambLights(T3, key, b) {
     exp = 1;
   } else {
     // giorno: luce diffusa della stanza, le finestre (pannelli di luce, non troppo forti: niente chiazze), il sole morbido dal davanti
-    add(new T3.HemisphereLight(0xe6edff, 0x9a9184, 0.62 * A));
+    // con le luci messe nel negozio la luce del giorno è un po' più bassa: le macchie dei faretti si vedono
+    const dim = user ? 0.62 : 1;
+    add(new T3.HemisphereLight(0xe6edff, 0x9a9184, 0.62 * A * dim));
     (b.wins || []).slice().sort((a, c) => c.w * c.h - a.w * a.h).slice(0, 4)
-      .forEach(o => rect(0xf3f7ff, 2.2, o.w, o.h, V(o.x, o.y, o.z), V(o.x + o.nx * 100, o.y - 25, o.z + o.nz * 100)));
+      .forEach(o => rect(0xf3f7ff, 2.2 * dim, o.w, o.h, V(o.x, o.y, o.z), V(o.x + o.nx * 100, o.y - 25, o.z + o.nz * 100)));
     if (!(b.wins || []).length && !user) rect(0xf3f7ff, 2, Math.min(300, W * 0.6), Math.min(300, D * 0.6), V(cx, b.top - 1, cz), V(cx, b.fy, cz));
-    shadow = add(new T3.DirectionalLight(0xfff1de, 0.45), V(cx - R * 0.8, b.top + R * 1.6, b.z1 + R * 1.4), V(cx, b.fy, cz));
+    shadow = add(new T3.DirectionalLight(0xfff1de, 0.45 * dim), V(cx - R * 0.8, b.top + R * 1.6, b.z1 + R * 1.4), V(cx, b.fy, cz));
     exp = 0.9;
   }
   // luci messe nel negozio: faretti (in giù o puntati su un prodotto) e strisce LED a soffitto
@@ -209,7 +212,8 @@ function ambLights(T3, key, b) {
       rect(col, [40, 70, 110][pw], L, 4, m, m.clone().setY(b.fy), u);
     } else {
       const tg = o.tx != null ? V(o.tx, o.ty != null ? o.ty : b.fy, o.tz) : V(o.x, b.fy, o.z);
-      add(new T3.SpotLight(col, [0.9, 1.5, 2.3][pw], 0, o.a === 'str' ? 0.32 : 0.62, 0.7, 1), V(o.x, h, o.z), tg);
+      // fascio come i faretti veri: stretto 34°, largo 56°, bordo netto (si vede la macchia di luce)
+      add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw], 0, o.a === 'str' ? 0.3 : 0.49, 0.35, 1), V(o.x, h, o.z), tg);
     }
   });
   return { exp, items: out, shadow, R };

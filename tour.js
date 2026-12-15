@@ -152,8 +152,8 @@ function tourFit(o = TOUR.ov) {
   return hi;
 }
 function tourOverPose(o) {
-  // si guarda un punto un po' più vicino del centro: il negozio sta più in alto nello schermo, sopra la scheda
-  const a = o.yaw * Math.PI / 180, f = o.phi * Math.PI / 180, sh = o.R * 0.07 * Math.cos(f), cx = room.w / 2 - Math.sin(a) * sh, cz = room.d / 2 + Math.cos(a) * sh;
+  // si guarda un punto un po' più vicino del centro: il negozio sta più in alto nello schermo, sopra la scheda (px, pz: vista spostata)
+  const a = o.yaw * Math.PI / 180, f = o.phi * Math.PI / 180, sh = o.R * 0.07 * Math.cos(f), cx = room.w / 2 + (o.px || 0) - Math.sin(a) * sh, cz = room.d / 2 + (o.pz || 0) + Math.cos(a) * sh;
   return { x: cx - Math.sin(a) * o.R * Math.cos(f), z: cz + Math.cos(a) * o.R * Math.cos(f), y: o.R * Math.sin(f), yaw: o.yaw, pitch: -o.phi, f: 0.85 };
 }
 function tourStopPose(st) {
@@ -339,6 +339,17 @@ function tourDrag(dx, dy, st) {
   TOUR.ov.yaw = st.tov.yaw + dx * 0.25; TOUR.ov.phi = Math.max(20, Math.min(89, st.tov.phi + dy * 0.2));
   cam.walk = tourOverPose(TOUR.ov); applyCam();
   return true;
+}
+/* dall'alto il negozio segue il mouse (tasto destro) o le due dita */
+function tourPan(dx, dy) {
+  if (TOUR.mode !== 'over' || !TOUR.ov) return;
+  tourStopAuto();
+  const o = TOUR.ov, a = o.yaw * Math.PI / 180, f = Math.max(0.35, Math.sin(o.phi * Math.PI / 180));
+  const box = document.getElementById('room3d'), k = o.R / Math.max(260, Math.round((box.clientHeight || 600) * 0.85)), u = -dx * k, v = dy * k / f;
+  // a destra sullo schermo = (cos a, sin a), in avanti sul pavimento = (sin a, -cos a)
+  o.px = Math.max(-room.w / 2, Math.min(room.w / 2, (o.px || 0) + u * Math.cos(a) + v * Math.sin(a)));
+  o.pz = Math.max(-room.d / 2, Math.min(room.d / 2, (o.pz || 0) + u * Math.sin(a) - v * Math.cos(a)));
+  cam.walk = tourOverPose(o); applyCam();
 }
 function tourWheel(e) {
   if (TOUR.mode === 'in') { tourStopAuto(); return false; }

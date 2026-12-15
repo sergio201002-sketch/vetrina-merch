@@ -321,7 +321,7 @@ const ROOM_VIEWS = { front: { yaw: 0, tilt: 8 }, persp: { yaw: -24, tilt: 14 }, 
 /* mode 'edit' = editor (pianta, comandi); 'show' = sala mostra: solo da guardare, clic su un espositore = lo apre */
 let roomMode = 'edit', showSel = null;            // showSel = { item, slot }: campione aperto in sala mostra
 function openRoom(id, mode) {
-  room = scenes[id]; roomSel = null; roomModels = {}; roomMode = mode || 'edit'; showSel = null; cam.focus = null; cam.walk = null;
+  room = scenes[id]; roomSel = null; roomModels = {}; roomMode = mode || 'edit'; showSel = null; cam.focus = null; cam.walk = null; cam.px = cam.pz = 0;
   if (ui.client !== room.client) { ui.client = room.client; saveUI(); }
   const v = document.getElementById('viewRoom');
   const clName = esc(clients[room.client] ? clients[room.client].name : 'Cliente');
@@ -353,11 +353,11 @@ function openRoom(id, mode) {
           <button class="rGL ${ui.roomGL !== false ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomGL()" title="Motore 3D veloce (scheda grafica): fluido e nitido. Spento: la sala mostra di prima"><svg class="ic"><use href="#i-zap"/></svg> 3D</button>
           <button class="rHD ${roomHD() ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomHD()" title="Acceso: piastrelle in alta definizione · Spento: tutto più leggero e fluido">HD</button>
           <button id="rPresent"><svg class="ic"><use href="#i-maximize"/></svg> Presenta</button><button onclick="event.stopPropagation(); renderRealistic()" title="Immagine realistica con luce e ombre di questa vista"><svg class="ic"><use href="#i-sun"/></svg> Render</button><button class="rMis ${ui.roomMis ? 'on' : ''}" onclick="event.stopPropagation(); toggleMisure()" title="Misure del catalogo Merch: di ogni espositore e di quelli che scegli insieme"><svg class="ic"><use href="#i-ruler"/></svg> Misure</button></div>
-        <div class="roomhint">Trascina per girare la vista · rotella per lo zoom · clicca un campione per aprirlo</div>
+        <div class="roomhint">Trascina per girare la vista · tasto destro o due dita per spostarla · rotella per lo zoom · clicca un campione per aprirlo</div>
         <div class="showcard" id="showCard" hidden></div>
       </div>
     </div>`;
-    v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; applyCam(true); });
+    v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; cam.px = cam.pz = 0; applyCam(true); });
     document.getElementById('rPresent').onclick = ev => { ev.stopPropagation(); v.classList.toggle('present'); ev.target.classList.toggle('on'); requestAnimationFrame(() => applyCam()); };
     bindOrbit(document.getElementById('room3d'));
     if (room.plan) planOpen();
@@ -401,7 +401,7 @@ function openRoom(id, mode) {
           <button class="rGL ${ui.roomGL !== false ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomGL()" title="Motore 3D veloce (scheda grafica): fluido e nitido. Spento: la sala mostra di prima"><svg class="ic"><use href="#i-zap"/></svg> 3D</button>
           <button class="rHD ${roomHD() ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomHD()" title="Acceso: piastrelle in alta definizione · Spento: tutto più leggero e fluido">HD</button>
           <button id="rPresent"><svg class="ic"><use href="#i-maximize"/></svg> Presenta</button><button onclick="event.stopPropagation(); renderRealistic()" title="Immagine realistica con luce e ombre di questa vista"><svg class="ic"><use href="#i-sun"/></svg> Render</button><button class="rMis ${ui.roomMis ? 'on' : ''}" onclick="event.stopPropagation(); toggleMisure()" title="Misure del catalogo Merch: di ogni espositore e di quelli che scegli insieme"><svg class="ic"><use href="#i-ruler"/></svg> Misure</button></div>
-        <div class="roomhint">Trascina per girare la vista · rotella per lo zoom · clicca un espositore per selezionarlo</div>
+        <div class="roomhint">Trascina per girare la vista · tasto destro o due dita per spostarla · rotella per lo zoom · clicca un espositore per selezionarlo</div>
       </div>
       <div class="room-plan" id="roomPlan"></div>
     </div>`;
@@ -414,7 +414,7 @@ function openRoom(id, mode) {
   document.getElementById('roomName').addEventListener('input', e => { room.name = e.target.value || 'Ambientazione'; saveRoom(); });
   [['rWL', 'wallL'], ['rWR', 'wallR'], ['rG', 'grid']].forEach(([id, f]) => { const el = document.getElementById(id); if (el) el.addEventListener('change', e => { room[f] = e.target.checked; saveRoom(); renderRoom(); }); });
   document.getElementById('roomAddCat').addEventListener('change', e => { if (e.target.value) addCatalogItem(e.target.value); e.target.value = ''; });
-  v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; applyCam(true); });
+  v.querySelectorAll('.camctl [data-v]').forEach(b => b.onclick = ev => { ev.stopPropagation(); cam.walk = null; Object.assign(cam, (room.plan ? PLAN_VIEWS : ROOM_VIEWS)[b.dataset.v]); cam.zoom = 1; cam.px = cam.pz = 0; applyCam(true); });
   document.getElementById('rPresent').onclick = ev => { ev.stopPropagation(); v.classList.toggle('present'); ev.target.classList.toggle('on'); requestAnimationFrame(() => { applyCam(); renderPlan(); }); };
   bindOrbit(document.getElementById('room3d'));
   // le vecchie mensole oblique impostate "SX" nella stanza erano disegnate specchiate (tozzetti verso destra):
@@ -482,13 +482,13 @@ function applyCam(animate) {
   const W = box.clientWidth, H = box.clientHeight, { w, d, h } = room;
   const t = cam.tilt * Math.PI / 180, y = cam.yaw * Math.PI / 180;
   const spanW = w * Math.abs(Math.cos(y)) + d * Math.abs(Math.sin(y)), spanH = h * Math.cos(t) + d * Math.sin(t);
-  const s = cam.zoom * Math.min(W * 0.9 / spanW, H * 0.86 / spanH) * (room.plan ? 0.8 : 1);   // pianta: un negozio grande sporge di più in prospettiva
+  const s = cam._s = cam.zoom * Math.min(W * 0.9 / spanW, H * 0.86 / spanH) * (room.plan ? 0.8 : 1);   // pianta: un negozio grande sporge di più in prospettiva
   sc.style.transition = animate ? 'transform .7s cubic-bezier(.4,.1,.2,1)' : 'none';
   if (cam.focus) {
     const f = cam.focus, fs = cam.zoom * (ui.roomZoom ? Math.min(W * 0.86 / Math.max(20, f.w), H * 0.80 / Math.max(20, f.h)) : Math.min(W * 0.42 / Math.max(25, f.w), H * 0.62 / Math.max(25, f.h)));
     sc.style.transform = `translate3d(${W / 2}px,${H * 0.48}px,0) scale(${fs.toFixed(4)}) rotateX(${-cam.tilt}deg) rotateY(${cam.yaw}deg) translate3d(${-f.x}px,${-f.y}px,${-f.z}px)`;
   } else
-  sc.style.transform = `translate3d(${W / 2}px,${H * (0.5 + 0.12 * Math.cos(t))}px,0) scale(${s.toFixed(4)}) rotateX(${-cam.tilt}deg) rotateY(${cam.yaw}deg) translate3d(${-w / 2}px,${h * 0.35}px,${-d / 2}px)`;
+  sc.style.transform = `translate3d(${W / 2}px,${H * (0.5 + 0.12 * Math.cos(t))}px,0) scale(${s.toFixed(4)}) rotateX(${-cam.tilt}deg) rotateY(${cam.yaw}deg) translate3d(${(-w / 2 - (cam.px || 0)).toFixed(1)}px,${h * 0.35}px,${(-d / 2 - (cam.pz || 0)).toFixed(1)}px)`;   // px, pz: vista spostata (tasto destro o due dita)
   hideBlockers();
   if (window.RoomGL) RoomGL.poke(animate ? 1500 : 400);
   // pareti laterali visibili solo dal lato giusto (non devono coprire la stanza)
@@ -507,15 +507,56 @@ function hideBlockers() {
   document.querySelectorAll('#roomScene .ritem').forEach(e => { e.style.visibility = open && e.dataset.id !== open && !keep.has(e.dataset.id) ? 'hidden' : ''; });
 }
 let orbitMoved = false;
+/* vista spostata: il negozio segue il mouse o le dita (dx, dy in pixel sullo schermo); il tour dall'alto ha la sua (tour.js) */
+function roomPan(dx, dy) {
+  if (window.TOUR && TOUR.on) { tourPan(dx, dy); return; }
+  if (!room || cam.focus || cam.walk) return;
+  const s = cam._s || 1, y = cam.yaw * Math.PI / 180, t = Math.max(0.3, Math.sin(cam.tilt * Math.PI / 180)), a = dx / s, b = dy / (s * t);
+  cam.px = Math.max(-room.w / 2, Math.min(room.w / 2, (cam.px || 0) - (a * Math.cos(y) - b * Math.sin(y))));
+  cam.pz = Math.max(-room.d / 2, Math.min(room.d / 2, (cam.pz || 0) - (a * Math.sin(y) + b * Math.cos(y))));
+  applyCam();
+}
+/* due dita: si spostano insieme = sposta, si allargano = zoom (camminando = avanti e indietro) */
+function roomPinch(dx, dy, ratio, p) {
+  const tour = window.TOUR && TOUR.on;
+  if (tour && TOUR.mode !== 'over' && TOUR.mode !== 'in') return;
+  if (tour ? TOUR.mode === 'in' : room && room.plan && cam.walk && !cam.focus) {
+    const d = ratio - (p.lr || 1); p.lr = ratio; if (tour) tourStopAuto(); plWalkMove(d * 180, 0); return;
+  }
+  if (tour) { p.f = p.f || tourFit(); TOUR.ov.R = Math.max(p.f * 0.35, Math.min(p.f * 2.5, p.R / ratio)); tourPan(dx, dy); return; }
+  cam.zoom = Math.max(0.5, Math.min(4, p.zoom * ratio));
+  if (cam.focus) applyCam(); else roomPan(dx, dy);
+}
 function bindOrbit(el) {
-  let st = null;
+  let st = null, pinch = null;
+  const pts = new Map();
+  el.addEventListener('contextmenu', e => { if (!e.target.closest('.showcard, .tr-ui, #cantiere, input, textarea')) e.preventDefault(); });   // tasto destro = sposta la vista
   el.addEventListener('pointerdown', e => { if (e.target.closest('.camctl') || e.target.closest('.showcard') || e.target.closest('.roomtabs') || e.target.closest('.walkpad') || e.target.closest('.tr-ui') || e.target.closest('#cantiere')) return;   // comandi e scheda campione: non sono clic sulla stanza
-    st = { x: e.clientX, y: e.clientY, yaw: cam.yaw, tilt: cam.tilt, wy: cam.walk ? cam.walk.yaw : 0, wp: cam.walk ? cam.walk.pitch : 0 }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size >= 2) {                            // secondo dito: niente più giro né clic, si sposta e si fa lo zoom
+      const [a, b] = [...pts.values()];
+      pinch = { mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1, zoom: cam.zoom, R: window.TOUR && TOUR.on && TOUR.ov ? TOUR.ov.R : 0 };
+      st = null; orbitMoved = true; try { el.setPointerCapture(e.pointerId); } catch (er) {}
+      return;
+    }
+    if (e.button === 1) e.preventDefault();         // rotella premuta: sposta (non lo scorrimento automatico)
+    st = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, pan: e.button === 1 || e.button === 2 || e.shiftKey || e.ctrlKey, yaw: cam.yaw, tilt: cam.tilt, wy: cam.walk ? cam.walk.yaw : 0, wp: cam.walk ? cam.walk.pitch : 0 }; orbitMoved = false; el.setPointerCapture(e.pointerId); });
+  const drop = e => { pts.delete(e.pointerId); if (pinch && pts.size < 2) { pinch = null; st = null; } };
+  el.addEventListener('pointercancel', e => { drop(e); st = null; });
   el.addEventListener('pointermove', e => {
+    if (pts.has(e.pointerId)) pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch) {
+      if (pts.size < 2) return;
+      const [a, b] = [...pts.values()], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      roomPinch(mx - pinch.mx, my - pinch.my, (Math.hypot(a.x - b.x, a.y - b.y) || 1) / pinch.d, pinch);
+      pinch.mx = mx; pinch.my = my;
+      return;
+    }
     if (!st) return;
     const dx = e.clientX - st.x, dy = e.clientY - st.y;
     if (Math.abs(dx) + Math.abs(dy) > 4) orbitMoved = true;
     if (!orbitMoved) return;
+    if (st.pan) { roomPan(e.clientX - st.lx, e.clientY - st.ly); st.lx = e.clientX; st.ly = e.clientY; return; }
     if (window.TOUR && TOUR.on && tourDrag(dx, dy, st)) return;   // tour del negozio (tour.js): dall'alto si gira intorno
     if (room && room.plan && cam.walk && !cam.focus) {   // camminata: ti guardi intorno (la vista segue il dito)
       cam.walk.yaw = st.wy - dx * 0.2; cam.walk.pitch = Math.max(-50, Math.min(50, st.wp + dy * 0.2));
@@ -527,8 +568,9 @@ function bindOrbit(el) {
     applyCam();
   });
   el.addEventListener('pointerup', e => {
+    const was = !!pinch; drop(e); if (was) return;
     // clic senza trascinare: l'espositore sotto il puntatore (la cattura del puntatore nasconde il vero bersaglio)
-    if (st && !orbitMoved && !(e.target.closest && e.target.closest('.camctl'))) {
+    if (st && !st.pan && !orbitMoved && !(e.target.closest && e.target.closest('.camctl'))) {   // tasto destro senza trascinare: niente clic
       const hit = (window.RoomGL && RoomGL.on && RoomGL.hit(e.clientX, e.clientY)) || document.elementFromPoint(e.clientX, e.clientY), ri = hit && hit.closest('.ritem');
       if (window.TOUR && TOUR.on) tourClick(ri && ri.dataset.id, hit);
       else if (ri && roomMode === 'show') {
