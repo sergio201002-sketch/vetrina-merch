@@ -599,6 +599,8 @@ function ctCamUpdate(dt) {
   const a = c.az * Math.PI / 180, e = Math.max(3, c.el) * Math.PI / 180, ctr = CT.ctr;
   cam.position.set(ctr.x + Math.sin(a) * Math.cos(e) * dist, ctr.y + Math.sin(e) * dist, ctr.z + Math.cos(a) * Math.cos(e) * dist);
   cam.position.y = Math.max(CT.geo.fy + 25, cam.position.y);
+  // la nebbia sfuma solo la stanza lontana: parte sempre dietro al box (sul telefono la telecamera è più lontana)
+  if (CT.scene.fog) { CT.scene.fog.near = dist + CT.R * 2.5; CT.scene.fog.far = dist + CT.R * 10; }
   // il box un po' più in alto della scheda in basso
   cam.lookAt(ctr.x, ctr.y - CT.R * 0.27, ctr.z);
 }

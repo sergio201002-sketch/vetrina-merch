@@ -134,8 +134,8 @@ function ambWall(k, store, aniso) { return Object.assign(ambPair(ctPlasterCanvas
 /* la finitura del prodotto decide la superficie: r ruvidità, cc vetrificato (lucido sopra), n rilievo, env riflessi */
 function ctFinish(s) {
   const f = String((s && s.f && s.f[0]) || '').toLowerCase();
-  if (/lux|lucid|levigat|polish|gloss|brillant/.test(f)) return { r: 0.02, cc: 1, ccr: 0.01, n: 0, env: 1.25, name: 'lucido' };
-  if (/lappat/.test(f)) return { r: 0.05, cc: 1, ccr: 0.03, n: 0, env: 1.15, name: 'lappato' };
+  if (/lux|lucid|levigat|polish|gloss|brillant/.test(f)) return { r: 0.02, cc: 1, ccr: 0.01, n: 0, env: 1, name: 'lucido' };
+  if (/lappat/.test(f)) return { r: 0.05, cc: 1, ccr: 0.03, n: 0, env: 0.9, name: 'lappato' };
   if (/struttur|bocciard|tecnica|grip|r11|r12/.test(f)) return { r: 0.85, cc: 0, n: 1.6, env: 0.3, name: 'strutturato' };
   if (/silk/.test(f)) return { r: 0.45, cc: 0, n: 0.45, env: 0.5, name: 'satinato' };
   return { r: 0.72, cc: 0, n: 0.6, env: 0.35, name: 'opaco' };
@@ -199,31 +199,20 @@ function ambLights(T3, key, b) {
   }
   return { exp, items: out, shadow, R };
 }
-/* riflessi: una stanza col colore delle pareti e del pavimento, mobili scuri e tanta luce da riflettere (pannelli a
-   soffitto, una vetrata dietro chi guarda e una di lato): sui lucidi e sui lappati si vedono, sugli opachi no */
+/* riflessi, come nelle foto di prodotto: una stanza scura con pochi pannelli di luce netti (finestre, pannelli a soffitto,
+   faretti). Sui lucidi e sui lappati si vede il riflesso preciso delle luci e il colore della piastrella resta il suo
+   (una stanza chiara nei riflessi stende un velo bianco su tutto, soprattutto sui colori scuri) */
 function ambEnv(T3, rdr, key, wk, fk) {
-  const env = new T3.Scene(), dk = key === 'cal', wc = new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).multiplyScalar(dk ? 0.18 : 0.42);
+  const env = new T3.Scene(), dk = key === 'cal', wc = new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).multiplyScalar(dk ? 0.04 : 0.1);
   env.add(new T3.Mesh(new T3.BoxGeometry(20, 8, 20), new T3.MeshBasicMaterial({ color: wc, side: T3.BackSide })));
-  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76'); if (dk) fc.multiplyScalar(0.3);
+  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76').multiplyScalar(dk ? 0.05 : 0.12);
   const fl = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: fc })); fl.rotation.x = -Math.PI / 2; fl.position.y = -3.9; env.add(fl);
-  const lamp = c => new T3.MeshBasicMaterial({ color: c, side: T3.DoubleSide }), dark = new T3.MeshBasicMaterial({ color: dk ? 0x0b0908 : 0x222224, side: T3.DoubleSide });
+  const lamp = c => new T3.MeshBasicMaterial({ color: c, side: T3.DoubleSide });
   const put = (m, x, y, z, ry, rx) => { m.position.set(x, y, z); if (ry) m.rotation.y = ry; if (rx) m.rotation.x = rx; env.add(m); return m; };
-  // mobili scuri lungo le pareti (contrasto nei riflessi)
-  [[9.9, -4, 3.5, 4.5, Math.PI / 2], [9.9, 4, 2.5, 3, Math.PI / 2], [-2, -9.9, 5, 3, 0], [-9.9, -5, 3, 2.5, Math.PI / 2], [4, 9.9, 4, 2.2, 0]]
-    .forEach(([x, z, w, h, ry]) => put(new T3.Mesh(new T3.PlaneGeometry(w, h), dark), x, -3.9 + h / 2, z, ry));
-  // vetrate (dietro chi guarda e di lato): ante strette chiare con i telai scuri, così nel riflesso si riconoscono
-  const glassC = key === 'nat' ? new T3.Color(6, 6, 5.7) : key === 'uff' ? new T3.Color(2.4, 2.6, 2.9) : new T3.Color(0.05, 0.08, 0.14);
-  const win = (x, z, n, ry) => {
-    for (let k = 0; k < n; k++) {
-      const o = (k - (n - 1) / 2) * 1.9;
-      put(new T3.Mesh(new T3.PlaneGeometry(1.5, 5.4), lamp(glassC)), ry ? x : x + o, 0.4, ry ? z + o : z, ry);
-      put(new T3.Mesh(new T3.PlaneGeometry(1.5, 0.14), dark), ry ? x + 0.03 : x + o, 0.9, ry ? z + o : z - 0.03 * Math.sign(z), ry);
-    }
-  };
-  win(0, 9.9, 5, 0); win(-9.9, 2, 3, Math.PI / 2);
-  // luci a soffitto: pannelli (giorno, ufficio) o faretti caldi (sera)
-  if (!dk) for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j += 2) put(new T3.Mesh(new T3.PlaneGeometry(2.6, 1.4), lamp(key === 'uff' ? new T3.Color(5, 5.1, 5.4) : new T3.Color(2.6, 2.6, 2.5))), i * 5.5, 3.95, j * 3.5, 0, Math.PI / 2);
-  else for (let i = -2; i <= 2; i++) for (let j = -1; j <= 1; j += 2) put(new T3.Mesh(new T3.CircleGeometry(0.35, 20), lamp(new T3.Color(8, 5.4, 2.8))), i * 3.5, 3.95, j * 3, 0, Math.PI / 2);
+  // (niente finestre qui: nei riflessi verrebbero sfocate, un alone; il riflesso netto delle finestre lo fanno i pannelli di luce)
+  if (key === 'nat') for (const j of [-1, 1]) put(new T3.Mesh(new T3.PlaneGeometry(3, 1.2), lamp(new T3.Color(2.2, 2.2, 2.1))), 0, 3.95, j * 4, 0, Math.PI / 2);
+  else if (key === 'uff') for (let i = -1; i <= 1; i++) for (const j of [-1, 1]) put(new T3.Mesh(new T3.PlaneGeometry(2.2, 1.1), lamp(new T3.Color(3.6, 3.7, 4))), i * 5, 3.95, j * 3.5, 0, Math.PI / 2);
+  else for (let i = -2; i <= 2; i++) for (const j of [-1, 1]) put(new T3.Mesh(new T3.CircleGeometry(0.3, 20), lamp(new T3.Color(7, 4.8, 2.5))), i * 3.5, 3.95, j * 3, 0, Math.PI / 2);
   const pm = new T3.PMREMGenerator(rdr), tex = pm.fromScene(env, 0.01).texture; pm.dispose();
   env.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); });
   return tex;
