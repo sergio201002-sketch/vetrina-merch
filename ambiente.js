@@ -397,7 +397,7 @@ function openRoom(id, mode) {
       <div class="room-3d${camPan ? ' panmode' : ''}" id="room3d">
         <div class="room-scene" id="roomScene"></div>
         <div class="camctl">
-          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button><button data-v="top">Dall'alto</button><button class="rPan ${camPan ? 'on' : ''}" onclick="event.stopPropagation(); toggleCamPan()" title="Acceso: trascinando con un dito o col mouse sposti la vista (destra, sinistra, avanti, indietro) invece di girarla"><svg class="ic"><use href="#i-move"/></svg> Sposta</button>${planBtns}
+          <button data-v="front">Frontale</button><button data-v="persp">Prospettiva <svg class="ic"><use href="#i-dl"/></svg></button><button data-v="persp2">Prospettiva <svg class="ic"><use href="#i-dr"/></svg></button><button data-v="top">Dall'alto</button><button class="rPan ${camPan ? 'on' : ''}" onclick="event.stopPropagation(); toggleCamPan()" title="Acceso: trascinando con un dito o col mouse sposti la vista (destra, sinistra, avanti, indietro) invece di girarla"><svg class="ic"><use href="#i-move"/></svg> Sposta</button><button class="rAct ${camAct ? 'on' : ''}" onclick="event.stopPropagation(); toggleCamAct()" title="Acceso: tocchi un carrello di un espositore girevole e si apre (ancora: a tavolo, ancora: si chiude)"><svg class="ic"><use href="#i-select"/></svg> Interagisci</button>${planBtns}
           <button class="rGL ${ui.roomGL !== false ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomGL()" title="Motore 3D veloce (scheda grafica): fluido e nitido. Spento: la sala mostra di prima"><svg class="ic"><use href="#i-zap"/></svg> 3D</button>
           <button class="rHD ${roomHD() ? 'on' : ''}" onclick="event.stopPropagation(); toggleRoomHD()" title="Acceso: piastrelle in alta definizione · Spento: tutto più leggero e fluido">HD</button>
           <button id="rPresent"><svg class="ic"><use href="#i-maximize"/></svg> Presenta</button><button onclick="event.stopPropagation(); renderRealistic()" title="Immagine realistica con luce e ombre di questa vista"><svg class="ic"><use href="#i-sun"/></svg> Render</button><button class="rMis ${ui.roomMis ? 'on' : ''}" onclick="event.stopPropagation(); toggleMisure()" title="Misure del catalogo Merch: di ogni espositore e di quelli che scegli insieme"><svg class="ic"><use href="#i-ruler"/></svg> Misure</button></div>
@@ -506,7 +506,36 @@ function hideBlockers() {
   const it = open && room.items.find(i => i.id === open), keep = new Set(it ? swingRow(it).map(o => o.id) : []);
   document.querySelectorAll('#roomScene .ritem').forEach(e => { e.style.visibility = open && e.dataset.id !== open && !keep.has(e.dataset.id) ? 'hidden' : ''; });
 }
-let orbitMoved = false, camPan = false;
+let orbitMoved = false, camPan = false, camAct = false;
+/* Interagisci acceso: un clic su un carrello di un girevole lo apre lì dove sei (aperto → a tavolo → chiuso), senza selezionare l'espositore */
+function toggleCamAct() {
+  camAct = !camAct;
+  document.querySelectorAll('.camctl .rAct').forEach(b => b.classList.toggle('on', camAct));
+  if (camAct) toast('Tocca un carrello di un espositore girevole: si apre. Toccalo ancora: a tavolo, poi si chiude');
+}
+/* com'è adesso il girevole (letto dai pezzi nel 3D: dopo un ridisegno è di nuovo chiuso) */
+function roomSwNow(it, g) {
+  const root = itemEl(it.id);
+  for (let h = 0; h < g.L; h++) {
+    const el = root && root.querySelector(`.holder[data-h="${h}"]`);
+    if (!el || !el.style.transform.startsWith(`translate3d(${g.x0 + g.travel}px`)) continue;
+    const pn = el.querySelector('.panel'), t = pn ? pn.style.transform : '';
+    return { h, pose: /rotateX\(-?90deg\)/.test(t) ? 'table' : 'out', side: t.includes('-90deg') ? 'B' : 'A' };
+  }
+  return { h: 0, pose: 'in', side: 'A' };
+}
+function roomActClick(id, hit) {
+  const it = room.items.find(o => o.id === id), d = it && DISP[it.disp];
+  if (!d || d.mode !== 'swing' || !comps[it.comp] || !hit || !hit.closest) return false;
+  const g = swingDims(d, comps[it.comp], 1), se = hit.closest('[data-slot]'), ho = hit.closest('.holder');
+  let h = null, side = 'A';
+  if (se) { const k = +se.dataset.slot; h = k % g.L; side = k >= g.L ? 'B' : 'A'; } else if (ho) h = +ho.dataset.h;
+  if (h == null) return false;
+  const cur = roomSwNow(it, g);
+  const to = cur.pose !== 'in' && cur.h === h ? (cur.pose === 'out' && !d.noTable ? { h, pose: 'table', side: cur.side } : { h, pose: 'in', side: cur.side }) : { h, pose: 'out', side };
+  tourSwMove(it, g, cur, to);
+  return true;
+}
 /* Sposta acceso: il trascinamento sposta la vista invece di girarla (dove si può spostare) */
 function toggleCamPan() {
   camPan = !camPan;
@@ -595,7 +624,8 @@ function bindOrbit(el) {
         const se = hit.closest('[data-slot]') || hit.closest('[data-t]'), ho = hit.closest('.holder');
         const slot = se ? +(se.dataset.slot != null ? se.dataset.slot : se.dataset.t) : ho ? +ho.dataset.h : null;
         openSample(ri.dataset.id, slot);
-      } else if (ri) selectItem(ri.dataset.id);
+      } else if (ri && camAct && roomActClick(ri.dataset.id, hit)) { /* carrello aperto o chiuso */ }
+      else if (ri) selectItem(ri.dataset.id);
       else if (roomMode === 'show') { if (showSel) closeSample(); }
       else selectItem(null);
     }
