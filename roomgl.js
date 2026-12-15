@@ -16,7 +16,7 @@ const RGL_PLASTER = new Set(['rgb(235, 233, 227)', 'rgb(220, 217, 209)']), RGL_J
 const RGL_GLASS = 'rgba(150, 190, 215, 0.3)';   // vetri delle finestre della pianta (PL_C.glass)
 const RoomGL = {
   ok: null, on: false, T: null, rdr: null, scene: null, camera: null, view: null, meshes: [], dyn: new Map(), canvas: null,
-  until: 0, raf: 0, texCache: {}, imgCache: {}, rev: null, floorTex: null, sharpMeshes: [],
+  until: 0, raf: 0, texCache: {}, imgCache: {}, rev: null, floorTex: null, sharpMeshes: [], bigTex: new Set(),
   wanted() { return ui.roomGL !== false; },
   /* foto: indirizzo originale da qualsiasi versione (medie, sala, galleria) */
   origOf(url) {
@@ -467,17 +467,32 @@ const RoomGL = {
     return h ? h.object.userData.el : (hits[0] ? hits[0].object.userData.el : null);
   },
   /* campione aperto: foto grande sulle sue facce (al posto di quella leggera) */
-  sharp(id, slot) {
+  sharp(id, slot) { this.sharpBy(u => { const s = u.el.closest('[data-slot]'); return u.item.dataset.id === id && !!s && +s.dataset.slot === slot; }); },
+  /* tour, dentro una tappa: tutte le foto di quell'espositore o box in definizione piena (con HD, al massimo 6 foto) */
+  sharpItem(id) {
+    const urls = new Set(); this.meshes.forEach(m => { const u = m.userData; if (u.photo && u.item && u.item.dataset.id === id) urls.add(u.photo.url0); });
+    if ((typeof roomHD !== 'function' || roomHD()) && urls.size && urls.size <= 6) this.sharpBy(u => u.item.dataset.id === id); else this.unsharp();
+  },
+  sharpBy(test) {
     this.unsharp();
     this.meshes.forEach(m => {
-      const u = m.userData; if (!u.photo || !u.item || u.item.dataset.id !== id) return;
-      const s = u.el.closest('[data-slot]'); if (!s || +s.dataset.slot !== slot) return;
+      const u = m.userData; if (!u.photo || !u.item || !test(u) || /retro_/.test(u.photo.url0)) return;
+      const url = this.bigUrl(u.photo.url0); if (url === this.smallUrl(u.photo.url0)) return;
       const prev = m.material.map;
-      this.tex(this.bigUrl(u.photo.url0), u.photo.rx, u.photo.ry, u.photo.cover, u.photo.w, u.photo.h).then(t => { if (t && this.sharpMeshes.includes(m)) { m.material.map = t; m.material.needsUpdate = true; this.poke(); } });
+      this.tex(url, u.photo.rx, u.photo.ry, u.photo.cover, u.photo.w, u.photo.h).then(t => {
+        if (!t) return;
+        if (this.sharpMeshes.includes(m)) { m.material.map = t; m.material.needsUpdate = true; this.bigTex.add(t); this.poke(); }
+        else if (!this.bigTex.has(t)) this.dropTex(t);   // nel frattempo si è andati via
+      });
       this.sharpMeshes.push(m); u.prevMap = prev;
     });
   },
-  unsharp() { this.sharpMeshes.forEach(m => { if (m.userData.prevMap) { m.material.map = m.userData.prevMap; m.material.needsUpdate = true; } }); this.sharpMeshes = []; this.poke(); },
+  /* di nuovo le foto leggere; le grandi si buttano (memoria grafica: sul telefono è poca) */
+  unsharp() {
+    this.sharpMeshes.forEach(m => { if (m.userData.prevMap) { m.material.map = m.userData.prevMap; m.material.needsUpdate = true; } }); this.sharpMeshes = [];
+    this.bigTex.forEach(t => this.dropTex(t)); this.bigTex = new Set(); this.poke();
+  },
+  dropTex(t) { for (const k in this.texCache) if (this.texCache[k] === t) { delete this.texCache[k]; delete this.imgCache[k.split('|')[0]]; } t.dispose(); },
 };
 window.RoomGL = RoomGL;
 

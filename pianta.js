@@ -62,7 +62,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 
 const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
 const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
-const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', frame: '#3a3b3f', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
+const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', frame: '#3a3b3f', handle: '#c9ccd0', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
 const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights' };
 // viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
 const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
@@ -255,6 +255,15 @@ function plWall3D(w, i, J) {
     }
     full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top);
     if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low);
+  });
+  // porta d'ingresso (muri del perimetro): a vetri col telaio, a due ante se è larga, maniglioni in acciaio; le porte interne restano aperte
+  if (plInfo && plInfo.perim.has(w.id)) plDoorsOf(w).forEach(d => {
+    if (d.kind === 'win') return;
+    const a = Math.max(0, d.c - d.w / 2), dw = Math.min(g.L, d.c + d.w / 2) - a, dh = Math.min(plWH(w), d.h || 210), f = 6, two = dw > 110;
+    if (dw < 30) return;
+    const fr = (x, y, ww, hh, col, z) => [1, -1].map(s => plFace(ww, hh, col || PL_C.frame, plT3(a + x, -(y + hh), s * (z || 0.8)))).join('');
+    full += plFace(dw, dh, PL_C.glass, plT3(a, -dh, 0)) + fr(0, 0, f, dh) + fr(dw - f, 0, f, dh) + fr(0, dh - f, dw, f) + fr(0, 0, dw, 4) + (two ? fr(dw / 2 - f / 2, 0, f, dh) : '');
+    (two ? [dw / 2 - 16, dw / 2 + 13.5] : [dw - 18]).forEach(x => { full += fr(x, dh * 0.5 - 55, 2.5, 110, PL_C.handle, 4); });
   });
   const tf = `transform:translate3d(${w.x1}px,0px,${w.z1}px) ${rot}`;
   return `<div class="pwall" data-wall="pw${i}" style="${tf}">${full}</div><div class="pwall" data-wall="pl${i}" style="${tf};visibility:hidden">${low}</div>`;

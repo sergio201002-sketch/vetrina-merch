@@ -12,6 +12,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 #viewRoom.tour .mislines, #viewRoom.tour .mislbl, #viewRoom.tour .misdim, #viewRoom.tour .misfp { display: none !important; }
 #viewRoom.tour .room-3d { position: fixed; inset: 0; z-index: 1000; background: radial-gradient(ellipse at 50% 35%, #2a2c31 0%, #131416 75%); }
 #viewRoom.tour.tr-in .room-3d { background: linear-gradient(180deg, #e9e7e2 0%, #d9d6cf 100%); }
+#viewRoom.tour #room3d::after { content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none; background: radial-gradient(ellipse 80% 75% at 50% 46%, transparent 58%, rgba(0,0,0,.2) 100%); }
 #viewRoom.tour:not(.tr-in) .walkpad { display: none; }
 #viewRoom.tour .walkpad { bottom: 130px; }
 .tr-anc { position: absolute; left: 0; top: 0; width: 1px; height: 1px; }
@@ -195,7 +196,7 @@ function tourStart() {
 /* chiusura (Esc o ×): si torna alla pianta com'era */
 function tourEnd() {
   const p = TOUR.prev;
-  tourReset();
+  tourReset(); if (window.RoomGL) RoomGL.unsharp();
   document.getElementById('viewRoom').classList.remove('tour', 'tr-in');
   if (p) { cam.walk = p.walk; cam.yaw = p.yaw; cam.tilt = p.tilt; cam.zoom = p.zoom; roomSel = p.sel; }
   renderRoom();
@@ -278,9 +279,10 @@ function tourGo(i, o = {}) {
   const far = Math.hypot(to.x - from.x, to.z - from.z);
   TOUR.i = i; TOUR.mode = 'fly'; TOUR.wasIn = true; TOUR.list = false;
   document.getElementById('viewRoom').classList.add('tr-in');
-  tourUI();
+  tourUI(); if (window.RoomGL) RoomGL.unsharp();
   tourFly(to, inside ? Math.min(2400, 1100 + far * 0.8) : 2300, () => {
     TOUR.mode = 'in'; tourUI();
+    if (window.RoomGL && RoomGL.on) RoomGL.sharpItem(st.it.id);   // da vicino: le foto in definizione piena
     if (!o.auto) tourMsg('Trascina per guardarti intorno');
     if (o.after) o.after();
   }, inside ? { arc: Math.min(260, 60 + far * 0.18), dip: -14 } : {});
@@ -289,7 +291,7 @@ function tourUp() {
   tourStopAuto();
   TOUR.mode = 'fly'; TOUR.wasIn = false; TOUR.list = false;
   document.getElementById('viewRoom').classList.remove('tr-in');
-  tourUI();
+  tourUI(); if (window.RoomGL) RoomGL.unsharp();
   tourFly(tourOverPose(TOUR.ov), 1900, () => { TOUR.mode = 'over'; tourUI(); applyCam(); });
 }
 /* giro automatico: ogni tappa, uno sguardo intorno, poi la prossima; alla fine si torna su */
