@@ -5,7 +5,8 @@
    annulla), e sopra la stanza 3D con gli espositori del cliente e la camminata dentro il negozio.
    Dati in room.plan: { walls: [{ id, x1, z1, x2, z2, t, h }], cols: [{ id, x, z, w, d, round, h }],
      stairs: [{ id, x, z, w, l, n, h, rot }], doors: [{ id, wall, c, w, h, kind: 'door' | 'win', sill, flip }],
-     texts: [{ id, x, z, s, size }] }  (c = centro della porta, in cm dall'inizio del muro).
+     texts: [{ id, x, z, s, size }], lights: [{ id, k: 'spot' (x, z, tx, tz, ty: dove punta) | 'led' (x1, z1, x2, z2),
+     t: cal / neu / fre, p: potenza 0-2, a: fascio str / lar, h: altezza }] }  (c = centro della porta, in cm dall'inizio del muro).
    Stesse coordinate della stanza: x verso destra, z verso il basso della pianta, 1 = 1 cm. Dopo ogni modifica
    tutto si sposta perché la pianta parta da 0, 0, e room.w × room.d è l'ingombro (pavimento e vista 3D).
    ════════════════════════════════════════════════════════════ */
@@ -50,7 +51,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
 const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
 const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
-const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts' };
+const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights' };
 // viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
 const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
 let plV = null;               // vista della pianta: s = px per cm, ox / oy = dove sta lo 0, 0 sullo schermo
@@ -276,6 +277,12 @@ function planScene3D() {
   const bg = room.plan.bg;
   if (window.TOUR && TOUR.floorBg && bg && !bg.hide && IMG[bg.ik])
     h += `<div class="pwall" data-wall="pbg"><div class="pbgf" style="width:${(bg.iw * bg.s).toFixed(1)}px;height:${(bg.ih * bg.s).toFixed(1)}px;transform:translate3d(${bg.x}px,-0.8px,${bg.z}px) rotateX(90deg);background:url('${IMG[bg.ik]}') 0 0 / 100% 100% no-repeat"></div></div>`;
+  (room.plan.lights || []).forEach(l => {
+    const col = (AMB_TEMP[l.t] || AMB_TEMP.neu)[2], y = -Math.min(room.h - 1, l.h || room.h - 1);
+    if (l.k === 'led') { const L = Math.hypot(l.x2 - l.x1, l.z2 - l.z1), a = Math.atan2(-(l.z2 - l.z1), l.x2 - l.x1) * 180 / Math.PI;
+      h += `<div class="pwall" style="transform:translate3d(${l.x1}px,${y}px,${l.z1}px) rotateY(${a.toFixed(2)}deg)"><div class="bx plamp" style="width:${L.toFixed(1)}px;height:4px;background:${col};transform:translate3d(0px,0px,-2px) rotateX(90deg)"></div></div>`; }
+    else h += `<div class="pwall" style="transform:translate3d(${l.x}px,${y}px,${l.z}px)"><div class="bx plamp" style="width:12px;height:12px;border-radius:50%;background:${col};transform:translate3d(-6px,0px,-6px) rotateX(90deg)"></div></div>`;
+  });
   room.plan.walls.forEach((w, i) => { h += plWall3D(w, i, J); });
   room.plan.cols.forEach(c => { h += plCol3D(c); });
   room.plan.stairs.forEach(s => { h += plStair3D(s); });
@@ -493,6 +500,7 @@ function plNormalize() {
     P.walls.forEach(w => { w.x1 -= dx; w.x2 -= dx; w.z1 -= dz; w.z2 -= dz; });
     [P.cols, P.stairs, P.texts, room.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
     if (P.bg) { P.bg.x -= dx; P.bg.z -= dz; }
+    (P.lights || []).forEach(l => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (l[k] != null) l[k] -= dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (l[k] != null) l[k] -= dz; }); });
     if (cam.walk) { cam.walk.x -= dx; cam.walk.z -= dz; }
     const C = PLS.chain; if (C) { C.start.x -= dx; C.start.z -= dz; C.last.x -= dx; C.last.z -= dz; }
     if (PLS.meas) [PLS.meas.a, PLS.meas.b].forEach(p => { if (p) { p.x -= dx; p.z -= dz; } });
@@ -540,14 +548,18 @@ const PL_GLY = {
   win: '<path d="M1.5 6h13M1.5 10h13M1.5 6v4M14.5 6v4M1.5 8h13" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   text: '<path d="M3 3.5h10M8 3.5V14" fill="none" stroke="currentColor" stroke-width="1.8"/>',
   meas: '<path d="M1.5 8h13M1.5 4.5v7M14.5 4.5v7M5 6.5v3M8 6.5v3M11 6.5v3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  spot: '<circle cx="8" cy="6" r="3" fill="currentColor"/><path d="M5 10l-2 4M8 10v4.5M11 10l2 4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
+  led: '<rect x="1" y="6.5" width="14" height="3" rx="1.5" fill="currentColor"/><path d="M3 11.5v2M6 11.5v2M10 11.5v2M13 11.5v2" stroke="currentColor" stroke-width="1.2"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['spot', 'Faretto'], ['led', 'LED']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
   part: 'Parete (10 cm): clicca il primo punto, poi gli altri (anche sopra un muro, si attacca da sola)',
   col: 'Colonna: clicca dove metterla', stair: 'Scala: clicca dove metterla (poi misure e giro a sinistra)',
   door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
+  spot: 'Faretto: clicca dove metterlo (poi colore della luce, potenza, fascio, e se puntarlo su un box)',
+  led: 'Striscia LED: clicca dove comincia e dove finisce (sul soffitto)',
   bgscale: 'Metti in scala la piantina: clicca le due estremità di una misura che conosci (es. una quota scritta), poi scrivi quanti cm è',
   bgmove: 'Sposta la piantina: trascinala sotto i muri · Esc per finire',
 };
@@ -557,7 +569,7 @@ function planOpen() {
   if (fresh) { plUndo = []; plRedo = []; plRoomId = room.id; plLastWalk = null; Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1 }); }
   Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null }); PLS.ptrs.clear();
   plV = null; plStatic = null; plInfo = null;
-  ['walls', 'cols', 'stairs', 'doors', 'texts'].forEach(k => { room.plan[k] = room.plan[k] || []; });
+  ['walls', 'cols', 'stairs', 'doors', 'texts', 'lights'].forEach(k => { room.plan[k] = room.plan[k] || []; });
   room.items.forEach(it => { it.free = true; });
   v.classList.add('planroom'); v.classList.toggle('pl-big', ui.planLay === 1); v.classList.toggle('pl-3d', ui.planLay === 2);
 }
@@ -596,6 +608,34 @@ function plBgHTML() {
     <div class="btns"><button class="btn" onclick="plBgRetrace()" title="Toglie muri, porte e finestre disegnati (colonne, scale ed espositori restano) e prende il Muro">Togli i muri e ricalca</button>
       <button class="btn" onclick="plBgPick()">Cambia</button><button class="btn" onclick="plBgDel()"><svg class="ic"><use href="#i-trash"/></svg></button></div>`;
 }
+/* ── luci del negozio (room.plan.lights): faretti e strisce LED ── */
+function plAddLight(o) {
+  plPush(); const l = Object.assign({ id: uid(), t: 'neu', p: 1 }, o, o.k === 'spot' ? { a: 'lar' } : {});
+  room.plan.lights = room.plan.lights || []; room.plan.lights.push(l);
+  PLS.sel = { k: 'light', id: l.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+  if (room.plan.amb && room.plan.amb.off) toast('Le luci si vedono col 3D realistico: accendilo in "Luce e pavimento del 3D"');
+}
+/* la fine della striscia LED: dritta (orto) se manca poco, 5 cm */
+function plLedEnd(a, p) {
+  let x = plR5(p.x), z = plR5(p.z);
+  if (PLS.ortho !== PLS.shift) { if (Math.abs(x - a.x) > Math.abs(z - a.z)) z = a.z; else x = a.x; }
+  return { x, z };
+}
+function plNearItem(x, z) {
+  let best = null, bd = 450;
+  room.items.forEach(it => { if (isUpper(it)) return; const d = Math.hypot(it.x - x, it.z - z); if (d < bd) { bd = d; best = it; } });
+  return best;
+}
+/* un faretto davanti a ogni box ed espositore, puntato su di lui (quelli che ci sono già restano) */
+function plSpotsOnItems() {
+  const its = room.items.filter(it => !isUpper(it) && DISP[it.disp]); if (!its.length) { toast('Metti prima box o espositori nella pianta'); return; }
+  plPush(); room.plan.lights = room.plan.lights || [];
+  its.forEach(it => {
+    const r = (it.rot || 0) * Math.PI / 180, m = roomModels[it.id] || {}, d = (m.P || 100) / 2 + 110;
+    room.plan.lights.push({ id: uid(), k: 'spot', t: 'neu', p: 1, a: 'str', x: plR5(it.x + Math.sin(r) * d), z: plR5(it.z + Math.cos(r) * d), tx: it.x, tz: it.z, ty: ((m.H || 200) + elevY(it)) * 0.45 });
+  });
+  plCommit(); toast(`${its.length} faretti, uno per ogni box ed espositore: cliccali per cambiarli`);
+}
 /* ── luce e pavimento del 3D (realistico, luce3d.js): room.plan.amb = { l luce, f pavimento, w pareti, off } ── */
 function plAmbHTML() {
   const A = Object.assign({}, AMB_DEF, room.plan.amb || {}), off = !!A.off;
@@ -603,6 +643,9 @@ function plAmbHTML() {
   return `<h4>Luce e pavimento del 3D</h4>
     <div class="btns"><button class="btn ${!off ? 'dark' : ''}" onclick="plAmbSet('off', false)">Realistico</button><button class="btn ${off ? 'dark' : ''}" onclick="plAmbSet('off', true)" title="Il 3D di prima: più leggero, foto senza luci">Semplice</button></div>
     ${row('l', 'Luce', AMB_LIGHTS)}${row('f', 'Pavimento del negozio', AMB_FLOORS)}${row('w', 'Pareti', AMB_WALLS)}
+    <div class="s" style="margin:10px 0 4px">Luci del negozio${(room.plan.lights || []).length ? ` · ${room.plan.lights.length}` : ''}</div>
+    <div class="btns" style="margin:0"><button class="btn" onclick="plTool('spot')">+ Faretto</button><button class="btn" onclick="plTool('led')">+ Striscia LED</button>
+      <button class="btn" onclick="plSpotsOnItems()" title="Un faretto davanti a ogni box ed espositore, puntato su di lui">Faretti su ogni box</button></div>
     <div class="s" style="margin-top:8px">${ui.roomGL === false ? 'Accendi il 3D veloce (bottone 3D in alto) per vedere luci e materiali.' : 'Le vetrine e le finestre della pianta fanno entrare la luce; i prodotti lucidi e lappati riflettono, quelli opachi no.'}</div>`;
 }
 function plAmbSet(k, v) {
@@ -727,7 +770,7 @@ function plHintSync() {
   t.textContent = s; if (lb) lb.hidden = !PLS.chain;
 }
 function plTool(t) {
-  PLS.tool = t; PLS.chain = null; PLS.meas = null;
+  PLS.tool = t; PLS.chain = null; PLS.meas = null; PLS.led = null;
   if (window.innerWidth < 720 && t !== 'sel') toast(PL_HINT[t]);   // sul telefono la riga dei suggerimenti è nascosta
   if (t !== 'sel') { PLS.sel = null; if (roomSel) { plHintSync(); selectItem(null); return; } }
   plStatic = null; planDraw(); plHintSync(); plSideRefresh();
@@ -814,6 +857,16 @@ function plStaticSVG(W, H) {
     const sel = PLS.sel && PLS.sel.k === 'text' && PLS.sel.id === t.id;
     g += `<text x="${t.x}" y="${t.z}" font-size="${t.size || 30}" text-anchor="middle" dominant-baseline="central" fill="${sel ? '#c0102a' : '#77746b'}" font-weight="800" letter-spacing="1">${esc(t.s)}</text>`;
   });
+  // luci: faretti (pallino giallo, e dove puntano) e strisce LED
+  (P.lights || []).forEach(l => {
+    const sel = PLS.sel && PLS.sel.k === 'light' && PLS.sel.id === l.id, st = sel ? '#c0102a' : '#6b5400', col = (AMB_TEMP[l.t] || AMB_TEMP.neu)[2];
+    if (l.k === 'led') g += `<path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${st}" stroke-width="${(9 * px).toFixed(2)}" stroke-linecap="round"/><path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${col}" stroke-width="${(5 * px).toFixed(2)}" stroke-linecap="round"/>`;
+    else {
+      const r = Math.max(9, 7 * px);
+      if (l.tx != null) g += `<path d="M${l.x} ${l.z}L${l.tx} ${l.tz}" stroke="${st}" stroke-width="1.2" stroke-dasharray="4 3" ${plNS}/>`;
+      g += `<circle cx="${l.x}" cy="${l.z}" r="${(r * 1.9).toFixed(1)}" fill="${col}" opacity=".35"/><circle cx="${l.x}" cy="${l.z}" r="${r.toFixed(1)}" fill="${col}" stroke="${st}" stroke-width="${sel ? 2.5 : 1.5}" ${plNS}/>`;
+    }
+  });
   // quote: da muro a muro, fuori dal negozio per i muri esterni
   if (PLS.quote) P.walls.forEach(w => {
     const gg = plG(w), L = plIn(w, J); if (L < 15) return;
@@ -875,6 +928,7 @@ function plOverlaySVG() {
     const q = plSnap(PLS.cur, null, {}); g += mark(q, qcol(q));
   }
   if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
+  if (PLS.led && PLS.cur) { const a = PLS.led, b = plLedEnd(a, PLS.cur); g += `<path d="M${a.x} ${a.z}L${b.x} ${b.z}" stroke="#e0a800" stroke-width="${(6 * px).toFixed(2)}" stroke-linecap="round" opacity=".8"/>` + label((a.x + b.x) / 2, (a.z + b.z) / 2 - 14 * px, plFmt(Math.hypot(b.x - a.x, b.z - a.z)) + ' cm'); }
   if (PLS.meas) {
     const a = PLS.meas.a, b = PLS.meas.b || (PLS.cur && (PLS.meas.bg ? PLS.cur : plSnap(PLS.cur, a, { shift: PLS.shift, noSeg: true })));
     g += `<circle cx="${a.x}" cy="${a.z}" r="${3 * px}" fill="#1f6fd1"/>`;
@@ -1039,8 +1093,11 @@ function plDelete() {
   PLS.sel = null; plCommit();
 }
 function plDup() {
-  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text'].includes(s.k)) return;
-  plPush(); const x = Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 }); plList(s.k).push(x);
+  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text', 'light'].includes(s.k)) return;
+  plPush();
+  const x = s.k === 'light' ? Object.assign({}, el, el.k === 'led' ? { id: uid(), z1: el.z1 + 80, z2: el.z2 + 80 } : { id: uid(), x: el.x + 100, tx: el.tx != null ? el.tx + 100 : undefined })
+    : Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 });
+  plList(s.k).push(x);
   PLS.sel = { k: s.k, id: x.id }; plCommit();
 }
 function plSplit() {
@@ -1102,6 +1159,15 @@ function plSet(f, v) {
   } else if (s.k === 'text') {
     if (f === 's' && String(v).trim()) el.s = String(v).trim().slice(0, 40);
     if (f === 'size' && num && n >= 5) el.size = n;
+  } else if (s.k === 'light') {
+    if (f === 't' || f === 'a') el[f] = v;
+    if (f === 'p') el.p = +v;
+    if (f === 'h') { if (num && n >= 50) el.h = Math.min(room.h, n); else delete el.h; }
+    if (f === 'len' && num && n >= 20) { const L = Math.hypot(el.x2 - el.x1, el.z2 - el.z1) || 1; el.x2 = plR1(el.x1 + (el.x2 - el.x1) / L * n); el.z2 = plR1(el.z1 + (el.z2 - el.z1) / L * n); }
+    if (f === 'aim') {
+      if (v === 'down') { delete el.tx; delete el.tz; delete el.ty; }
+      else { const it = plNearItem(el.x, el.z); if (it) { const m = roomModels[it.id] || {}; el.tx = it.x; el.tz = it.z; el.ty = ((m.H || 200) + elevY(it)) * 0.45; } else toast('Nessun box o espositore vicino'); }
+    }
   }
   plCommit();
 }
@@ -1155,6 +1221,15 @@ function plSideRefresh() {
       <div class="s">Alzata ${plFmt((el.h || room.h) / n)} cm · pedata ${plFmt(el.l / n)} cm. La freccia indica dove sale.</div>
       <div class="btns"><button class="btn" onclick="plSet('rot+', -90)">⟲ 90°</button><button class="btn" onclick="plSet('rot+', 90)">⟳ 90°</button><button class="btn" onclick="plSet('rot+', 180)">Gira 180°</button></div>
       ${inp('Rotazione', 'rot', el.rot || 0, '°', 5)}${tail(true)}`;
+  } else if (s.k === 'light') {
+    const led = el.k === 'led', seg = (f, opts, cur) => `<div class="btns">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'dark' : ''}" onclick="plSet('${f}', '${v}')">${l}</button>`).join('')}</div>`;
+    h = `<h4>${led ? 'Striscia LED' : 'Faretto'} selezionat${led ? 'a' : 'o'}</h4>
+      <div class="s">Colore della luce</div>${seg('t', Object.entries(AMB_TEMP).map(([v, o]) => [v, o[0]]), el.t || 'neu')}
+      <div class="s">Potenza</div>${seg('p', AMB_POW.map((l, i) => [String(i), l]), String(el.p != null ? el.p : 1))}
+      ${led ? inp('Lunghezza', 'len', Math.hypot(el.x2 - el.x1, el.z2 - el.z1)) : `<div class="s">Fascio</div>${seg('a', [['str', 'Stretto'], ['lar', 'Largo']], el.a || 'lar')}
+        <div class="s">Puntato</div><div class="btns"><button class="btn ${el.tx == null ? 'dark' : ''}" onclick="plSet('aim', 'down')">In giù</button><button class="btn ${el.tx != null ? 'dark' : ''}" onclick="plSet('aim', 'item')">Sul box o espositore più vicino</button></div>`}
+      ${inp('Altezza da terra', 'h', el.h || room.h)}
+      <div class="s">Si vede col 3D realistico (Luce e pavimento del 3D).</div>${tail(true)}`;
   } else if (s.k === 'text') {
     h = `<h4>Scritta selezionata</h4>
       <div class="row"><input type="text" value="${esc(el.s)}" onchange="plSet('s', this.value)"></div>${inp('Grandezza', 'size', el.size || 30)}${tail(true)}`;
@@ -1172,6 +1247,9 @@ function plZoomAt(mx, my, f) {
 function plHit(p) {
   const tol = 8 / plV.s, P = room.plan;
   if (cam.walk && Math.hypot(p.x - cam.walk.x, p.z - cam.walk.z) < tol * 2) return { k: 'walker' };
+  for (const l of P.lights || []) {
+    if (l.k === 'led' ? plSeg(p.x, p.z, l.x1, l.z1, l.x2, l.z2).d < tol * 1.2 : Math.hypot(p.x - l.x, p.z - l.z) < Math.max(10, 9 / plV.s) + tol) return { k: 'light', id: l.id };
+  }
   for (const w of P.walls) { if (Math.hypot(p.x - w.x1, p.z - w.z1) < tol) return { k: 'node', x: w.x1, z: w.z1 }; if (Math.hypot(p.x - w.x2, p.z - w.z2) < tol) return { k: 'node', x: w.x2, z: w.z2 }; }
   for (const d of P.doors) { const w = plW(d.wall); if (!w) continue; const g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); if (s.d < w.t / 2 + tol && Math.abs(s.t * g.L - d.c) < d.w / 2) return { k: 'door', id: d.id }; }
   for (const it of room.items.slice().sort((a, b) => elevY(b) - elevY(a))) { const m = roomModels[it.id]; if (!m) continue; const l = plLocal(it, p.x, p.z); if (Math.abs(l.x) <= m.L / 2 + 2 && Math.abs(l.z) <= m.P / 2 + 2) return { k: 'item', id: it.id }; }
@@ -1204,7 +1282,7 @@ function plDragStart(D) {
     const w = plW(h.id); PLS.sel = { k: 'wall', id: w.id }; D.w = w;
     D.ends = [...plEndsAt(w.x1, w.z1), ...plEndsAt(w.x2, w.z2)].map(E => ({ o: E.o, e: E.e, x: E.e === 'a' ? E.o.x1 : E.o.x2, z: E.e === 'a' ? E.o.z1 : E.o.z2 }));
   } else if (h.k === 'door') { PLS.sel = { k: 'door', id: h.id }; D.d = plEl('door', h.id); }
-  else { const el = plEl(h.k, h.id); PLS.sel = { k: h.k, id: h.id }; D.el = el; D.o = { x: el.x, z: el.z }; }
+  else { const el = plEl(h.k, h.id); PLS.sel = { k: h.k, id: h.id }; D.el = el; D.o = Object.assign({}, el); }
   if (roomSel) { roomSel = null; renderRoomSide(); }
   plSideRefresh();
 }
@@ -1227,6 +1305,10 @@ function plDragMove(D, p, e) {
       D.ends.forEach(E => plSetEnd(E.o, E.e, plR1(E.x + mx), plR1(E.z + mz))); plDoorFix(D.abs); break;
     }
     case 'door': { const w = plW(D.d.wall), g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); D.d.c = Math.max(D.d.w / 2, Math.min(g.L - D.d.w / 2, plR5(s.t * g.L))); break; }
+    case 'light': { const L = D.el, o = D.o;
+      if (L.k === 'led') { L.x1 = plR5(o.x1 + dx); L.z1 = plR5(o.z1 + dz); L.x2 = L.x1 + (o.x2 - o.x1); L.z2 = L.z1 + (o.z2 - o.z1); }
+      else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); }
+      break; }
     default: D.el.x = plR5(D.o.x + dx); D.el.z = plR5(D.o.z + dz);
   }
   plStatic = null; planDraw();
@@ -1263,6 +1345,11 @@ function plClick(p, hit, e) {
       planDraw(true); plHintSync(); return;
     }
     case 'bgscale': plBgScaleClick(p); return;
+    case 'spot': plAddLight({ k: 'spot', x: plR5(p.x), z: plR5(p.z) }); return;
+    case 'led':
+      if (!PLS.led) { PLS.led = { x: plR5(p.x), z: plR5(p.z) }; planDraw(true); return; }
+      { const a = PLS.led, b = plLedEnd(a, p); PLS.led = null; if (Math.hypot(b.x - a.x, b.z - a.z) >= 20) plAddLight({ k: 'led', x1: a.x, z1: a.z, x2: b.x, z2: b.z }); else planDraw(true); }
+      return;
   }
 }
 function planBind(svg) {
@@ -1336,7 +1423,7 @@ window.addEventListener('keydown', e => {
   if (ctrl && k === 'z') { if (e.shiftKey) plRedoGo(); else plUndoGo(); stop(); return; }
   if (ctrl && k === 'y') { plRedoGo(); stop(); return; }
   if (e.key === 'Escape') {
-    if (PLS.chain) plEndChain(); else if (PLS.meas) { PLS.meas = null; planDraw(true); plHintSync(); }
+    if (PLS.chain) plEndChain(); else if (PLS.led) { PLS.led = null; planDraw(true); } else if (PLS.meas) { PLS.meas = null; planDraw(true); plHintSync(); }
     else if (PLS.tool !== 'sel') plTool('sel'); else if (PLS.sel) { PLS.sel = null; plStatic = null; planDraw(); plSideRefresh(); }
     else return;
     stop(); return;

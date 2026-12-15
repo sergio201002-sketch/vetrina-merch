@@ -110,8 +110,9 @@ const RoomGL = {
       const face = url0 && !floor && !/retro_/.test(url0);
       // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono); nella pianta realistica
       // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
-      const fin = face && real ? ctFinish(this.sampleOf(el)) : null;
-      const mat = fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
+      const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp');
+      const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
+        : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
         : new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0, side: T.DoubleSide, envMapIntensity: 0.3 });
       let photo = null, metal = false, uvMap = null;
       const plaster = real && el.classList.contains('pwf') && RGL_PLASTER.has(cs.backgroundColor);
@@ -124,6 +125,8 @@ const RoomGL = {
         Object.assign(mat, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.9, 0.9), roughness: 0.92, envMapIntensity: Wt.env });
         if (cs.backgroundColor === RGL_JAMB) mat.color = new T.Color(0.92, 0.92, 0.92);
         uvMap = (u, v) => [u * w / Wt.rep, (1 - v) * h / Wt.rep];
+      } else if (lampEl) {
+        // (il colore è già quello della luce)
       } else if (floor) {
         if (!this.floorTex) { this.floorTex = new T.CanvasTexture(floorTileCanvas()); this.floorTex.encoding = T.sRGBEncoding; this.floorTex.wrapS = this.floorTex.wrapT = T.RepeatWrapping; this.floorTex.anisotropy = 8; }
         const ft = this.floorTex.clone(); ft.needsUpdate = true; ft.repeat.set(w / 60, h / 60); mat.map = ft; mat.roughness = 0.35; mat.color = new T.Color(0xdedcd8);
@@ -253,6 +256,7 @@ const RoomGL = {
       const r = (it.rot || 0) * Math.PI / 180, m = roomModels[it.id] || {}, H = (m.H || 200) + elevY(it);
       b.focus.push({ x: it.x, y: H * 0.45, z: it.z, px: it.x + Math.sin(r) * 170, pz: it.z + Math.cos(r) * 170 });
     });
+    b.user = P.lights || [];
     const res = ambLights(T, A.l, b);
     this.lights = res.items; this.lightR = res.R;
     res.items.forEach(o => { this.scene.add(o.l); if (o.l.target) this.scene.add(o.l.target); });
@@ -273,6 +277,10 @@ const RoomGL = {
       if (l.isHemisphereLight) { l.position.set(0, -1, 0).transformDirection(M); return; }
       if (o.p) l.position.copy(at(o.p));
       if (o.t) { if (l.target) { l.target.position.copy(at(o.t)); l.target.updateMatrixWorld(); } else l.lookAt(at(o.t)); }
+      if (o.u && l.isRectAreaLight) {                    // striscia LED: il lato lungo lungo la striscia
+        const P0 = l.position, Z = P0.clone().sub(at(o.t)).normalize(), X = at(o.p.clone().add(o.u)).sub(P0);
+        X.sub(Z.clone().multiplyScalar(X.dot(Z))).normalize(); l.quaternion.setFromRotationMatrix(new T.Matrix4().makeBasis(X, Z.clone().cross(X), Z));
+      }
       if (l.isRectAreaLight) { l.width = o.w * s; l.height = o.h * s; }
       if (l.castShadow) {
         const c = l.shadow.camera;

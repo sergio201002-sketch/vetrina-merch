@@ -158,45 +158,60 @@ function ambAreaLib() {
     document.head.appendChild(s);
   }).then(ok => { window.AMB_AREA_OK = ok; return ok; }));
 }
-/* luci della scena. b = { x0, x1, z0, z1, fy (pavimento), top (soffitto), wins: [{ x, y, z, nx, nz, w, h }], focus: [{ x, y, z, px, pz }] }
-   Dà { exp, items: [{ l, p, t, w, h }], shadow }: p / t dove sta la luce e dove guarda (chi la usa la mette lì) */
+/* luci messe nel negozio (room.plan.lights): colore della luce e potenza */
+const AMB_TEMP = { cal: ['Calda 3000K', 0xffc98f, '#ffd7a8'], neu: ['Naturale 4000K', 0xfff0dc, '#fff4e4'], fre: ['Fredda 5000K', 0xe8f0ff, '#eef3ff'] };
+const AMB_POW = ['Bassa', 'Media', 'Alta'];
+/* luci della scena. b = { x0, x1, z0, z1, fy (pavimento), top (soffitto), wins: [{ x, y, z, nx, nz, w, h }], focus: [{ x, y, z, px, pz }],
+     user: luci messe nella pianta (al posto dei pannelli e dei faretti automatici), amb: quanta luce diffusa (1 = stanza intera) }
+   Dà { exp, items: [{ l, p, t, w, h, u }], shadow }: p / t dove sta la luce e dove guarda, u la direzione della striscia LED */
 function ambLights(T3, key, b) {
   const V = (x, y, z) => new T3.Vector3(x, y, z), out = [], cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2;
   const W = b.x1 - b.x0, D = b.z1 - b.z0, H = b.top - b.fy, R = Math.hypot(W, D, H) / 2, area = !!window.AMB_AREA_OK;
-  const add = (l, p, t, w, h) => { out.push({ l, p, t, w, h }); return l; };
+  const add = (l, p, t, w, h, u) => { out.push({ l, p, t, w, h, u }); return l; };
   // pannello: luce rettangolare morbida (senza i suoi dati, un faretto largo al suo posto)
-  const rect = (col, I, w, h, p, t) => area ? add(new T3.RectAreaLight(col, I, w, h), p, t, w, h) : add(new T3.SpotLight(col, I * Math.min(1.2, w * h / 25000), 0, 1.2, 1, 1), p, t);
+  const rect = (col, I, w, h, p, t, u) => area ? add(new T3.RectAreaLight(col, I, w, h), p, t, w, h, u) : add(new T3.SpotLight(col, I * Math.min(1.2, w * h / 25000), 0, 1.2, 1, 1), p, t);
+  const user = (b.user || []).length > 0, A = b.amb != null ? b.amb : 1;
   let exp = 1, shadow = null;
   if (key === 'uff') {
-    // pannelli LED a soffitto, luce uniforme e fredda; poca luce diretta per le ombre
-    add(new T3.HemisphereLight(0xf2f5ff, 0x9a978f, 0.14));
+    // pannelli LED a soffitto, luce uniforme e fredda; la luce diffusa della stanza; poca luce diretta per le ombre
+    add(new T3.HemisphereLight(0xf2f5ff, 0x9a978f, 0.55 * A));
     const nx = Math.max(1, Math.min(3, Math.round(W / 320))), nz = Math.max(1, Math.min(2, Math.round(D / 320)));
     const pw = Math.min(180, W / nx * 0.5), pd = Math.min(180, D / nz * 0.5);
-    for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    if (!user) for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
       const x = b.x0 + W * (i + 0.5) / nx, z = b.z0 + D * (j + 0.5) / nz;
-      rect(0xf3f6ff, 6, pw, pd, V(x, b.top - 1, z), V(x, b.fy, z));
+      rect(0xf3f6ff, 3.5, pw, pd, V(x, b.top - 1, z), V(x, b.fy, z));
     }
-    shadow = add(new T3.DirectionalLight(0xf4f7ff, 0.45), V(cx - R * 0.3, b.top + R * 2, cz + R * 0.9), V(cx, b.fy, cz));
-    exp = 0.85;
+    shadow = add(new T3.DirectionalLight(0xf4f7ff, 0.35), V(cx - R * 0.3, b.top + R * 2, cz + R * 0.9), V(cx, b.fy, cz));
+    exp = 0.9;
   } else if (key === 'cal') {
     // sera: faretti caldi sui prodotti, una luce calda diffusa dal soffitto, poco intorno
-    add(new T3.HemisphereLight(0xffe0c0, 0x3a2e25, 0.06));
-    rect(0xffcf98, 1.4, Math.min(400, W * 0.6), Math.min(400, D * 0.6), V(cx, b.top - 1, cz), V(cx, b.fy, cz));
-    const fs = (b.focus && b.focus.length ? b.focus : [{ x: cx, y: b.fy + H * 0.4, z: cz }]).slice(0, 5);
-    fs.forEach((f, i) => {
-      const s = add(new T3.SpotLight(0xffc48a, 1.35, 0, 0.42, 0.75, 1), V(f.px != null ? f.px : f.x, b.top - 4, f.pz != null ? f.pz : f.z + 150), V(f.x, f.y, f.z));
+    add(new T3.HemisphereLight(0xffe0c0, 0x3a2e25, 0.2 * A));
+    rect(0xffcf98, 0.9, Math.min(400, W * 0.6), Math.min(400, D * 0.6), V(cx, b.top - 1, cz), V(cx, b.fy, cz));
+    if (!user) (b.focus && b.focus.length ? b.focus : [{ x: cx, y: b.fy + H * 0.4, z: cz }]).slice(0, 5).forEach((f, i) => {
+      const s = add(new T3.SpotLight(0xffc48a, 1.3, 0, 0.42, 0.75, 1), V(f.px != null ? f.px : f.x, b.top - 4, f.pz != null ? f.pz : f.z + 150), V(f.x, f.y, f.z));
       if (!i) shadow = s;
     });
-    exp = 0.95;
+    exp = 1;
   } else {
-    // giorno: le finestre sono pannelli di luce, il cielo dà la luce diffusa, il sole entra morbido dal davanti
-    add(new T3.HemisphereLight(0xdfe8ff, 0x8a8172, 0.15));
+    // giorno: luce diffusa della stanza, le finestre (pannelli di luce, non troppo forti: niente chiazze), il sole morbido dal davanti
+    add(new T3.HemisphereLight(0xe6edff, 0x9a9184, 0.62 * A));
     (b.wins || []).slice().sort((a, c) => c.w * c.h - a.w * a.h).slice(0, 4)
-      .forEach(o => rect(0xf3f7ff, 5.5, o.w, o.h, V(o.x, o.y, o.z), V(o.x + o.nx * 100, o.y - 25, o.z + o.nz * 100)));
-    if (!(b.wins || []).length) rect(0xf3f7ff, 3, Math.min(300, W * 0.6), Math.min(300, D * 0.6), V(cx, b.top - 1, cz), V(cx, b.fy, cz));
-    shadow = add(new T3.DirectionalLight(0xfff1de, 0.6), V(cx - R * 0.8, b.top + R * 1.6, b.z1 + R * 1.4), V(cx, b.fy, cz));
-    exp = 0.85;
+      .forEach(o => rect(0xf3f7ff, 2.2, o.w, o.h, V(o.x, o.y, o.z), V(o.x + o.nx * 100, o.y - 25, o.z + o.nz * 100)));
+    if (!(b.wins || []).length && !user) rect(0xf3f7ff, 2, Math.min(300, W * 0.6), Math.min(300, D * 0.6), V(cx, b.top - 1, cz), V(cx, b.fy, cz));
+    shadow = add(new T3.DirectionalLight(0xfff1de, 0.45), V(cx - R * 0.8, b.top + R * 1.6, b.z1 + R * 1.4), V(cx, b.fy, cz));
+    exp = 0.9;
   }
+  // luci messe nel negozio: faretti (in giù o puntati su un prodotto) e strisce LED a soffitto
+  (b.user || []).slice(0, 24).forEach(o => {
+    const col = (AMB_TEMP[o.t] || AMB_TEMP.neu)[1], pw = o.p != null ? o.p : 1, h = Math.min(b.top - 2, o.h || b.top - 2);
+    if (o.k === 'led') {
+      const dx = o.x2 - o.x1, dz = o.z2 - o.z1, L = Math.hypot(dx, dz) || 1, u = V(dx / L, 0, dz / L), m = V((o.x1 + o.x2) / 2, h, (o.z1 + o.z2) / 2);
+      rect(col, [40, 70, 110][pw], L, 4, m, m.clone().setY(b.fy), u);
+    } else {
+      const tg = o.tx != null ? V(o.tx, o.ty != null ? o.ty : b.fy, o.tz) : V(o.x, b.fy, o.z);
+      add(new T3.SpotLight(col, [0.9, 1.5, 2.3][pw], 0, o.a === 'str' ? 0.32 : 0.62, 0.7, 1), V(o.x, h, o.z), tg);
+    }
+  });
   return { exp, items: out, shadow, R };
 }
 /* riflessi, come nelle foto di prodotto: una stanza scura con pochi pannelli di luce netti (finestre, pannelli a soffitto,

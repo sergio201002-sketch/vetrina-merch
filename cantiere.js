@@ -436,7 +436,7 @@ function ctLights() {
   const focus = [{ x: ctr.x, y: g.H * 0.45, z: 4, px: ctr.x, pz: g.zf + 150 }];
   if (g.wl) focus.push({ x: 4, y: g.H * 0.5, z: g.P * 0.5, px: g.x1 - 30, pz: g.zf + 90 });
   if (g.wr) focus.push({ x: g.L - 4, y: g.H * 0.5, z: g.P * 0.5, px: g.x0 + 30, pz: g.zf + 90 });
-  const res = ambLights(T3, a.l, { x0: g.x0 - 160, x1: g.x1 + 160, z0: room.bz, z1: g.zf + 220, fy: room.fy, top: room.fy + 330, wins: [CT.win], focus });
+  const res = ambLights(T3, a.l, { x0: g.x0 - 160, x1: g.x1 + 160, z0: room.bz, z1: g.zf + 220, fy: room.fy, top: room.fy + 330, wins: [CT.win], focus, amb: 0.5 });
   res.items.forEach(({ l, p, t }) => {
     if (p) l.position.copy(p);
     G.add(l);
