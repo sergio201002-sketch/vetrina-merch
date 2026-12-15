@@ -530,7 +530,7 @@ function bindOrbit(el) {
     // clic senza trascinare: l'espositore sotto il puntatore (la cattura del puntatore nasconde il vero bersaglio)
     if (st && !orbitMoved && !(e.target.closest && e.target.closest('.camctl'))) {
       const hit = (window.RoomGL && RoomGL.on && RoomGL.hit(e.clientX, e.clientY)) || document.elementFromPoint(e.clientX, e.clientY), ri = hit && hit.closest('.ritem');
-      if (window.TOUR && TOUR.on) tourClick(ri && ri.dataset.id);
+      if (window.TOUR && TOUR.on) tourClick(ri && ri.dataset.id, hit);
       else if (ri && roomMode === 'show') {
         const se = hit.closest('[data-slot]') || hit.closest('[data-t]'), ho = hit.closest('.holder');
         const slot = se ? +(se.dataset.slot != null ? se.dataset.slot : se.dataset.t) : ho ? +ho.dataset.h : null;

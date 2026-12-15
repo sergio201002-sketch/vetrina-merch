@@ -65,6 +65,13 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .tr-li i { width: 30px; height: 30px; border-radius: 7px; background: #3a3b40 center / cover no-repeat; flex: none; }
 .tr-li span { font-size: 13px; font-weight: 700; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tr-li small { font-size: 11px; opacity: .6; white-space: nowrap; }
+.tr-btn:disabled { opacity: .35; cursor: default; }
+.tr-swrow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,.12); }
+.tr-swrow .tr-seg { background: rgba(255,255,255,.08); }
+.tr-swnav { display: flex; align-items: center; gap: 8px; font-size: 12px; white-space: nowrap; }
+.tr-swnav b { font-size: 15px; }
+.tr-swinfo { display: flex; gap: 4px 12px; justify-content: space-between; flex-wrap: wrap; margin-top: 9px; font-size: 12.5px; }
+.tr-swinfo span { opacity: .65; }
 .tr-comp[hidden] { display: none; }
 .tr-comp { position: absolute; left: 16px; top: 74px; display: flex; gap: 10px; align-items: center; border-radius: 30px; padding: 6px 14px 6px 6px; }
 .tr-comp svg { width: 42px; height: 42px; flex: none; }
@@ -85,12 +92,15 @@ document.head.insertAdjacentHTML('beforeend', `<style>
   .tr-btns { width: 100%; }
   .tr-btns .tr-btn { flex: 1; }
   .tr-comp { top: 108px; left: 10px; }
+  .tr-swrow { gap: 6px; margin-top: 10px; padding-top: 10px; }
+  .tr-swnav { flex: 1 1 100%; justify-content: center; }
+  .tr-swrow .tr-seg { order: 0; flex: 1 1 auto; justify-content: center; }
   #viewRoom.tour .walkpad { bottom: 150px; right: 8px; grid-template-columns: repeat(3, 40px); grid-auto-rows: 40px; opacity: .85; }
 }
 </style>`);
 
 const TOUR_BG = 0x16171a;    // fondo del 3D veloce durante il tour
-const TOUR = { on: false, mode: 'over', i: 0, stops: [], ov: null, anim: 0, auto: 0, building: 0, floorBg: false, prev: null, list: false, msgT: 0 };
+const TOUR = { on: false, mode: 'over', i: 0, stops: [], ov: null, anim: 0, auto: 0, building: 0, floorBg: false, prev: null, list: false, msgT: 0, sw: null, swTok: 0 };
 window.TOUR = TOUR;
 const trPad = i => String(i + 1).padStart(2, '0');
 
@@ -108,7 +118,7 @@ function tourStops() {
     const k = c && c.slots ? c.slots.find(x => x && SAMPLE[x]) : null, s = k && SAMPLE[k];
     let sub;
     if (box) { const was = LITE3D; let b; LITE3D = true; try { b = boxOf(c); } finally { LITE3D = was; } sub = `Box in posa · ${b.L} × ${b.P} cm · ${filledOf(c)} superfici`; }
-    else sub = (c && c.name !== d.name ? d.name + ' · ' : '') + (c ? filledOf(c) + ' campioni' : 'vuoto');
+    else sub = (c && c.name !== d.name ? d.name + ' · ' : '') + (c ? filledOf(c) + ' campioni' : 'vuoto') + (d.mode === 'swing' && d.geo && d.geo.ext ? ` · aperto ${plFmt(d.geo.ext)} cm` : '');
     // altezza: anche i mobili impilati sopra
     const top = Math.max(...[it, ...stackedAbove(it)].map(o => elevY(o) + ((roomModels[o.id] || roomModel(o)).H || 100)));
     return { it, box, m, top, name: c ? c.name : d.name, sub, sw: s ? swatchStyle(s) : '' };
@@ -196,7 +206,7 @@ function tourStart() {
 /* chiusura (Esc o ×): si torna alla pianta com'era */
 function tourEnd() {
   const p = TOUR.prev;
-  tourReset(); if (window.RoomGL) RoomGL.unsharp();
+  tourReset(); TOUR.sw = null; if (window.RoomGL) RoomGL.unsharp();
   document.getElementById('viewRoom').classList.remove('tour', 'tr-in');
   if (p) { cam.walk = p.walk; cam.yaw = p.yaw; cam.tilt = p.tilt; cam.zoom = p.zoom; roomSel = p.sel; }
   renderRoom();
@@ -216,7 +226,7 @@ function tourBuild() {
   tourStopAuto(); clearTimeout(TOUR.building);
   const bg = room.plan.bg;
   TOUR.floorBg = !!(bg && !bg.hide && IMG[bg.ik]);
-  TOUR.mode = 'build'; document.getElementById('viewRoom').classList.remove('tr-in');
+  TOUR.mode = 'build'; TOUR.sw = null; ++TOUR.swTok; document.getElementById('viewRoom').classList.remove('tr-in');
   TOUR.stops = tourStops(); tourUI();               // prima la scheda: serve per sapere quanto schermo resta al negozio
   if (!TOUR.built) {
     // la prima volta: il verso in cui il negozio viene più grande (sul telefono in verticale il lato lungo va in verticale),
@@ -274,6 +284,7 @@ function tourSkip() {
 function tourGo(i, o = {}) {
   if (!TOUR.stops.length || TOUR.mode === 'build') return;
   if (!o.auto) tourStopAuto();
+  tourSwShut();
   i = (i + TOUR.stops.length) % TOUR.stops.length;
   const st = TOUR.stops[i], to = tourStopPose(st), from = cam.walk || to, inside = TOUR.mode === 'in' || (TOUR.mode === 'fly' && TOUR.wasIn);
   const far = Math.hypot(to.x - from.x, to.z - from.z);
@@ -288,7 +299,7 @@ function tourGo(i, o = {}) {
   }, inside ? { arc: Math.min(260, 60 + far * 0.18), dip: -14 } : {});
 }
 function tourUp() {
-  tourStopAuto();
+  tourStopAuto(); tourSwShut();
   TOUR.mode = 'fly'; TOUR.wasIn = false; TOUR.list = false;
   document.getElementById('viewRoom').classList.remove('tr-in');
   tourUI(); if (window.RoomGL) RoomGL.unsharp();
@@ -336,17 +347,25 @@ function tourWheel(e) {
   cam.walk = tourOverPose(TOUR.ov); applyCam();
   return true;
 }
-function tourClick(id) {
+function tourClick(id, hit) {
   if (TOUR.mode === 'build') { tourSkip(); return; }
   if (!id || TOUR.mode === 'fly') return;
   // un mobile impilato: la tappa è quello sotto
   const i = TOUR.stops.findIndex(s => s.it.id === id || stackedAbove(s.it).some(o => o.id === id));
+  // davanti a un girevole: clic su un carrello = esce quello, col lato che hai toccato
+  if (TOUR.mode === 'in' && i === TOUR.i && tourSwOk(TOUR.stops[i]) && hit && hit.closest) {
+    const st = TOUR.stops[i], L = tourSwGeo(st.it).g.L, s = tourSwOf(st), se = hit.closest('[data-slot]'), ho = hit.closest('.holder');
+    let h = null, side = s.side;
+    if (se) { const k = +se.dataset.slot; h = k % L; side = k >= L ? 'B' : 'A'; } else if (ho) h = +ho.dataset.h;
+    if (h != null && !(s.pose !== 'in' && s.h === h && s.side === side)) tourSwTo({ h, pose: s.pose === 'in' ? 'out' : s.pose, side });
+    return;
+  }
   if (i >= 0 && !(TOUR.mode === 'in' && i === TOUR.i)) tourGo(i);
 }
 function tourKey(e) {
   if (document.getElementById('cantiere')) return false;   // costruzione del box aperta: i tasti sono suoi (cantiere.js)
   const k = e.key, m = TOUR.mode;
-  if (k === 'Escape') { if (TOUR.list) { TOUR.list = false; tourUI(); } else if (m === 'in' || m === 'fly') tourUp(); else tourEnd(); return true; }
+  if (k === 'Escape') { if (TOUR.list) { TOUR.list = false; tourUI(); } else if (m === 'in' && TOUR.sw && TOUR.sw.pose !== 'in') tourSwSet('in'); else if (m === 'in' || m === 'fly') tourUp(); else tourEnd(); return true; }
   if (m === 'build') { if (k === ' ' || k === 'Enter') { tourSkip(); return true; } return false; }
   if (m === 'over') {
     if (k === 'ArrowRight' || k === 'ArrowLeft') { TOUR.i = (TOUR.i + (k === 'ArrowRight' ? 1 : -1) + TOUR.stops.length) % Math.max(1, TOUR.stops.length); tourUI(); return true; }
@@ -405,10 +424,116 @@ function tourCard() {
   const what = inside ? (st.box ? 'Dentro il box' : 'Davanti all\'espositore') : (st.box ? 'Box in posa' : 'Espositore');
   // box: anche la costruzione (colla, piastrelle, fughe), da solo e staccato da terra
   const build = st.box ? `<button class="tr-btn" onclick="tourStopAuto(); cantiere('${st.it.comp}', room.plan && room.plan.amb)" title="Il box da solo, col pavimento tagliato: colla stesa con la spatola e piastrelle posate una per una">Costruisci</button>` : '';
-  const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button>${build}<button class="tr-btn w" onclick="tourUp()">Torna su</button>`
+  // girevole: "Apri" fa uscire un carrello; aperto, sotto ci sono carrello, posizione e lato
+  const swOk = inside && tourSwOk(st), sw = swOk && tourSwOf(st), swOpen = !!sw && sw.pose !== 'in';
+  const open = swOk && !swOpen ? `<button class="tr-btn" onclick="tourSwSet('out')" title="Un carrello esce verso di te, come nelle schede del catalogo (ingombro aperto)">Apri</button>` : '';
+  const btns = inside ? `<button class="tr-btn sq" onclick="tourGo(TOUR.i - 1)" title="Precedente">‹</button><button class="tr-btn sq" onclick="tourGo(TOUR.i + 1)" title="Prossimo">›</button>${build}${open}<button class="tr-btn w" onclick="tourUp()">Torna su</button>`
     : `${build}<button class="tr-btn w" onclick="tourGo(TOUR.i)">Entra</button>`;
   c.innerHTML = `${inside ? '' : head}${list}<div class="tr-row"><div class="tr-num">${trPad(TOUR.i)}</div><i class="tr-sw" style="${st.sw}"></i>
-    <div class="tr-txt"><small>${what} · ${TOUR.i + 1} di ${S.length}</small><b>${esc(st.name)}</b><span>${esc(st.sub)}</span></div><div class="tr-btns">${btns}</div></div>`;
+    <div class="tr-txt"><small>${what} · ${TOUR.i + 1} di ${S.length}</small><b>${esc(st.name)}</b><span>${esc(st.sub)}</span></div><div class="tr-btns">${btns}</div></div>${swOpen ? tourSwHTML(st, sw) : ''}`;
+}
+/* ── girevoli: nella tappa si apre un carrello. Esce verso di te come nelle schede del catalogo (ingombro aperto = d.geo.ext),
+   si gira a tavolo (lato A o B sopra), ‹ › per gli altri carrelli. La telecamera va di fianco alla piastrella aperta
+   (davanti e dall'alto per il tavolo); chiudendo torna davanti all'espositore ── */
+const tourSwOk = st => !!st && !st.box && !!DISP[st.it.disp] && DISP[st.it.disp].mode === 'swing' && !!comps[st.it.comp];
+const tourSwOf = st => TOUR.sw && st && TOUR.sw.id === st.it.id ? TOUR.sw : { id: st ? st.it.id : null, h: 0, pose: 'in', side: 'A' };
+function tourSwGeo(it) { const d = DISP[it.disp], c = comps[it.comp]; return { d, c, g: swingDims(d, c, 1) }; }
+/* da coordinate dell'espositore (x a destra guardandolo di fronte, z verso chi lo guarda) a quelle del negozio */
+function tourLoc(it, lx, lz) { const r = (it.rot || 0) * Math.PI / 180; return { x: it.x + lx * Math.cos(r) + lz * Math.sin(r), z: it.z - lx * Math.sin(r) + lz * Math.cos(r) }; }
+/* centro della piastrella aperta (x, z dell'espositore e altezza da terra); a tavolo ruota sulla cerniera in cima ai montanti */
+function tourSwCenter(g, s) {
+  const v = g.hingeY - g.Ht + g.h / 2, table = s.pose === 'table';
+  return { lx: -(swingZ(g, s.h) + (table ? (s.side === 'A' ? v : -v) : 0)), lz: g.x0 + g.travel + g.w / 2, y: table ? g.hingeY : g.yb + g.h / 2 };
+}
+function tourSwPose(st, s) {
+  const it = st.it, { g } = tourSwGeo(it), { tH, tV: tV0 } = tourView(TOUR_F_IN), J = plJoints(), table = s.pose === 'table';
+  const C = tourSwCenter(g, s), T = tourLoc(it, C.lx, C.lz), ty = elevY(it) + C.y, r = (it.rot || 0) * Math.PI / 180;
+  // spazio libero tra la barra in alto e la scheda in basso: la piastrella va lì in mezzo (sul telefono la scheda è alta)
+  const box = document.getElementById('room3d'), BH = box.clientHeight || 600, PP = Math.max(260, Math.round(BH * TOUR_F_IN)), card = box.querySelector('.tr-card');
+  const fb = card ? card.getBoundingClientRect().top - box.getBoundingClientRect().top - 10 : BH, ft = Math.min(fb - 150, 70);
+  const tV = tV0 * Math.max(0.55, Math.min(1, (fb - ft) / BH)), shift = Math.atan((BH / 2 - (ft + fb) / 2) / PP) * 180 / Math.PI;
+  // da quanto lontano: la piastrella intera nell'inquadratura (a tavolo il lato lungo va di traverso)
+  const need = Math.min(700, table ? Math.max(140, (g.h / 2) / tH * 1.3 + g.w / 2, (g.w / 2 + 25) / tV * 1.8) : Math.max(155, (g.w / 2) / tH * 1.6 + g.w * 0.3, (g.h / 2 + 20) / tV * 1.3 + g.w * 0.3));   // di sbieco il bordo vicino viene più grande
+  // direzioni (gradi dalla faccia verso il davanti): la prima libera da muri ed espositori
+  const sd = s.side === 'A' ? -1 : 1;
+  let best = null;
+  for (const a of table ? [80, 62, 98] : [35, 52, 70]) {
+    const t = a * Math.PI / 180, lx = sd * Math.cos(t), lz = Math.sin(t), dw = { x: lx * Math.cos(r) + lz * Math.sin(r), z: -lx * Math.sin(r) + lz * Math.cos(r) };
+    let D = need; while (D > 70 && plBlocked(T.x + dw.x * D, T.z + dw.z * D, J)) D -= 10;
+    if (!best || D > best.D + 5) best = { D, dw };
+    if (D >= need * 0.8) break;
+  }
+  const { D, dw } = best, x = T.x + dw.x * D, z = T.z + dw.z * D;
+  const y = table ? Math.min(235, Math.max(PL_EYE, ty + D * 0.55)) : PL_EYE;
+  return { x, z, y, yaw: Math.atan2(T.x - x, -(T.z - z)) * 180 / Math.PI, pitch: Math.max(-60, Math.min(20, Math.atan2(ty - y, D) * 180 / Math.PI - shift)), f: TOUR_F_IN };
+}
+/* il carrello aperto va dentro un muro, una colonna o un altro espositore? */
+function tourSwHit(st, s) {
+  const it = st.it, { g } = tourSwGeo(it), J = plJoints(), z0 = g.W / 2, z1 = g.x0 + g.travel + g.w + g.gap + g.post, pts = [];
+  for (let k = 1; k <= 6; k++) pts.push([-swingZ(g, s.h), z0 + (z1 - z0) * k / 6]);
+  if (s.pose === 'table') { const C = tourSwCenter(g, s); [-1, 1].forEach(a => [C.lz - g.w / 2, C.lz + g.w / 2].forEach(lz => pts.push([C.lx + a * g.h / 2, lz]))); }
+  const solid = (x, z) => {
+    if (x < 0 || z < 0 || x > room.w || z > room.d) return true;
+    for (const w of room.plan.walls) {
+      const gg = plG(w);
+      for (const p of plPieces(w, J)) if (p.y0 < 60 && plSeg(x, z, w.x1 + gg.ux * p.a, w.z1 + gg.uz * p.a, w.x1 + gg.ux * p.b, w.z1 + gg.uz * p.b).d < w.t / 2) return true;
+    }
+    for (const c of room.plan.cols) if (c.round ? Math.hypot(x - c.x, z - c.z) < c.w / 2 : Math.abs(x - c.x) < c.w / 2 && Math.abs(z - c.z) < c.d / 2) return true;
+    for (const o of room.items) { if (o === it || elevY(o) > 150 || !roomModels[o.id]) continue; const e = extOf(o); if (Math.abs(x - o.x) < e.hx && Math.abs(z - o.z) < e.hz) return true; }
+    return false;
+  };
+  return pts.some(([lx, lz]) => { const p = tourLoc(it, lx, lz); return solid(p.x, p.z); });
+}
+/* muove i pezzi a passi, come nel configuratore: rientra il vecchio carrello, esce il nuovo, si gira a tavolo */
+function tourSwMove(it, g, from, to) {
+  const root = itemEl(it.id); if (!root) return;
+  const holderT = (h, p) => `translate3d(${g.x0 + (p === 'in' ? 0 : g.travel)}px,0,${swingZ(g, h)}px)`;
+  const panelT = (p, side) => p === 'table' ? (side === 'A' ? 'rotateX(90deg)' : 'rotateX(-90deg)') : 'rotateX(0deg)';
+  const order = ['in', 'out', 'table'], seq = [];
+  const walk = (h, a, b, side) => { let ia = order.indexOf(a), ib = order.indexOf(b); while (ia !== ib) { ia += ia < ib ? 1 : -1; seq.push([h, order[ia], side]); } };
+  if (from.h !== to.h) { walk(from.h, from.pose, 'in', from.side); walk(to.h, 'in', to.pose, to.side); }
+  else walk(to.h, from.pose, to.pose, to.side);
+  if (from.h === to.h && to.pose === 'table' && from.pose === 'table' && from.side !== to.side) seq.push([to.h, 'table', to.side]);
+  const tok = ++TOUR.swTok;
+  seq.forEach(([h, p, side], i) => setTimeout(() => {
+    if (tok !== TOUR.swTok) return;
+    const el = root.querySelector(`.holder[data-h="${h}"]`); if (!el) return;
+    el.style.transform = holderT(h, p); const pn = el.querySelector('.panel'); if (pn) pn.style.transform = panelT(p, side);
+  }, i * 580));
+  if (window.RoomGL) RoomGL.poke(seq.length * 580 + 1000);
+}
+function tourSwTo(next) {
+  const st = TOUR.stops[TOUR.i]; if (!TOUR.on || TOUR.mode !== 'in' || !tourSwOk(st)) return;
+  tourStopAuto();
+  const it = st.it, { d, c, g } = tourSwGeo(it), from = tourSwOf(st);
+  const to = { id: it.id, h: Math.max(0, Math.min(g.L - 1, next.h)), pose: d.noTable && next.pose === 'table' ? 'out' : next.pose, side: next.side === 'B' ? 'B' : 'A' };
+  tourSwMove(it, g, from, to);
+  TOUR.sw = to; tourCard();
+  if (to.pose === 'in') { tourFly(tourStopPose(st), 1300, () => { if (window.RoomGL && RoomGL.on) RoomGL.sharpItem(it.id); }); return; }
+  if (from.pose === 'in' && tourSwHit(st, to)) tourMsg('Aperto tocca un muro o un espositore');
+  const slots = [to.h, to.h + g.L];
+  tourFly(tourSwPose(st, to), from.pose === 'in' ? 1500 : 1100, () => {
+    // da vicino: le due facce del carrello aperto in definizione piena
+    if (window.RoomGL && RoomGL.on && TOUR.sw === to) RoomGL.sharpBy(u => { const e = u.el.closest('[data-slot]'); return u.item.dataset.id === it.id && !!e && slots.includes(+e.dataset.slot); });
+  });
+}
+function tourSwSet(p) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h, pose: p, side: s.side }); }
+function tourSwStep(dh) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h + dh, pose: s.pose === 'in' ? 'out' : s.pose, side: s.side }); }
+function tourSwSide(side) { const s = tourSwOf(TOUR.stops[TOUR.i]); tourSwTo({ h: s.h, pose: s.pose === 'in' ? 'out' : s.pose, side }); }
+/* uscendo dalla tappa il carrello rientra (senza muovere la telecamera) */
+function tourSwShut() {
+  const s = TOUR.sw; TOUR.sw = null; if (!s || s.pose === 'in') return;
+  const it = room && room.items.find(o => o.id === s.id); if (!it || !DISP[it.disp] || !comps[it.comp]) return;
+  tourSwMove(it, swingDims(DISP[it.disp], comps[it.comp], 1), s, Object.assign({}, s, { pose: 'in' }));
+}
+function tourSwHTML(st, s) {
+  const { d, c, g } = tourSwGeo(st.it), [nA, nB] = d.sideNames || ['A', 'B'], smp = SAMPLE[c.slots[s.h + (s.side === 'B' ? g.L : 0)]];
+  const b = (on, fn, t) => `<button class="${on ? 'on' : ''}" onclick="${fn}">${t}</button>`;
+  return `<div class="tr-swrow">
+    <div class="tr-swnav"><button class="tr-btn sq" onclick="tourSwStep(-1)" title="Carrello a sinistra"${s.h > 0 ? '' : ' disabled'}>‹</button><span>Carrello <b>${s.h + 1}</b> di ${g.L}</span><button class="tr-btn sq" onclick="tourSwStep(1)" title="Carrello a destra"${s.h < g.L - 1 ? '' : ' disabled'}>›</button></div>
+    <div class="tr-seg">${b(false, "tourSwSet('in')", 'Chiudi')}${b(s.pose === 'out', "tourSwSet('out')", 'Aperto')}${d.noTable ? '' : b(s.pose === 'table', "tourSwSet('table')", 'A tavolo')}</div>
+    <div class="tr-seg">${b(s.side === 'A', "tourSwSide('A')", 'Lato ' + nA)}${b(s.side === 'B', "tourSwSide('B')", 'Lato ' + nB)}</div></div>
+    <div class="tr-swinfo"><b>${smp ? `${esc(smp.s)} · ${esc(smp.c)}` : 'Posto vuoto'}</b>${d.geo && d.geo.ext ? `<span>Ingombro aperto ${plFmt(d.geo.ext)} cm · chiuso ${plFmt(d.geo.w)} cm</span>` : ''}</div>`;
 }
 function tourStep(d) { if (!TOUR.stops.length) return; TOUR.i = (TOUR.i + d + TOUR.stops.length) % TOUR.stops.length; tourCard(); }
 /* a ogni immagine: punti numerati sopra le tappe (dall'alto) e bussola (dentro) */

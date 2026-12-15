@@ -1069,7 +1069,11 @@ function plStaticSVG(W, H) {
     const body = d && d.mode === 'box' && c ? plBoxSVG(c, m, sel, name, s)
       : `<rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" rx="1.5" fill="${up ? '#6c6c72' : '#2a2a2d'}"${sel ? ` stroke="#c0102a" stroke-width="3" ${plNS}` : ''}/>
       ${fs * s >= 6 ? `<text x="0" y="0" font-size="${fs.toFixed(1)}" fill="#fff" text-anchor="middle" dominant-baseline="central" font-weight="700">${esc(name)}</text>` : ''}`;
-    g += `<g transform="translate(${it.x} ${it.z}) rotate(${-(it.rot || 0)})">${body}<path d="M${-tri} ${m.P / 2}L0 ${m.P / 2 + tri}L${tri} ${m.P / 2}Z" fill="#c0102a"/></g>`;
+    // girevoli: tratteggiato lo spazio che serve per aprirli (carrello fuori, misura aperta delle schede del catalogo)
+    const ext = d && d.mode === 'swing' && d.geo && d.geo.ext && !up ? d.geo.ext * m.P / d.geo.w - m.P : 0;
+    const open = ext > 1 ? `<rect x="${-m.L / 2}" y="${m.P / 2}" width="${m.L}" height="${ext}" fill="rgba(192,16,46,.04)" stroke="#5a5852" stroke-width="1" stroke-dasharray="4 3" ${plNS}/>
+      ${11 * px * 5.5 < Math.max(m.L, ext) && 11 * px * 1.6 < Math.min(m.L, ext) ? `<text transform="translate(0 ${(m.P / 2 + ext / 2).toFixed(1)})${ext > m.L * 1.3 ? ' rotate(-90)' : ''}" font-size="${(10 * px).toFixed(2)}" fill="#5a5852" text-anchor="middle" dominant-baseline="central" font-weight="700">aperto ${plFmt(d.geo.ext)}</text>` : ''}` : '';
+    g += `<g transform="translate(${it.x} ${it.z}) rotate(${-(it.rot || 0)})">${open}${body}<path d="M${-tri} ${m.P / 2}L0 ${m.P / 2 + tri}L${tri} ${m.P / 2}Z" fill="#c0102a"/></g>`;
   });
   // scritte
   P.texts.forEach(t => {
