@@ -2411,6 +2411,7 @@ let rT; window.addEventListener('resize', () => { clearTimeout(rT); rT = setTime
 const within = (p, ms, dflt) => Promise.race([p, new Promise(r => setTimeout(() => r(dflt), ms))]);
 window.addEventListener('DOMContentLoaded', async () => {
   if (!DISP[ui.disp]) ui.disp = DISPLAYS[0].id;
+  if (window.crashGuard3d) crashGuard3d();          // la pagina si era chiusa da sola con la sala in 3D aperta (roomgl.js)
   folderImages(); route();
   if (window.Sync) {
     Sync.connecting = true; Sync.badge();

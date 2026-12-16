@@ -28,11 +28,37 @@ const RoomGL = {
     return this.rev[decodeURI(rel)] || this.rev[rel] || null;
   },
   // foto della vista generale: 800 px sul PC, 480 px sul telefono (memoria grafica); il campione aperto passa alla grande
-  smallUrl(url) { const o = this.origOf(url); const hd = typeof roomHD !== 'function' || roomHD(); return o ? ((hd ? window.FOTO_GAL : window.FOTO_ROOM) || {})[o] || FOTO_MED[o] || o : url; },   // HD: 800 px anche sul telefono; senza HD: 480 px
-  bigUrl(url) { const o = this.origOf(url); if (!o) return url; return ((typeof AVIF_OK !== 'undefined' && AVIF_OK) || !/\.avif$/i.test(o)) ? o : (FOTO_MED[o] || o); },
+  smallUrl(url) { const o = this.origOf(url); const hd = !RGL_PHONE && (typeof roomHD !== 'function' || roomHD()); return o ? ((hd ? window.FOTO_GAL : window.FOTO_ROOM) || {})[o] || FOTO_MED[o] || o : url; },   // PC con HD: 800 px; telefono e senza HD: 480 px (poi rimpicciolite, vedi fit)
+  bigUrl(url) { const o = this.origOf(url); if (!o) return url; if (RGL_PHONE) return (window.FOTO_GAL || {})[o] || FOTO_MED[o] || o; return ((typeof AVIF_OK !== 'undefined' && AVIF_OK) || !/\.avif$/i.test(o)) ? o : (FOTO_MED[o] || o); },   // da vicino: sul telefono 800 px (l'originale da 1920 riempie la memoria)
+  /* telefono: ogni foto diventa una texture piccola (384 px con HD, 256 senza) e l'originale non resta in memoria.
+     Una sala mostra piena sono centinaia di foto: a 800 px erano più di 500 MB di texture e l'iPhone chiudeva la pagina */
+  fit(img, big) {
+    if (!RGL_PHONE || !img) return img;
+    const m = big ? 1024 : (typeof roomHD !== 'function' || roomHD()) ? 384 : 256, k = m / Math.max(img.width, img.height);
+    if (k >= 1) return img;
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(img.width * k)); c.height = Math.max(1, Math.round(img.height * k));
+    try { c.getContext('2d').drawImage(img, 0, 0, c.width, c.height); } catch (e) { return img; }
+    return c;
+  },
+  /* paracadute: se la pagina si chiude da sola (memoria del telefono) mentre c'è la sala in 3D, al riavvio il 3D riparte
+     più leggero, poi spento, poi l'app parte dalla pagina iniziale (crashGuard3d, prima della prima pagina) */
+  crashN: 0, bootT: 0, bootK: 0,
+  boot() {
+    const w = () => { try { localStorage.setItem(RGL_BOOT, JSON.stringify({ t: Date.now(), n: this.crashN })); } catch (e) {} };
+    w(); if (this.bootT) return;
+    this.bootK = 0;
+    this.bootT = setInterval(() => {
+      if (!document.getElementById('room3d')) { this.unboot(); return; }
+      if (document.hidden) return;
+      if (++this.bootK === 2) this.crashN = 0;           // un minuto senza problemi: si ricomincia a contare
+      w();
+    }, 30000);
+  },
+  unboot() { clearInterval(this.bootT); this.bootT = 0; try { localStorage.removeItem(RGL_BOOT); } catch (e) {} },
 
   async attach() {
     const box = document.getElementById('room3d'), root = document.getElementById('roomScene');
+    if (box && root) this.boot();
     if (!box || !root || !this.wanted() || this.ok === false) { this.detach(); return; }
     try { await loadThree(); } catch (e) { this.ok = false; return; }
     if (this.realOn()) await ambAreaLib();                // pianta del negozio realistica: pannelli di luce (luce3d.js)
@@ -57,9 +83,9 @@ const RoomGL = {
     if (this.canvas && this.canvas.parentElement) this.canvas.remove();
   },
   /* immagine → texture (una per foto e ripetizione), con mipmap: nitida vicino e lontano */
-  tex(url, rx, ry, cover, pw, ph, onload) {
+  tex(url, rx, ry, cover, pw, ph, onload, big) {
     const T = this.T;
-    const im = this.imgCache[url] || (this.imgCache[url] = new Promise(r => { const i = new Image(); i.decoding = 'async'; i.onload = () => r(i); i.onerror = () => r(null); i.src = url; }));
+    const im = this.imgCache[url] || (this.imgCache[url] = new Promise(r => { const i = new Image(); i.decoding = 'async'; i.onload = () => r(this.fit(i, big)); i.onerror = () => r(null); i.src = url; }));
     return im.then(img => {
       if (!img) return null;
       let sx = 1, sy = 1;
@@ -240,7 +266,7 @@ const RoomGL = {
     this.view.matrix.fromArray(this.flip.multiply(view).toFloat32Array()); this.view.matrixWorldNeedsUpdate = true;
     if (this.U) this.U.uW2S.value.copy(this.view.matrix).invert();
     if (this.lights) this.placeLights();
-    const hd = typeof roomHD !== 'function' || roomHD(), pr = Math.min(window.devicePixelRatio || 1, hd ? 3 : 1.5);   // HD: densità piena dello schermo (iPhone 3×)
+    const hd = typeof roomHD !== 'function' || roomHD(), pr = Math.min(window.devicePixelRatio || 1, hd ? (RGL_PHONE ? 2 : 3) : 1.5);   // HD: densità piena dello schermo (telefono al massimo 2×: memoria)
     if (this._w !== W || this._h !== H || this._pr !== pr) { this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._w = W; this._h = H; this._pr = pr; }
     const fw = 2 * Math.max(pox, W - pox), fh = 2 * Math.max(poy, H - poy);
     if (!this.camera) this.camera = new T.PerspectiveCamera(30, 1, 5, 100000);
@@ -479,7 +505,7 @@ const RoomGL = {
       const u = m.userData; if (!u.photo || !u.item || !test(u) || /retro_/.test(u.photo.url0)) return;
       const url = this.bigUrl(u.photo.url0); if (url === this.smallUrl(u.photo.url0)) return;
       const prev = m.material.map;
-      this.tex(url, u.photo.rx, u.photo.ry, u.photo.cover, u.photo.w, u.photo.h).then(t => {
+      this.tex(url, u.photo.rx, u.photo.ry, u.photo.cover, u.photo.w, u.photo.h, null, true).then(t => {
         if (!t) return;
         if (this.sharpMeshes.includes(m)) { m.material.map = t; m.material.needsUpdate = true; this.bigTex.add(t); this.poke(); }
         else if (!this.bigTex.has(t)) this.dropTex(t);   // nel frattempo si è andati via
@@ -495,6 +521,24 @@ const RoomGL = {
   dropTex(t) { for (const k in this.texCache) if (this.texCache[k] === t) { delete this.texCache[k]; delete this.imgCache[k.split('|')[0]]; } t.dispose(); },
 };
 window.RoomGL = RoomGL;
+const RGL_BOOT = 'vm_gl_boot';
+/* chiusura normale (altra pagina, app in secondo piano, pagina chiusa): non è un blocco */
+window.addEventListener('pagehide', () => { try { localStorage.removeItem(RGL_BOOT); } catch (e) {} });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { try { localStorage.removeItem(RGL_BOOT); } catch (e) {} } else if (RoomGL.bootT) { RoomGL.bootT = (clearInterval(RoomGL.bootT), 0); RoomGL.boot(); } });
+window.addEventListener('hashchange', () => { if (!/^#\/(ambiente|salamostra)\//.test(location.hash)) RoomGL.unboot(); });
+/* all'avvio: la volta prima la pagina si è chiusa con la sala in 3D aperta? */
+function crashGuard3d() {
+  let b = null;
+  try { b = JSON.parse(localStorage.getItem(RGL_BOOT) || 'null'); localStorage.removeItem(RGL_BOOT); } catch (e) { return; }
+  if (!b || !(Date.now() - b.t < 30 * 60000)) return;
+  const n = RoomGL.crashN = (b.n || 0) + 1;
+  let msg;
+  if (n === 1 && ui.hdSala !== false) { ui.hdSala = false; msg = 'La sala in 3D si era chiusa (memoria del telefono piena): l\'ho riaperta più leggera, con HD spento'; }
+  else if (n <= 2 && ui.roomGL !== false) { ui.roomGL = false; msg = 'La sala in 3D si chiudeva ancora: ho spento il 3D veloce (il bottone 3D lo riaccende)'; }
+  else { if (/^#\/(ambiente|salamostra)\//.test(location.hash)) history.replaceState(null, '', location.pathname + location.search + '#/'); msg = 'La sala si chiudeva da sola: l\'app è ripartita dalla pagina iniziale'; }
+  saveUI();
+  setTimeout(() => { if (typeof toast === 'function') toast(msg); }, 1500);
+}
 
 /* ombre di contatto e riflesso del pavimento dentro i materiali della pianta realistica (valori in RoomGL.U).
    k: 'o' tutto il resto, 'f' pavimento, 'r' pavimento che riflette. vShop: il punto nelle misure del negozio (cm, y in giù) */

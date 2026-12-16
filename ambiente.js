@@ -470,7 +470,7 @@ function renderRoom() {
   showOpen = null; showHi = null;
   room.items.forEach(it => { const m = roomModels[it.id]; if (m && m.after) applyOpen(it.id, m.after, 0); });
   if (window.RoomGL && RoomGL.wanted()) RoomGL.attach().then(() => { if (showSel && RoomGL.on) RoomGL.sharp(showSel.item, showSel.slot); });
-  else if (window.RoomGL) RoomGL.detach();
+  else if (window.RoomGL) { RoomGL.detach(); RoomGL.boot(); }   // anche senza 3D veloce: se la pagina si chiude, al riavvio si parte dalla pagina iniziale
   if (showSel) sharpFace(showSel.item, showSel.slot);
   applyCam(); renderPlan(); renderRoomSide();
   if (window.misRefresh) misRefresh();
