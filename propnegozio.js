@@ -755,7 +755,15 @@ async function plPropExport(o) {
   if (roomSel) { roomSel = null; renderRoom(); }   // il riquadro rosso della selezione non va nelle immagini
   const P = plProps(), named = !!(P && P.length > 1);
   const ids = named ? (o.props && o.props.length ? o.props : P.map(p => p.id)).filter(id => P.some(p => p.id === id)) : [null];
-  const wait = document.createElement('div'); wait.className = 'sch-wait'; wait.textContent = 'Preparo la proposta…'; document.body.appendChild(wait);
+  const wait = document.createElement('div'); wait.className = 'sch-wait'; document.body.appendChild(wait);
+  // a che punto si è: anche in memoria, così se la pagina si chiude (telefono) al riavvio si sa dove (crashGuard3d)
+  const step = { set textContent(t) { wait.textContent = t; try { localStorage.setItem('vm_pp_step', JSON.stringify({ t: Date.now(), s: t })); } catch (e) { } }, get textContent() { return wait.textContent; } };
+  const done = () => { wait.remove(); try { localStorage.removeItem('vm_pp_step'); } catch (e) { } };
+  step.textContent = 'Preparo la proposta…';
+  // telefono: la sala disegnata (CSS) resta nascosta fino alla fine e il 3D veloce, dopo le foto, si libera del tutto
+  // prima dei render dei box (due motori 3D insieme finivano la memoria); alla fine si ricrea
+  const phone = RGL_PHONE && window.RoomGL && RoomGL.release, gl0 = ui.roomGL; let relGL = false;
+  if (phone) box.classList.add('ppbusy');
   const orig = room.propCur, parts = [];
   let gl = false;
   try {
@@ -768,7 +776,7 @@ async function plPropExport(o) {
         if (id && id !== room.propCur) { ppPropSwap(id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
         const pt = { name: id ? ppPropCur().name : '', k: ppCountOf(room.items), sw: o.swing ? ppSwings() : [], bx: o.box ? ppBoxes() : [], img: {} }, img = pt.img;
         parts.push(pt);
-        const say2 = t => { wait.textContent = (ids.length > 1 ? pt.name + ' · ' : '') + t; };
+        const say2 = t => { step.textContent = (named ? pt.name + ' · ' : '') + t; };
         if (o.plan || o.top || o.views || pt.sw.length) {
           // il 3D veloce serve per le immagini: se è spento si accende per un momento
           if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
@@ -787,9 +795,11 @@ async function plPropExport(o) {
       }
     } finally {
       if (window.RoomGL) RoomGL.fixPR = 0;
+      if (phone && (RoomGL.rdr || RoomGL.on)) { relGL = keep.gl !== false; RoomGL.release(); ui.roomGL = false; }   // spento fino alla fine (se no la sala ridisegnata lo ricrea)
+      else if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
       box.style.cssText = keep.css;
       Object.keys(cam).forEach(k => { if (!(k in keep.cam)) delete cam[k]; }); Object.assign(cam, keep.cam);
-      if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
+      if (keep.gl === false) ui.roomGL = false;
       if (orig && room.propCur !== orig) { ppPropSwap(orig); renderRoom(); }
       applyCam();
       if (keep.plV && document.getElementById('plSvg')) { plV = keep.plV; plStatic = null; planDraw(); }
@@ -798,8 +808,8 @@ async function plPropExport(o) {
     // i box: un box uguale in più proposte (stessi materiali e stesso nome) si fotografa e si mette una volta sola
     const all = [], seen = new Map();
     parts.forEach(pt => { pt.bi = []; pt.bx.forEach(c => { const s = ppSig(c); if (!seen.has(s)) { seen.set(s, all.length); pt.bi.push(all.length); all.push(c); } }); });
-    const bshots = all.length ? await propBoxShots(all, wait, !!o.full) : [];
-    wait.textContent = 'Creo il PDF…';
+    const bshots = all.length ? await propBoxShots(all, step, !!o.full) : [];
+    step.textContent = 'Creo il PDF…';
     const cl = clients[room.client], who = o.who || (cl ? cl.name : room.name);
     const D = propDoc(logo, mark, who.toUpperCase(), who, ids.length > 1 ? 'PROPOSTE' : 'PROPOSTA'), head0 = D.head;
     let pages = 0;
@@ -815,10 +825,17 @@ async function plPropExport(o) {
       if (pt.bi.length) propBoxPages(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
     });
     D.head = head0;
-    wait.remove();
+    step.textContent = 'Preparo il file PDF…'; wait.remove();
     if (!pages) return say('Nella proposta non c\'è nessuna pagina: scegline almeno una.');
     if (!gl && (o.top || o.views || parts.some(pt => pt.sw.length))) toast('Senza il 3D veloce la proposta ha solo la pianta disegnata e i box', 4500);
     const fn = ids.length > 1 ? 'Proposte' : named ? parts[0].name.replace(/[^\w]+/g, '') || 'Proposta' : 'Proposta';
     return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_${fn}.pdf`, ids.length > 1 ? 'Le proposte sono pronte' : named ? parts[0].name + ' è pronta' : 'La proposta è pronta');
-  } catch (e) { console.error(e); wait.remove(); say('Non riesco a creare la proposta (serve internet per il motore 3D e il PDF). Riprova.'); }
+  } catch (e) { console.error(e); done(); say('Non riesco a creare la proposta (serve internet per il motore 3D e il PDF). Riprova.'); }
+  finally {
+    done();
+    if (phone) {
+      box.classList.remove('ppbusy');
+      if (relGL) { ui.roomGL = gl0; if (room && document.getElementById('room3d')) RoomGL.attach().then(() => { applyCam(); RoomGL.poke(800); }); }
+    }
+  }
 }

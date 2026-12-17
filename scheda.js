@@ -1159,7 +1159,7 @@ async function propBoxShots(list, wait, full = true) {
     if (r) ao.push({ a: M(b.L - 0.1, 0, E), b: M(b.L - 0.1, -WH, E), w: [-A0, 0, 0] }, { a: M(b.L - E, 0, 0.1), b: M(b.L - E, -WH, 0.1), w: [0, 0, A0] }, { a: M(b.L - E, y0, 0), b: M(b.L - E, y0, b.P3), w: [0, -A0, 0] });
     if (r && f) ao.push({ a: M(b.L - 0.1, yF, 0), b: M(b.L - 0.1, yF, Math.min(b.P, b.P3)), w: [-A0, 0, 0] });
     const phone = typeof RGL_PHONE !== 'undefined' && RGL_PHONE;   // sul telefono più piccoli, per la memoria
-    const out = await renderDisplayViews(c, full ? vs : vs.slice(0, 1), { bg: '#ffffff', marks: true, size: phone ? [1900, 1783] : [2600, 2440], probes, hq: true, ao });
+    const out = await renderDisplayViews(c, full ? vs : vs.slice(0, 1), { bg: '#ffffff', marks: true, size: phone ? [1500, 1408] : [2600, 2440], probes, hq: true, ao });
     // dell'immagine servono solo le misure: non si tiene aperta (sul telefono tante immagini aperte finiscono la memoria)
     shots.push(await Promise.all(out.map(async (img, v) => { const im = await schLoadImg(img); return { img, marks: out.marks[v], probes: out.probes[v], iw: im ? im.naturalWidth : 2600, ih: im ? im.naturalHeight : 2440 }; })));
   }

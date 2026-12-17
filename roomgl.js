@@ -6,7 +6,7 @@
    Se il WebGL non c'è, resta la sala mostra di prima.
    ════════════════════════════════════════════════════════════ */
 document.head.insertAdjacentHTML('beforeend', `<style>
-#room3d.gl #roomScene { visibility: hidden; }
+#room3d.gl #roomScene, #room3d.ppbusy #roomScene { visibility: hidden; }
 #room3d canvas.glc { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 0; }
 #room3d.gl .camctl, #room3d.gl .roomhint, #room3d.gl .roomtabs, #room3d.gl .showcard { z-index: 5; }
 </style>`);
@@ -70,8 +70,11 @@ const RoomGL = {
       this.ok = true;
       this.rdr.outputEncoding = T.sRGBEncoding; this.rdr.toneMapping = T.NoToneMapping;   // colori veri delle foto, senza la curva cinema che li spegne
       this.canvas = this.rdr.domElement; this.canvas.className = 'glc';
-      ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchmove'].forEach(ev => window.addEventListener(ev, () => this.poke(), { passive: true }));
-      window.addEventListener('resize', () => this.poke());
+      if (!this.lis) {   // una volta sola (il motore si ricrea dopo release)
+        this.lis = 1;
+        ['pointerdown', 'pointermove', 'wheel', 'keydown', 'touchmove'].forEach(ev => window.addEventListener(ev, () => this.poke(), { passive: true }));
+        window.addEventListener('resize', () => this.poke());
+      }
     }
     if (this.canvas.parentElement !== box) box.insertBefore(this.canvas, box.firstChild);
     box.classList.add('gl'); this.on = true;
@@ -81,6 +84,21 @@ const RoomGL = {
     this.on = false; cancelAnimationFrame(this.raf); this.raf = 0;
     const box = document.getElementById('room3d'); if (box) box.classList.remove('gl');
     if (this.canvas && this.canvas.parentElement) this.canvas.remove();
+  },
+  /* libera tutta la memoria del 3D veloce (motore, foto, luce d'ambiente): sul telefono dopo le foto della proposta PDF,
+     prima dei render dei box. attach() lo ricrea da capo */
+  release() {
+    this.detach();
+    try {
+      if (this.scene) this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => m.dispose()); });
+      Object.values(this.texCache).forEach(t => t.dispose());
+      Object.values(this.ambEnvs || {}).forEach(t => t && t.dispose && t.dispose());
+      if (this.rt) this.rt.dispose();
+      if (this.rdr) { this.rdr.dispose(); this.rdr.forceContextLoss(); }
+    } catch (e) { console.warn(e); }
+    if (this.U) this.U.tRefl.value = null;
+    this.texCache = {}; this.imgCache = {}; this.bigTex = new Set(); this.ambEnvs = {}; this.rt = null; this.rdr = null; this.canvas = null;
+    this.scene = null; this.meshes = []; this.sharpMeshes = []; this.dyn = new Map(); this._w = this._h = this._pr = 0;
   },
   /* immagine → texture (una per foto e ripetizione), con mipmap: nitida vicino e lontano */
   tex(url, rx, ry, cover, pw, ph, onload, big) {
@@ -543,6 +561,13 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) { try
 window.addEventListener('hashchange', () => { if (!/^#\/(ambiente|salamostra)\//.test(location.hash)) RoomGL.unboot(); });
 /* all'avvio: la volta prima la pagina si è chiusa con la sala in 3D aperta? */
 function crashGuard3d() {
+  // la pagina si è chiusa mentre si faceva la proposta PDF: si dice a che punto (e non si spegne il 3D)
+  let pp = null; try { pp = JSON.parse(localStorage.getItem('vm_pp_step') || 'null'); localStorage.removeItem('vm_pp_step'); } catch (e) { }
+  if (pp && Date.now() - pp.t < 20 * 60000) {
+    try { localStorage.removeItem(RGL_BOOT); } catch (e) { }
+    setTimeout(() => { if (typeof say === 'function') say(`La Proposta PDF ha fatto chiudere la pagina (memoria del telefono piena) a questo punto:\n\n«${pp.s}»`); }, 1500);
+    return;
+  }
   let b = null;
   try { b = JSON.parse(localStorage.getItem(RGL_BOOT) || 'null'); localStorage.removeItem(RGL_BOOT); } catch (e) { return; }
   if (!b || !(Date.now() - b.t < 30 * 60000)) return;
