@@ -455,6 +455,7 @@ function showroomHTML(cid) {
       <div class="info"><b>${esc(r.name)}</b><div class="meta">${r.props && r.props.length > 1 ? r.props.length + ' proposte · ' : ''}${r.items.length} espositori · ${fill(r)} campioni · ${r.plan ? 'pianta ' + plFmt(r.w / 100) + ' × ' + plFmt(r.d / 100) + ' m' : r.w + '×' + r.d + ' cm'}</div></div>
       <button class="btn dark" onclick="go('#/salamostra/${cid}/${r.id}')"><svg class="ic"><use href="#i-play"/></svg> Entra</button>
       <button class="btn" onclick="go('#/ambiente/${r.id}')"><svg class="ic"><use href="#i-pencil"/></svg> Modifica</button>
+      ${window.plSplitBak && plSplitBak(r) ? `<button class="btn red" onclick="plSplitUndo('${r.id}')" title="Il negozio torna com'era prima di «Dividi in proposte»"><svg class="ic"><use href="#i-undo"/></svg> Torna com'era</button>` : ''}
       ${rooms.length > 1 ? `<button class="btn" title="Elimina questa stanza" onclick="delShowRoom('${r.id}')"><svg class="ic"><use href="#i-trash"/></svg></button>` : ''}</div>`).join('')}</div>
   </div>`;
 }
@@ -498,6 +499,7 @@ function scenesHTML(cid, sc) {
         <h3>${esc(s.name)}</h3><div class="sub">${s.plan ? `Pianta negozio ${plFmt(s.w / 100)} × ${plFmt(s.d / 100)} m` : `Stanza ${s.w}×${s.d} cm`} · aggiornata ${dateIt(s.upd)}</div>
         <div class="stats"><div><b>${s.items.length}</b>espositori</div>${s.props && s.props.length > 1 ? `<div><b>${s.props.length}</b>proposte</div>` : ''}</div>
         <div style="display:flex;gap:6px" onclick="event.stopPropagation()">
+          ${window.plSplitBak && plSplitBak(s) ? `<button class="btn red" onclick="plSplitUndo('${s.id}')" title="Il negozio torna com'era prima di «Dividi in proposte»"><svg class="ic"><use href="#i-undo"/></svg> Torna com'era</button>` : ''}
           <button class="btn" onclick="dupScene('${s.id}')"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>
           <button class="btn" onclick="delScene('${s.id}')"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>`).join('')}</div>`
       : `<div class="card empty-note">Crea un'ambientazione: una stanza con muro bianco e pavimento dove sistemare gli espositori per mostrare al cliente come verrà lo showroom.

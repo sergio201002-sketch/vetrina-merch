@@ -184,8 +184,9 @@ function plPropRename(v) { const c = ppPropCur(); if (!c || !v.trim()) return pl
 /* le altre piante dello stesso cliente (per prenderne gli espositori) */
 const ppOtherPlans = () => Object.values(scenes).filter(s => s.plan && s.client === room.client && s.id !== room.id && !s.pack).sort((a, b) => (b.upd || 0) - (a.upd || 0));
 function plPropsHTML() {
-  const P = plProps(), c = ppPropCur(), oth = ppOtherPlans();
+  const P = plProps(), c = ppPropCur(), oth = ppOtherPlans().filter(s => !/ · prima di dividere$/.test(s.name)), bak = plSplitBak();
   return `<h4>Proposte${P && P.length > 1 ? ' · ' + P.length : ''}</h4>
+    ${bak ? `<button class="btn red" onclick="plSplitUndo()" style="width:100%;margin-bottom:8px" title="Il negozio torna com'era prima di «Dividi in proposte»: muri e tutti gli espositori"><svg class="ic"><use href="#i-undo"/></svg> Torna com'era prima di dividere</button>` : ''}
     ${P && P.length > 1 ? `<div class="roomtabs" style="margin-bottom:8px">${P.map(p => `<button class="${p === c ? 'on' : ''}" onclick="plPropGo('${p.id}')">${esc(p.name)}</button>`).join('')}</div>` : ''}
     ${P ? `<div class="row">Nome <input type="text" value="${esc(c.name)}" onchange="plPropRename(this.value)"></div>`
       : `<div class="s">Più disposizioni dello stesso negozio da far scegliere al cliente: muri, porte e finestre in comune, espositori e box diversi.</div>`}
@@ -335,7 +336,7 @@ function ppSplitDo(S, ref) {
   const P = room.plan, R = S.parts[ref], cl = v => JSON.parse(JSON.stringify(v));
   // copia di sicurezza: la pianta com'era (tra le ambientazioni, non nella sala mostra)
   const b = cl(room); b.id = uid(); b.name = room.name + ' · prima di dividere'; b.upd = b.created = Date.now();
-  delete b.showroom; delete b.order; delete b.props; delete b.propCur; b.items.forEach(it => { it.id = uid(); });
+  delete b.showroom; delete b.order; delete b.props; delete b.propCur; b.splitOf = room.id; b.items.forEach(it => { it.id = uid(); });
   scenes[b.id] = b;
   const kept = new Map(R.walls.map(w => [w.id, w]));
   const doors = P.doors.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
@@ -354,6 +355,31 @@ function ppSplitDo(S, ref) {
   plCommit(); saveScenes(); plPropsRefresh();
   requestAnimationFrame(() => { planFit(true); applyCam(); });
   toast(`Fatto: ${S.N} proposte dello stesso negozio. In alto a sinistra nel 3D passi dall'una all'altra`, 6000);
+}
+/* ── tornare a com'era prima di dividere: la copia di sicurezza torna al posto della pianta (stesso nome, sala mostra, ordine) ── */
+function plSplitBak(r = room) {
+  if (!r || !r.plan) return null;
+  const all = Object.values(scenes).filter(s => s !== r && s.plan && s.client === r.client && (s.splitOf === r.id || / · prima di dividere$/.test(s.name)));
+  const free = all.filter(s => !s.splitOf);   // copie fatte prima che ricordassero la pianta: per nome, o l'unica se questa pianta è stata divisa (ha le proposte)
+  return all.find(s => s.splitOf === r.id) || free.find(s => s.name === r.name + ' · prima di dividere') || (free.length === 1 && r.props && r.props.length > 1 ? free[0] : null);
+}
+async function plSplitUndo(rid) {
+  const r = rid ? scenes[rid] : room, b = plSplitBak(r); if (!r || !b) return say('Non trovo la copia della pianta di prima di dividere.');
+  if (!await ask(`Tornare al negozio «${r.name}» com'era prima di dividerlo?\n\nTornano i muri e tutti gli espositori com'erano (${b.items.length} espositori); le proposte si tolgono.`, { ok: 'Torna com\'era' })) return;
+  const open = r === room;
+  if (open) ppPropLeave();
+  const keep = { id: r.id, name: r.name, client: r.client, showroom: r.showroom, order: r.order, created: r.created }, x = JSON.parse(JSON.stringify(b));
+  Object.keys(r).forEach(k => delete r[k]);
+  Object.assign(r, x, keep, { upd: Date.now() });
+  ['splitOf', 'props', 'propCur'].forEach(k => delete r[k]);
+  if (!keep.showroom) delete r.showroom; if (keep.order == null) delete r.order;
+  delete scenes[b.id]; saveScenes();
+  if (open) {
+    roomSel = null; roomModels = {}; plUndo = []; plRedo = []; plStatic = null; plInfo = null; plLastWalk = null; plRoomId = null; cam.walk = null; cam.focus = null;
+    openRoom(r.id, roomMode);
+    requestAnimationFrame(() => { if (window.planFit) planFit(true); applyCam(); });
+  } else if (window.renderClient && document.body.dataset.view !== 'room') renderClient(r.client);
+  toast(`«${r.name}» è tornato com'era prima di dividerlo`, 5000);
 }
 /* dove sono gli espositori: nome della proposta, per gli elenchi (cliente e stanza) */
 function plPropWhere(cid, only) {
