@@ -506,9 +506,10 @@ function plPropAsk() {
     <div style="padding:6px 18px 18px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 120px);overflow:auto">
       <div class="sch-t">Nome in copertina</div>
       <input class="pp-who" id="ppWho" value="${esc(cl ? cl.name : room.name)}">
-      ${multi ? `<div class="sch-t">Proposte da mettere</div>
-        ${P.map((p, i) => `<label class="sch-one"><input type="checkbox" data-p="${p.id}" checked><span><b>${esc(p.name)}</b><br><small>${ppCountTxt(cnt[i])}</small></span></label>`).join('')}` : ''}
-      <div class="sch-t">Pagine${multi ? ' di ogni proposta' : ''}</div>
+      ${multi ? `<div class="sch-t">Quale proposta</div>
+        ${P.map((p, i) => `<label class="sch-one"><input type="radio" name="ppWhich" value="${p.id}"${p.id === ppPropCur().id ? ' checked' : ''}><span><b>${esc(p.name)}${p.id === ppPropCur().id ? ' · quella aperta' : ''}</b><br><small>${ppCountTxt(cnt[i])}</small></span></label>`).join('')}
+        <label class="sch-one"><input type="radio" name="ppWhich" value="*"><span><b>Tutte e ${P.length} in un PDF solo</b><br><small>${RGL_PHONE ? 'Sul telefono è pesante: meglio una alla volta' : 'Una dopo l\'altra, ognuna con la sua pagina d\'inizio'}</small></span></label>` : ''}
+      <div class="sch-t">Pagine</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
       ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, dall'ingresso e dagli angoli" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "Dall'ingresso e dagli angoli del negozio (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
@@ -521,8 +522,8 @@ function plPropAsk() {
   m.addEventListener('click', e => { if (e.target === m) m.remove(); });
   m.querySelector('#ppNo').onclick = () => m.remove();
   m.querySelector('#ppGo').onclick = () => {
-    const props = [...m.querySelectorAll('input[data-p]')].filter(i => i.checked).map(i => i.dataset.p);
-    if (multi && !props.length) return toast('Scegli almeno una proposta');
+    const which = (m.querySelector('input[name="ppWhich"]:checked') || {}).value, props = !multi ? [] : which === '*' ? P.map(p => p.id) : which ? [which] : [];
+    if (multi && !props.length) return toast('Scegli una proposta');
     const c = {}; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
     ui.propPl = Object.assign({}, ui.propPl || {}, c); saveUI();
     const who = m.querySelector('#ppWho').value.trim(), x = Object.assign({}, o, c);
@@ -815,6 +816,7 @@ async function plPropExport(o) {
     wait.remove();
     if (!pages) return say('Nella proposta non c\'è nessuna pagina: scegline almeno una.');
     if (!gl && (o.top || o.views || parts.some(pt => pt.sw.length))) toast('Senza il 3D veloce la proposta ha solo la pianta disegnata e i box', 4500);
-    return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_${ids.length > 1 ? 'Proposte' : 'Proposta'}.pdf`, ids.length > 1 ? 'Le proposte sono pronte' : 'La proposta è pronta');
+    const fn = ids.length > 1 ? 'Proposte' : named ? parts[0].name.replace(/[^\w]+/g, '') || 'Proposta' : 'Proposta';
+    return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_${fn}.pdf`, ids.length > 1 ? 'Le proposte sono pronte' : named ? parts[0].name + ' è pronta' : 'La proposta è pronta');
   } catch (e) { console.error(e); wait.remove(); say('Non riesco a creare la proposta (serve internet per il motore 3D e il PDF). Riprova.'); }
 }

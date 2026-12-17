@@ -373,6 +373,7 @@ async function renderDisplayViews(c, views, opt = {}) {
       out.push(rdr.domElement.toDataURL('image/jpeg', opt.hq ? 0.88 : opt.bg ? 0.92 : 0.9)); out.marks.push(markOf(cam)); out.probes.push(probeOf(cam));
     }
     rdr.dispose(); scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } });
+    try { rdr.forceContextLoss(); } catch (e) { }   // il motore 3D si libera subito (su iPhone se no restano aperti e la memoria finisce)
     return out;
   } finally { host.remove(); }
 }
@@ -1155,8 +1156,10 @@ async function propBoxShots(list, wait, full = true) {
     if (l && f) ao.push({ a: M(0.1, yF, 0), b: M(0.1, yF, Math.min(b.P, b.P2)), w: [A0, 0, 0] });
     if (r) ao.push({ a: M(b.L - 0.1, 0, E), b: M(b.L - 0.1, -WH, E), w: [-A0, 0, 0] }, { a: M(b.L - E, 0, 0.1), b: M(b.L - E, -WH, 0.1), w: [0, 0, A0] }, { a: M(b.L - E, y0, 0), b: M(b.L - E, y0, b.P3), w: [0, -A0, 0] });
     if (r && f) ao.push({ a: M(b.L - 0.1, yF, 0), b: M(b.L - 0.1, yF, Math.min(b.P, b.P3)), w: [-A0, 0, 0] });
-    const out = await renderDisplayViews(c, full ? vs : vs.slice(0, 1), { bg: '#ffffff', marks: true, size: [2600, 2440], probes, hq: true, ao });
-    shots.push(await Promise.all(out.map(async (img, v) => ({ img, marks: out.marks[v], probes: out.probes[v], im: await schLoadImg(img) }))));
+    const phone = typeof RGL_PHONE !== 'undefined' && RGL_PHONE;   // sul telefono più piccoli, per la memoria
+    const out = await renderDisplayViews(c, full ? vs : vs.slice(0, 1), { bg: '#ffffff', marks: true, size: phone ? [1900, 1783] : [2600, 2440], probes, hq: true, ao });
+    // dell'immagine servono solo le misure: non si tiene aperta (sul telefono tante immagini aperte finiscono la memoria)
+    shots.push(await Promise.all(out.map(async (img, v) => { const im = await schLoadImg(img); return { img, marks: out.marks[v], probes: out.probes[v], iw: im ? im.naturalWidth : 2600, ih: im ? im.naturalHeight : 2440 }; })));
   }
   return shots;
 }
@@ -1194,7 +1197,7 @@ function propDoc(logo, mark, who, hd, sub = 'PROPOSTA') {
   };
   // un render più grande possibile nel suo riquadro; con num, i numeri delle superfici che si vedono (una volta sola se vicini)
   D.view = (c, num, v, X0, Y0, BW, BH, R, F) => {
-    const iw = v.im ? v.im.naturalWidth : 2600, ih = v.im ? v.im.naturalHeight : 2440, k = Math.min(BW / iw, BH / ih);
+    const iw = v.iw || (v.im ? v.im.naturalWidth : 2600), ih = v.ih || (v.im ? v.im.naturalHeight : 2440), k = Math.min(BW / iw, BH / ih);
     const g = { dw: iw * k, dh: ih * k }; g.dx = X0 + (BW - g.dw) / 2; g.dy = Y0 + (BH - g.dh) / 2;
     pdf.addImage(v.img, 'JPEG', g.dx, g.dy, g.dw, g.dh, `v${D.pn}_${X0}`, 'NONE');
     const put = [];
