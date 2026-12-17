@@ -230,19 +230,19 @@ function espHTML(cid, cc) {
       <button class="btn" onclick="pasteIntoComps(visibleComps('${cid}'), null, () => renderClient('${cid}'))" title="Incolla un elenco di codici e scegli in quali espositori metterli"><svg class="ic"><use href="#i-paste"/></svg> Incolla codici</button>
       <button class="btn red" onclick="addingDisp=!addingDisp; renderClient('${cid}')">${addingDisp ? 'Chiudi' : '<svg class="ic"><use href="#i-plus"/></svg> Aggiungi espositore'}</button></span></div>
     ${addingDisp ? `<div class="card" style="margin-bottom:12px">${dispPickerHTML(`addCompTo('${cid}', '%ID%')`)}</div>` : ''}
-    ${cc.length ? `<div style="display:flex;flex-direction:column;gap:8px">${cc.map(c => compCardHTML(c, cid)).join('')}</div>`
+    ${cc.length ? `<div style="display:flex;flex-direction:column;gap:8px">${(wh => cc.map(c => compCardHTML(c, cid, wh)).join(''))(window.plPropWhere ? plPropWhere(cid) : null)}</div>`
       : `<div class="card empty-note">Nessun espositore per questo cliente.<br>Premi <b><svg class="ic"><use href="#i-plus"/></svg> Aggiungi espositore</b> e scegli quello che ha (o che gli proponi), poi inserisci i campioni.</div>`}
     ${free.length ? `<div class="vhead" style="margin-top:24px"><h2 style="font-size:15px;color:var(--mid)">Composizioni del catalogo libero (senza cliente)</h2></div>
       <div style="display:flex;flex-direction:column;gap:8px">${free.map(c => `<div class="card ecard"><img src="${DISP[c.disp].img}" alt="">
         <div class="info"><div class="t">${esc(c.name)}</div><div class="s">${esc(DISP[c.disp].name)} · ${filledOf(c)}/${c.slots.length} campioni</div></div>
         <div class="acts"><button class="btn" onclick="assignComp('${c.id}','${cid}')">Assegna a questo cliente</button></div></div>`).join('')}</div>` : ''}`;
 }
-function compCardHTML(c, cid) {
+function compCardHTML(c, cid, wh) {   // wh: in quali proposte della pianta è (propnegozio.js)
   const d = DISP[c.disp]; if (!d) return '';
   const f = filledOf(c), shown = c.slots.filter(k => k && SAMPLE[k]).slice(0, 14);
   return `<div class="card ecard"><img src="${d.img}" alt="">
     <div class="info"><div class="t">${esc(c.name)}</div>
-      <div class="s">${esc(d.name)}${d.code ? ' · cod. ' + esc(d.code) : ''} · <b>${f}</b>/${c.slots.length} ${d.mode === 'box' ? 'superfici' : 'campioni'}</div>
+      <div class="s">${esc(d.name)}${d.code ? ' · cod. ' + esc(d.code) : ''} · <b>${f}</b>/${c.slots.length} ${d.mode === 'box' ? 'superfici' : 'campioni'}${wh && wh.has(c.id) ? ' · ' + esc(wh.get(c.id).join(', ')) : ''}</div>
       <div class="sws">${shown.map(k => `<span style="${swatchStyle(SAMPLE[k])}" title="${esc(SAMPLE[k].s + ' ' + SAMPLE[k].c)}"></span>`).join('')}${f > shown.length ? `<span style="display:flex;align-items:center;justify-content:center;font-size:10px;color:var(--mid)">+${f - shown.length}</span>` : ''}</div></div>
     <div class="acts">
       <button class="btn dark" onclick="openComp('${c.id}')">Apri</button>
@@ -273,7 +273,7 @@ function dupCompFor(id, cid) {
 async function delCompFor(id, cid) {
   const c = comps[id]; if (!await ask(`Eliminare "${c.name}" e i suoi ${filledOf(c)} campioni?`)) return;
   delete comps[id];
-  clientScenes(cid).forEach(s => { s.items.forEach(it => { if (it.comp === id) it.comp = null; }); });
+  Object.values(scenes).filter(s => s.client === cid).forEach(s => [s.items, ...(s.props || []).map(p => (p.d && p.d.items) || [])].forEach(l => l.forEach(it => { if (it.comp === id) it.comp = null; })));   // anche sala mostra e altre proposte
   saveComps(); saveScenes(); renderClient(cid);
 }
 
@@ -452,7 +452,7 @@ function showroomHTML(cid) {
       <button class="btn" onclick="planNew('${cid}', true)" title="Una stanza disegnata come la pianta vera del negozio"><svg class="ic"><use href="#i-ruler"/></svg> Aggiungi la pianta del negozio</button>
       <button class="btn" onclick="pasteShowroom('${cid}')" title="Incolla un elenco di codici e scegli in quali espositori della sala mostra metterli"><svg class="ic"><use href="#i-paste"/></svg> Incolla codici</button></div>
     <div class="roomlist">${rooms.map(r => `<div class="roomrow">
-      <div class="info"><b>${esc(r.name)}</b><div class="meta">${r.items.length} espositori · ${fill(r)} campioni · ${r.plan ? 'pianta ' + plFmt(r.w / 100) + ' × ' + plFmt(r.d / 100) + ' m' : r.w + '×' + r.d + ' cm'}</div></div>
+      <div class="info"><b>${esc(r.name)}</b><div class="meta">${r.props && r.props.length > 1 ? r.props.length + ' proposte · ' : ''}${r.items.length} espositori · ${fill(r)} campioni · ${r.plan ? 'pianta ' + plFmt(r.w / 100) + ' × ' + plFmt(r.d / 100) + ' m' : r.w + '×' + r.d + ' cm'}</div></div>
       <button class="btn dark" onclick="go('#/salamostra/${cid}/${r.id}')"><svg class="ic"><use href="#i-play"/></svg> Entra</button>
       <button class="btn" onclick="go('#/ambiente/${r.id}')"><svg class="ic"><use href="#i-pencil"/></svg> Modifica</button>
       ${rooms.length > 1 ? `<button class="btn" title="Elimina questa stanza" onclick="delShowRoom('${r.id}')"><svg class="ic"><use href="#i-trash"/></svg></button>` : ''}</div>`).join('')}</div>
@@ -496,7 +496,7 @@ function scenesHTML(cid, sc) {
       <button class="btn red" onclick="newScene('${cid}')"><svg class="ic"><use href="#i-plus"/></svg> Nuova ambientazione</button></div></div>
     ${sc.length ? `<div class="cgrid">${sc.map(s => `<div class="card ccard" onclick="go('#/ambiente/${s.id}')">
         <h3>${esc(s.name)}</h3><div class="sub">${s.plan ? `Pianta negozio ${plFmt(s.w / 100)} × ${plFmt(s.d / 100)} m` : `Stanza ${s.w}×${s.d} cm`} · aggiornata ${dateIt(s.upd)}</div>
-        <div class="stats"><div><b>${s.items.length}</b>espositori</div></div>
+        <div class="stats"><div><b>${s.items.length}</b>espositori</div>${s.props && s.props.length > 1 ? `<div><b>${s.props.length}</b>proposte</div>` : ''}</div>
         <div style="display:flex;gap:6px" onclick="event.stopPropagation()">
           <button class="btn" onclick="dupScene('${s.id}')"><svg class="ic"><use href="#i-copy"/></svg> Duplica</button>
           <button class="btn" onclick="delScene('${s.id}')"><svg class="ic"><use href="#i-trash"/></svg></button></div></div>`).join('')}</div>`

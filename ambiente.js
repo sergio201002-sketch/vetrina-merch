@@ -335,6 +335,7 @@ function openRoom(id, mode) {
       <div class="sec"><button class="btn" onclick="go('#/cliente/${room.client}')"><svg class="ic"><use href="#i-left"/></svg>${clName}</button></div>
       <div class="sec"><h4>Stanze</h4><div class="roomtabs">${showRooms(room.client).map(r => `<button class="${r.id === room.id ? 'on' : ''}" onclick="go('#/salamostra/${room.client}/${r.id}')">${esc(r.name)}</button>`).join('')}
         <button class="add" onclick="addShowRoom('${room.client}')" title="Aggiungi una stanza alla sala mostra"><svg class="ic"><use href="#i-plus"/></svg> Stanza</button></div></div>
+      ${room.plan ? '<div class="sec" id="plPropsShow" hidden></div>' : ''}
       <div class="sec"><h4>Sala mostra · ${esc(room.name)}</h4><div style="font-weight:800;font-size:17px;font-family:var(--font-display)">${clName}</div>
         <div style="font-size:12px;color:var(--mid);margin:6px 0 10px">Clicca un espositore (qui sotto o nella stanza) per aprirlo: sfogli i girevoli, apri i cassetti, tiri fuori i tozzetti e guardi i campioni.</div>
         <button class="btn dark" onclick="openSampleBoard()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-grid"/></svg> Sistema i campioni</button>
@@ -730,7 +731,8 @@ function renderRoomSide() {
   }
   // elenco "livelli": tutto quello che c'è nella stanza; clic = seleziona
   const items = room.items.slice().sort((a, b) => a.x - b.x || elevY(a) - elevY(b));
-  document.getElementById('roomItemsTitle').textContent = `Espositori nella stanza (${items.length})`;
+  const pn = window.plPropName ? plPropName() : '', elsewhere = pn ? plPropWhere(room.client, room) : new Map();   // più proposte: quelli delle altre
+  document.getElementById('roomItemsTitle').textContent = `Espositori nella stanza (${items.length})${pn ? ' · ' + pn : ''}`;
   document.getElementById('roomItemList').innerHTML = items.length ? items.map(it => {
     const c = comps[it.comp], d = DISP[it.disp], y = elevY(it);
     const where = isUpper(it) ? '<svg class="ic"><use href="#i-cup"/></svg> sopra' : y > 0 ? `h ${y} cm` : 'a terra';
@@ -740,7 +742,7 @@ function renderRoomSide() {
   const inRoom = new Set(room.items.map(i => i.comp));
   const cc = visibleComps(room.client).filter(c => !inRoom.has(c.id) && DISP[c.disp].mode !== 'box');   // i box hanno la loro lista
   document.getElementById('roomAddList').innerHTML = cc.length ? cc.map(c => `<div class="addrow"><img src="${DISP[c.disp].img}" alt="">
-      <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${filledOf(c)} campioni</span></span>
+      <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${filledOf(c)} campioni${elsewhere.has(c.id) ? ' · in ' + esc(elsewhere.get(c.id).join(', ')) : ''}</span></span>
       <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`).join('')
     : `<div style="font-size:12px;color:var(--mid)">Tutti gli espositori del cliente sono già nella stanza.</div>`;
   // box in posa: quelli del cliente e quelli senza cliente (sezione Box), che non sono già nella stanza
@@ -748,7 +750,7 @@ function renderRoomSide() {
     .sort((a, b) => (b.client === room.client) - (a.client === room.client) || (b.upd || 0) - (a.upd || 0)) : [];
   document.getElementById('roomBoxList').innerHTML = bl.length ? bl.map(c => { const s = SAMPLE[c.slots[0]] || SAMPLE[c.slots.find(k => SAMPLE[k])], b = boxOf(c);
     return `<div class="addrow"><i style="width:34px;height:34px;flex:none;border-radius:4px;background:#e7e3db center/cover;${s ? swatchStyle(s) : ''}"></i>
-      <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${c.client === room.client ? 'del cliente' : 'senza cliente'} · ${b.L}×${b.P} cm · ${filledOf(c)} superfici</span></span>
+      <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${c.client === room.client ? 'del cliente' : 'senza cliente'} · ${b.L}×${b.P} cm · ${filledOf(c)} superfici${elsewhere.has(c.id) ? ' · in ' + esc(elsewhere.get(c.id).join(', ')) : ''}</span></span>
       <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`; }).join('')
     : `<div style="font-size:12px;color:var(--mid)">Nessun altro box: fanne uno nuovo qui sotto o nella sezione Box.</div>`;
 }

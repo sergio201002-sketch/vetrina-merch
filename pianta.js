@@ -694,10 +694,11 @@ function planFreeSpot(L, P) {
 /* ════════════════════════════════════════════════════════════
    MODIFICHE: annulla / rifai, ripartenza da 0, 0, salvataggio
    ════════════════════════════════════════════════════════════ */
-function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0, it.grp || '']) }); }
+function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0, it.grp || '']), props: room.props || null }); }   // props: le altre proposte (si spostano con i muri)
 function plPush() { plUndo.push(plSnapshot()); if (plUndo.length > 80) plUndo.shift(); plRedo = []; }
 function plRestore(s) {
   const o = JSON.parse(s); room.plan = o.plan;
+  if (o.props && room.props) { const nm = new Map(room.props.map(p => [p.id, p.name])); room.props = o.props; room.props.forEach(p => { if (nm.has(p.id)) p.name = nm.get(p.id); }); }
   o.items.forEach(([id, x, z, r, g]) => { const it = room.items.find(i => i.id === id); if (it) { it.x = x; it.z = z; it.rot = r; if (g) it.grp = g; else delete it.grp; delete roomModels[it.id]; } });
   PLS.sel = null; PLS.chain = null; plCommit();
 }
@@ -715,7 +716,11 @@ function plNormalize() {
     P.walls.forEach(w => { w.x1 -= dx; w.x2 -= dx; w.z1 -= dz; w.z2 -= dz; });
     [P.cols, P.stairs, P.texts, room.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
     if (P.bg) { P.bg.x -= dx; P.bg.z -= dz; }
-    (P.lights || []).forEach(l => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (l[k] != null) l[k] -= dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (l[k] != null) l[k] -= dz; }); });
+    const lsh = l => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (l[k] != null) l[k] -= dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (l[k] != null) l[k] -= dz; }); };
+    const vsh = v => { if (!v.o) { v.x -= dx; v.z -= dz; } };   // viste scelte per la proposta PDF
+    (P.lights || []).forEach(lsh); (P.shots || []).forEach(vsh);
+    // le altre proposte dello stesso negozio: espositori, scritte, luci e viste si spostano con i muri
+    (room.props || []).forEach(p => { const d = p.d; if (!d) return; [d.items, d.texts].forEach(l => (l || []).forEach(o => { o.x -= dx; o.z -= dz; })); (d.lights || []).forEach(lsh); (d.shots || []).forEach(vsh); });
     if (cam.walk) { cam.walk.x -= dx; cam.walk.z -= dz; }
     const C = PLS.chain; if (C) { C.start.x -= dx; C.start.z -= dz; C.last.x -= dx; C.last.z -= dz; }
     if (PLS.meas) [PLS.meas.a, PLS.meas.b].forEach(p => { if (p) { p.x -= dx; p.z -= dz; } });
@@ -787,8 +792,10 @@ function planOpen() {
   Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null, multi: [] }); PLS.ptrs.clear();
   plV = null; plStatic = null; plInfo = null;
   ['walls', 'cols', 'stairs', 'doors', 'texts', 'lights'].forEach(k => { room.plan[k] = room.plan[k] || []; });
+  if (window.ppPropFix) ppPropFix();               // più proposte dello stesso negozio (propnegozio.js)
   room.items.forEach(it => { it.free = true; });
   v.classList.add('planroom'); v.classList.toggle('pl-big', ui.planLay === 1); v.classList.toggle('pl-3d', ui.planLay === 2);
+  if (window.plPropsRefresh) plPropsRefresh();      // schede delle proposte nel 3D
 }
 function planSideHTML() {
   return `<div class="sec"><h4>${room.showroom ? 'Sala mostra · pianta del negozio' : 'Pianta del negozio'}</h4>
@@ -800,6 +807,7 @@ function planSideHTML() {
         <div class="row">Profondità interna <input type="number" id="plqD" value="700" step="5"> cm</div>
         <div class="row">Spessore muri <input type="number" id="plqT" value="30" step="1"> cm</div>
         <button class="btn dark" onclick="plQuickRect()" style="width:100%">Crea i 4 muri</button></details></div>
+    ${window.plPropsHTML ? `<div class="sec plprops" id="plPropsSec">${plPropsHTML()}</div>` : ''}
     ${window.plPropHTML ? `<div class="sec plprops" id="plPropSec">${plPropHTML()}</div>` : ''}
     <div class="sec plprops" id="plAmbSec">${plAmbHTML()}</div>
     <div class="sec plprops" id="plBgSec">${plBgHTML()}</div>

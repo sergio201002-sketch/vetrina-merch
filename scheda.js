@@ -1162,7 +1162,7 @@ async function propBoxShots(list, wait, full = true) {
 }
 /* il documento: la copertina (logo, linee tratteggiate, nome, data) e quello che serve alle pagine.
    hd = il nome nell'intestazione delle pagine (senza: il cliente del box della pagina) */
-function propDoc(logo, mark, who, hd) {
+function propDoc(logo, mark, who, hd, sub = 'PROPOSTA') {
   const now = new Date(), dd = String(now.getDate()).padStart(2, '0'), mo = String(now.getMonth() + 1).padStart(2, '0'), yy = now.getFullYear();
   const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3', compress: true }), W = 420, RED = [215, 25, 32];
   const D = { pdf, W, RED, pn: 1, ymd: `${yy}${mo}${dd}` };
@@ -1173,7 +1173,7 @@ function propDoc(logo, mark, who, hd) {
   pdf.setDrawColor(150, 150, 150); pdf.setLineWidth(0.25); pdf.setLineDashPattern([1.2, 0.9], 0);
   pdf.line(23.6, 128, 396.4, 128); pdf.line(23.6, 198.5, 396.4, 198.5); pdf.setLineDashPattern([], 0);
   ink(); fit(who, 40, 360, true); pdf.text(who, W / 2, 164, { align: 'center' });
-  font(25); pdf.text(`${dd}.${mo}.${yy} - PROPOSTA`, W / 2, 220.5, { align: 'center' });
+  font(25); pdf.text(`${dd}.${mo}.${yy} - ${sub}`, W / 2, 220.5, { align: 'center' });
   // ogni pagina: in alto logo, cliente e titolo tra le linee; in fondo la nota in rosso e il numero della pagina
   D.head = (title, c) => {
     pdf.addPage('a3', 'landscape'); D.pn++; ink(); pdf.setLineWidth(0.18);

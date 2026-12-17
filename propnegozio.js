@@ -16,6 +16,8 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .pp-chip button { border: none; background: transparent; font-size: 12px; font-weight: 700; padding: 4px 8px; cursor: pointer; color: var(--dark); }
 .pp-chip button:hover { background: #efeee9; }
 .pp-chip button + button { border-left: 1px solid var(--border); color: var(--mid); padding: 4px 7px; }
+.roomtabs.float:not(.proptabs) ~ .proptabs { top: 50px; }
+#viewRoom.tour .proptabs { display: none; }
 .pp-who { width: 100%; box-sizing: border-box; border: 1px solid var(--border); border-radius: 8px; padding: 9px 10px; font: inherit; font-weight: 700; }
 </style>`);
 
@@ -38,7 +40,7 @@ function plShotAdd() {
     S.push({ x: r(k.x), z: r(k.z), y: r(k.y != null ? k.y : PL_EYE), yaw: r(k.yaw), pitch: r(k.pitch), f: k.f || 0.85, cut: low ? 'all' : '' });
   } else S.push({ o: { yaw: r(cam.yaw), tilt: r(cam.tilt), zoom: cam.zoom || 1, px: r(cam.px || 0), pz: r(cam.pz || 0) } });
   saveRoom(); plPropRefresh();
-  toast(`Vista ${S.length} aggiunta alla proposta PDF`);
+  toast(plPropName() ? `Vista ${S.length} della ${plPropName()} aggiunta al PDF` : `Vista ${S.length} aggiunta alla proposta PDF`);
 }
 function plShotGo(i) {
   const s = room && room.plan && (room.plan.shots || [])[i]; if (!s || (window.TOUR && TOUR.on)) return;
@@ -59,6 +61,170 @@ function plPropHTML() {
 }
 function plPropRefresh() { const el = document.getElementById('plPropSec'); if (el && room && room.plan) el.innerHTML = plPropHTML(); }
 
+/* ════════════════════════════════════════════════════════════
+   PIÙ PROPOSTE DELLO STESSO NEGOZIO: il cliente sceglie quale.
+   Muri, pareti, porte, finestre, colonne, scale, piantina e altezza sono in comune; ogni proposta ha i suoi espositori e box
+   (room.items), le luci, luce e pavimento del 3D, le scritte e le viste scelte (room.plan.lights / amb / texts / shots).
+   room.props = [{ id, name, d }], room.propCur = quella aperta: i suoi dati sono al loro posto (senza d), le altre li tengono in d.
+   Copia di una proposta: anche gli espositori e i box sono copie (si cambiano i materiali senza toccare l'altra).
+   ════════════════════════════════════════════════════════════ */
+const PP_OWN = ['lights', 'amb', 'texts', 'shots'];
+const plProps = () => room && room.plan && room.props && room.props.length ? room.props : null;
+const ppPropCur = () => { const P = plProps(); return P && P.find(p => p.id === room.propCur); };
+function plPropName() { const P = plProps(), c = ppPropCur(); return P && P.length > 1 && c ? c.name : ''; }   // function: si legge anche da ambiente.js (window)
+function ppPropTake() { const d = { items: room.items }; PP_OWN.forEach(k => { if (room.plan[k] !== undefined) d[k] = room.plan[k]; }); return d; }
+function ppPropPut(d) {
+  room.items = d.items || [];
+  PP_OWN.forEach(k => { if (d[k] !== undefined) room.plan[k] = d[k]; else delete room.plan[k]; });
+  room.plan.lights = room.plan.lights || []; room.plan.texts = room.plan.texts || [];
+  room.items.forEach(it => { it.free = true; });
+}
+/* sempre una (e una sola) proposta aperta senza d */
+function ppPropFix() {
+  const P = room && room.props; if (!P || !P.length) return;
+  if (!P.some(p => p.id === room.propCur)) room.propCur = (P.find(p => !p.d) || P[0]).id;
+  P.forEach(p => { if (p.id === room.propCur) delete p.d; else if (!p.d) p.d = { items: [] }; });
+}
+function ppPropEnsure() { if (!plProps()) { room.props = [{ id: uid(), name: 'Proposta 1' }]; room.propCur = room.props[0].id; } }
+/* mette al suo posto la proposta id (senza salvare né ridisegnare) */
+function ppPropSwap(id) {
+  const P = plProps(), cur = ppPropCur(), nx = P && P.find(p => p.id === id);
+  if (!nx || !cur || nx === cur) return false;
+  cur.d = ppPropTake(); ppPropPut(nx.d || { items: [] }); delete nx.d; room.propCur = id;
+  roomModels = {}; return true;
+}
+const ppPropItems = p => p.id === room.propCur ? room.items : (p.d && p.d.items) || [];
+function ppPropAfter() {
+  roomSel = null; if (window.PLS) { PLS.sel = null; PLS.multi = []; }
+  plUndo = []; plRedo = []; plStatic = null;
+  saveRoom(); renderRoom(); plPropsRefresh();
+}
+function ppPropLeave() { if (window.TOUR && TOUR.on) tourEnd(); if (showSel) closeSample(); }
+function plPropGo(id) {
+  if (!plProps() || id === room.propCur) return;
+  ppPropLeave();
+  if (!ppPropSwap(id)) return;
+  ppPropAfter();
+  toast(`${ppPropCur().name}: ${room.items.length ? `${room.items.length} tra espositori e box` : 'ancora vuota, metti gli espositori'}`);
+}
+function ppPropNextName() { const P = plProps() || []; let k = P.length + 1; while (P.some(p => p.name === 'Proposta ' + k)) k++; return 'Proposta ' + k; }
+/* copia degli espositori di una proposta: gli stessi, con id nuovi; anche gli espositori e i box del cliente sono copie */
+function ppPropCopyItems(items) {
+  const map = {}, out = JSON.parse(JSON.stringify(items));
+  out.forEach(it => {
+    it.id = uid(); it.free = true;
+    const c = comps[it.comp]; if (!c) return;
+    if (!map[c.id]) { const x = JSON.parse(JSON.stringify(c)); x.id = uid(); x.upd = Date.now(); comps[x.id] = x; map[c.id] = x.id; }
+    it.comp = map[c.id];
+  });
+  return out;
+}
+function plPropNew(copy) {
+  if (!room || !room.plan) return;
+  ppPropLeave(); ppPropEnsure();
+  const cur = ppPropCur(), now = ppPropTake(), cl = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+  const d = copy ? { items: ppPropCopyItems(now.items), lights: cl(now.lights), amb: cl(now.amb), texts: cl(now.texts), shots: cl(now.shots) }
+    : { items: [], lights: [], amb: cl(now.amb), texts: [], shots: [] };
+  if (copy) saveComps();
+  const p = { id: uid(), name: ppPropNextName(), d };
+  room.props.push(p); ppPropSwap(p.id); ppPropAfter();
+  toast(copy ? `${p.name}: copia della ${cur.name}. Espositori e box sono copie: cambiali senza toccare l'altra` : `${p.name}: stesso negozio, ancora vuota. Metti espositori e box`, 5000);
+}
+/* da un'altra pianta dello stesso cliente (fatta duplicando il negozio): i suoi espositori diventano una proposta di questo */
+async function plPropFrom(sid) {
+  const s = scenes[sid]; if (!s || !s.plan || !room || !room.plan) return;
+  ppPropLeave(); ppPropEnsure();
+  const cl = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+  const parts = s.props && s.props.length ? s.props.map(p => ({ name: p.name, d: p.id === s.propCur ? Object.assign({ items: s.items }, ...PP_OWN.map(k => ({ [k]: s.plan[k] }))) : p.d || { items: [] } }))
+    : [{ name: s.name, d: Object.assign({ items: s.items }, ...PP_OWN.map(k => ({ [k]: s.plan[k] }))) }];
+  let first = null;
+  parts.forEach(x => {
+    const d = { items: cl(x.d.items || []) }; PP_OWN.forEach(k => { if (x.d[k] !== undefined) d[k] = cl(x.d[k]); });
+    d.items.forEach(it => { it.id = uid(); it.free = true; });
+    const name = x.name && x.name !== room.name && !/\(copia\)/.test(x.name) && !room.props.some(p => p.name === x.name) ? x.name : ppPropNextName();
+    const p = { id: uid(), name, d }; room.props.push(p); if (!first) first = p;
+  });
+  ppPropSwap(first.id); ppPropAfter();
+  const n = parts.length;
+  if (await ask(`${n > 1 ? `Le ${n} proposte di «${s.name}» ora sono proposte di questo negozio.` : `Gli espositori di «${s.name}» ora sono una proposta di questo negozio: «${first.name}».`}\n\nEliminare la pianta «${s.name}»? Gli espositori e i box restano (sono nella proposta).`, { ok: 'Elimina' })) {
+    delete scenes[sid];
+    const c = clients[s.client]; if (c && c.showroom === sid) { const r = showRooms(s.client)[0]; c.showroom = r ? r.id : ''; saveClients(); }
+    saveScenes(); plPropsRefresh();
+  }
+}
+/* espositori e box che sono solo in queste proposte (non in altre proposte, stanze o pacchetti): si eliminano con loro */
+function ppOnlyComps(ids) {
+  const gone = new Set(ids), mine = new Set();
+  room.props.forEach(p => { if (gone.has(p.id)) ppPropItems(p).forEach(it => { if (it.comp) mine.add(it.comp); }); });
+  Object.values(scenes).forEach(s => {
+    const lists = s === room ? room.props.filter(p => !gone.has(p.id)).map(ppPropItems) : [s.items || [], ...(s.props || []).map(p => (p.d && p.d.items) || [])];
+    lists.forEach(l => l.forEach(it => mine.delete(it.comp)));
+  });
+  return [...mine].filter(id => comps[id]);
+}
+async function ppPropDrop(ids, msg) {
+  const only = ppOnlyComps(ids);
+  if (!await ask(msg + (only.length ? `\n\n${only.length === 1 ? 'Si elimina anche l\'espositore (o il box) che c\'è solo lì' : `Si eliminano anche i ${only.length} espositori e box che ci sono solo lì`}.` : ''), { ok: 'Elimina' })) return false;
+  ppPropLeave();
+  if (ids.includes(room.propCur)) ppPropSwap(room.props.find(p => !ids.includes(p.id)).id);
+  room.props = room.props.filter(p => !ids.includes(p.id));
+  only.forEach(id => delete comps[id]); if (only.length) saveComps();
+  ppPropAfter(); return true;
+}
+function plPropDel() {
+  const P = plProps(), c = ppPropCur(); if (!P || P.length < 2) return;
+  ppPropDrop([c.id], `Eliminare «${c.name}»?`).then(ok => { if (ok) toast(`Proposta eliminata: adesso c'è la ${ppPropCur().name}`); });
+}
+function plPropKeep() {
+  const P = plProps(), c = ppPropCur(); if (!P || P.length < 2) return;
+  const others = P.filter(p => p !== c);
+  ppPropDrop(others.map(p => p.id), `Il cliente ha scelto «${c.name}»: elimino ${others.length === 1 ? `«${others[0].name}»` : `le altre ${others.length} proposte`}?`).then(ok => { if (ok) toast(`Resta «${c.name}»`); });
+}
+function plPropRename(v) { const c = ppPropCur(); if (!c || !v.trim()) return plPropsRefresh(); c.name = v.trim(); saveRoom(); plPropsRefresh(); renderRoomSide(); }
+/* le altre piante dello stesso cliente (per prenderne gli espositori) */
+const ppOtherPlans = () => Object.values(scenes).filter(s => s.plan && s.client === room.client && s.id !== room.id && !s.pack).sort((a, b) => (b.upd || 0) - (a.upd || 0));
+function plPropsHTML() {
+  const P = plProps(), c = ppPropCur(), oth = ppOtherPlans();
+  return `<h4>Proposte${P && P.length > 1 ? ' · ' + P.length : ''}</h4>
+    ${P && P.length > 1 ? `<div class="roomtabs" style="margin-bottom:8px">${P.map(p => `<button class="${p === c ? 'on' : ''}" onclick="plPropGo('${p.id}')">${esc(p.name)}</button>`).join('')}</div>` : ''}
+    ${P ? `<div class="row">Nome <input type="text" value="${esc(c.name)}" onchange="plPropRename(this.value)"></div>`
+      : `<div class="s">Più disposizioni dello stesso negozio da far scegliere al cliente: muri, porte e finestre in comune, espositori e box diversi.</div>`}
+    <div class="btns"><button class="btn" onclick="plPropNew(1)" title="Una proposta nuova uguale a questa: poi sposti, togli o cambi espositori e box (sono copie)"><svg class="ic"><use href="#i-copy"/></svg> Nuova: copia di questa</button>
+      <button class="btn" onclick="plPropNew(0)" title="Una proposta nuova con lo stesso negozio e senza espositori"><svg class="ic"><use href="#i-plus"/></svg> Nuova vuota</button></div>
+    ${P && P.length > 1 ? `<div class="btns"><button class="btn" onclick="plPropKeep()" title="Restano solo questa proposta e i suoi espositori: le altre si eliminano">Il cliente ha scelto questa</button>
+      <button class="btn" onclick="plPropDel()" title="Elimina questa proposta"><svg class="ic"><use href="#i-trash"/></svg></button></div>
+      <div class="s">Muri, porte, finestre, colonne e scale sono in comune: se li cambi, cambiano in tutte. Ogni proposta ha i suoi espositori, box, luci, pavimento e viste. Nel PDF ci sono tutte.</div>` : ''}
+    ${oth.length ? `<details class="plq"><summary>Prendi da un'altra pianta del cliente</summary>
+      <div class="s">Se hai duplicato il negozio: gli espositori di quella pianta diventano una proposta di questa (stessi muri).</div>
+      <div class="btns">${oth.map(s => `<button class="btn" onclick="plPropFrom('${s.id}')">${esc(s.name)} · ${s.items.length} espositori${s.props && s.props.length > 1 ? ` · ${s.props.length} proposte` : ''}</button>`).join('')}</div></details>` : ''}`;
+}
+/* schede in alto a sinistra nel 3D (e nella sala mostra) per passare da una proposta all'altra */
+function plPropsRefresh() {
+  const P = plProps(), box = document.getElementById('room3d');
+  const sec = document.getElementById('plPropsSec'); if (sec && room && room.plan) sec.innerHTML = plPropsHTML();
+  const ss = document.getElementById('plPropsShow');
+  if (ss) { ss.hidden = !(P && P.length > 1); ss.innerHTML = P && P.length > 1 ? `<h4>Proposte</h4><div class="roomtabs">${P.map(p => `<button class="${p.id === room.propCur ? 'on' : ''}" onclick="plPropGo('${p.id}')">${esc(p.name)}</button>`).join('')}</div>` : ''; }
+  let t = document.getElementById('plPropTabs');
+  if (!box || !(P && P.length > 1)) { if (t) t.remove(); }
+  else {
+    if (!t) { const cc = box.querySelector('.camctl'); if (!cc) return; cc.insertAdjacentHTML('beforebegin', '<div class="roomtabs float proptabs" id="plPropTabs"></div>'); t = document.getElementById('plPropTabs'); }
+    t.innerHTML = P.map(p => `<button class="${p.id === room.propCur ? 'on' : ''}" onclick="event.stopPropagation(); plPropGo('${p.id}')">${esc(p.name)}</button>`).join('');
+  }
+  plPropRefresh(); const a = document.getElementById('plAmbSec'); if (a && window.plAmbHTML) a.innerHTML = plAmbHTML();
+}
+/* dove sono gli espositori: nome della proposta, per gli elenchi (cliente e stanza) */
+function plPropWhere(cid, only) {
+  const m = new Map();
+  Object.values(scenes).forEach(s => {
+    if (s.client !== cid || !s.plan || !s.props || s.props.length < 2 || (only && s !== only)) return;
+    s.props.forEach(p => {
+      if (only && p.id === s.propCur) return;
+      (p.id === s.propCur ? s.items : (p.d && p.d.items) || []).forEach(it => { if (!it.comp) return; const a = m.get(it.comp) || []; if (!a.includes(p.name)) a.push(p.name); m.set(it.comp, a); });
+    });
+  });
+  return m;
+}
+
 /* ── che cosa c'è nel negozio ── */
 const ppMain = () => room.items.filter(it => !isUpper(it) && DISP[it.disp]);
 const ppSwings = () => ppMain().filter(it => DISP[it.disp].mode === 'swing' && comps[it.comp] && DISP[it.disp].geo && DISP[it.disp].geo.ext);
@@ -67,12 +233,20 @@ function ppBoxes() {   // in giro dall'ingresso, come le tappe del tour; un box 
   return [...new Map(propBoxes(order.filter(it => DISP[it.disp].mode === 'box').map(it => comps[it.comp])).map(c => [c.id, c])).values()];
 }
 
-/* ── finestra prima del PDF: nome in copertina e pagine ── */
+/* ── finestra prima del PDF: nome in copertina, proposte e pagine ── */
+function ppCountOf(items) {
+  const main = items.filter(it => !isUpper(it) && DISP[it.disp]), bxs = main.filter(it => DISP[it.disp].mode === 'box');
+  return { n: main.length - bxs.length, b: bxs.length,
+    sw: main.filter(it => DISP[it.disp].mode === 'swing' && comps[it.comp] && DISP[it.disp].geo && DISP[it.disp].geo.ext).length,
+    bx: new Set(propBoxes(bxs.map(it => comps[it.comp])).map(c => c.id)).size };
+}
+const ppCountTxt = k => [k.n ? `${k.n} espositor${k.n === 1 ? 'e' : 'i'}` : '', k.b ? `${k.b} box` : ''].filter(Boolean).join(' · ') || 'vuota';
 function plPropAsk() {
   if (!room || !room.plan) return;
   if (window.TOUR && TOUR.on) tourEnd();
   const o = Object.assign({ plan: 1, top: 1, views: 1, swing: 1, box: 1, full: 0 }, ui.propPl || {});
-  const S = room.plan.shots || [], sw = ppSwings(), bx = ppBoxes(), cl = clients[room.client];
+  const P = plProps(), multi = !!(P && P.length > 1), cnt = (multi ? P.map(ppPropItems) : [room.items]).map(ppCountOf);
+  const nsw = Math.max(...cnt.map(k => k.sw)), nbx = Math.max(...cnt.map(k => k.bx)), S = room.plan.shots || [], cl = clients[room.client];
   const row = (k, t, d, off) => `<label class="sch-one"${off ? ' style="opacity:.45"' : ''}><input type="checkbox" data-k="${k}"${o[k] && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
     <span><b>${t}</b><br><small>${d}</small></span></label>`;
   let m = document.getElementById('ppAsk'); if (m) m.remove();
@@ -81,24 +255,28 @@ function plPropAsk() {
     <div style="padding:6px 18px 18px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 120px);overflow:auto">
       <div class="sch-t">Nome in copertina</div>
       <input class="pp-who" id="ppWho" value="${esc(cl ? cl.name : room.name)}">
-      <div class="sch-t">Pagine</div>
+      ${multi ? `<div class="sch-t">Proposte da mettere</div>
+        ${P.map((p, i) => `<label class="sch-one"><input type="checkbox" data-p="${p.id}" checked><span><b>${esc(p.name)}</b><br><small>${ppCountTxt(cnt[i])}</small></span></label>`).join('')}` : ''}
+      <div class="sch-t">Pagine${multi ? ' di ogni proposta' : ''}</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
-      ${row('views', 'Viste 3D', S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "Dall'ingresso e dagli angoli del negozio (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
-      ${row('swing', sw.length > 1 ? 'Girevoli aperti' : 'Girevole aperto', sw.length ? `La pianta con ${sw.length > 1 ? `i ${sw.length} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${sw.length > 1 ? 'no' : ''}` : 'Nel negozio non ci sono girevoli', !sw.length)}
-      ${row('box', 'Box con i prodotti', bx.length ? `${bx.length === 1 ? 'Il box' : `I ${bx.length} box`}: render con i numeri sulle superfici e l'elenco dei prodotti` : 'Nel negozio non ci sono box con i materiali', !bx.length)}
-      ${row('full', 'Box: anche viste e misure', 'Per ogni box altre 3 pagine: viste, pianta e vista frontale con le quote', !bx.length)}
+      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, dall'ingresso e dagli angoli" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "Dall'ingresso e dagli angoli del negozio (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
+      ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
+      ${row('box', 'Box con i prodotti', nbx ? (multi ? "I box di ogni proposta: render con i numeri sulle superfici e l'elenco dei prodotti (un box uguale in più proposte, una volta sola)" : `${nbx === 1 ? 'Il box' : `I ${nbx} box`}: render con i numeri sulle superfici e l'elenco dei prodotti`) : 'Nel negozio non ci sono box con i materiali', !nbx)}
+      ${row('full', 'Box: anche viste e misure', 'Per ogni box altre 3 pagine: viste, pianta e vista frontale con le quote', !nbx)}
       <button class="btn red" id="ppGo" style="justify-content:center;padding:12px"><svg class="ic"><use href="#i-download"/></svg> Crea il PDF</button>
       <button class="btn" id="ppNo">Annulla</button></div></div></div>`);
   m = document.getElementById('ppAsk');
   m.addEventListener('click', e => { if (e.target === m) m.remove(); });
   m.querySelector('#ppNo').onclick = () => m.remove();
   m.querySelector('#ppGo').onclick = () => {
+    const props = [...m.querySelectorAll('input[data-p]')].filter(i => i.checked).map(i => i.dataset.p);
+    if (multi && !props.length) return toast('Scegli almeno una proposta');
     const c = {}; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
     ui.propPl = Object.assign({}, ui.propPl || {}, c); saveUI();
     const who = m.querySelector('#ppWho').value.trim(), x = Object.assign({}, o, c);
     m.remove();
-    plPropExport(Object.assign(x, { who, swing: !!(sw.length && x.swing), box: !!(bx.length && x.box), full: !!(bx.length && x.box && x.full) }));
+    plPropExport(Object.assign(x, { who, props, swing: !!(nsw && x.swing), box: !!(nbx && x.box), full: !!(nbx && x.box && x.full) }));
   };
 }
 
@@ -309,53 +487,83 @@ function ppPageTop(D, s) {
 }
 
 /* ── la proposta ── */
+/* pagina che apre una proposta (quando nel PDF ce n'è più di una) */
+function ppPageDivider(D, pt) {
+  const { pdf } = D, t = pt.name.toUpperCase();
+  D.head('');
+  D.ink(); D.fit(t, 46, 360, true); pdf.text(t, D.W / 2, 140, { align: 'center' });
+  D.font(16); pdf.text(ppCountTxt(pt.k).toUpperCase(), D.W / 2, 156, { align: 'center' });
+  D.foot();
+}
+const ppSig = c => JSON.stringify(Object.assign({}, c, { id: 0, upd: 0, client: 0, explicit: 0 }));
 async function plPropExport(o) {
   const box = document.getElementById('room3d'); if (!room || !room.plan || !box) return;
+  if (window.TOUR && TOUR.on) tourEnd();
   if (showSel) closeSample();
   if (roomSel) { roomSel = null; renderRoom(); }   // il riquadro rosso della selezione non va nelle immagini
+  const P = plProps(), named = !!(P && P.length > 1);
+  const ids = named ? (o.props && o.props.length ? o.props : P.map(p => p.id)).filter(id => P.some(p => p.id === id)) : [null];
   const wait = document.createElement('div'); wait.className = 'sch-wait'; wait.textContent = 'Preparo la proposta…'; document.body.appendChild(wait);
-  const say2 = t => { wait.textContent = t; }, sw = o.swing ? ppSwings() : [], bx = o.box ? ppBoxes() : [], img = {};
+  const orig = room.propCur, parts = [];
   let gl = false;
   try {
     await loadPdfLibs();
     const [logo, mark] = await propMarks();
-    if (o.plan || o.top || o.views || sw.length) {
-      const keep = { cam: JSON.parse(JSON.stringify(cam)), css: box.style.cssText, gl: ui.roomGL, plV: plV ? Object.assign({}, plV) : null };
-      try {
-        // il 3D veloce serve per le immagini: se è spento si accende per un momento
-        if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
-        gl = !!(window.RoomGL && RoomGL.on && RoomGL.rdr);
-        if (gl && o.plan) { say2('Preparo la pianta…'); img.plan = await ppShotPlan(box); }
-        if (gl && o.top) { say2("Preparo la vista dall'alto…"); img.top = await ppShotTop(box); }
-        if (gl && o.views) {
-          const V = ppViews(); img.views = [];
-          ppBox(box, PP_VIEW[2] / PP_VIEW[3]);
-          for (const [i, v] of V.entries()) { say2(`Preparo le viste 3D: ${i + 1} di ${V.length}…`); const s = await ppSnap(v, []); if (s) img.views.push(s); }
+    const keep = { cam: JSON.parse(JSON.stringify(cam)), css: box.style.cssText, gl: ui.roomGL, plV: plV ? Object.assign({}, plV) : null };
+    try {
+      for (const id of ids) {
+        // una proposta dopo l'altra al suo posto nel negozio (poi si torna a quella aperta)
+        if (id && id !== room.propCur) { ppPropSwap(id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
+        const pt = { name: id ? ppPropCur().name : '', k: ppCountOf(room.items), sw: o.swing ? ppSwings() : [], bx: o.box ? ppBoxes() : [], img: {} }, img = pt.img;
+        parts.push(pt);
+        const say2 = t => { wait.textContent = (ids.length > 1 ? pt.name + ' · ' : '') + t; };
+        if (o.plan || o.top || o.views || pt.sw.length) {
+          // il 3D veloce serve per le immagini: se è spento si accende per un momento
+          if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
+          gl = !!(window.RoomGL && RoomGL.on && RoomGL.rdr);
+          if (gl && o.plan) { say2('preparo la pianta…'); img.plan = await ppShotPlan(box); }
+          if (gl && o.top) { say2("preparo la vista dall'alto…"); img.top = await ppShotTop(box); }
+          if (gl && o.views) {
+            const V = ppViews(); img.views = [];
+            ppBox(box, PP_VIEW[2] / PP_VIEW[3]);
+            for (const [i, v] of V.entries()) { say2(`preparo le viste 3D: ${i + 1} di ${V.length}…`); const s = await ppSnap(v, []); if (s) img.views.push(s); }
+          }
+          if (gl && pt.sw.length) { say2(pt.sw.length > 1 ? 'apro i girevoli…' : 'apro il girevole…'); img.swing = await ppShotSwing(box, pt.sw); }
         }
-        if (gl && sw.length) { say2(sw.length > 1 ? 'Apro i girevoli…' : 'Apro il girevole…'); img.swing = await ppShotSwing(box, sw); }
-      } finally {
-        box.style.cssText = keep.css;
-        Object.keys(cam).forEach(k => { if (!(k in keep.cam)) delete cam[k]; }); Object.assign(cam, keep.cam);
-        if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
-        applyCam();
-        if (keep.plV && document.getElementById('plSvg')) { plV = keep.plV; plStatic = null; planDraw(); }
-        if (window.RoomGL) RoomGL.poke(800);
+        if (!img.plan && o.plan) img.planSvg = await ppPlanSVG();   // senza 3D veloce: la pianta disegnata
       }
+    } finally {
+      box.style.cssText = keep.css;
+      Object.keys(cam).forEach(k => { if (!(k in keep.cam)) delete cam[k]; }); Object.assign(cam, keep.cam);
+      if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
+      if (orig && room.propCur !== orig) { ppPropSwap(orig); renderRoom(); }
+      applyCam();
+      if (keep.plV && document.getElementById('plSvg')) { plV = keep.plV; plStatic = null; planDraw(); }
+      if (window.RoomGL) RoomGL.poke(800);
     }
-    if (!img.plan && o.plan) img.planSvg = await ppPlanSVG();   // senza 3D veloce: la pianta disegnata
-    const bshots = bx.length ? await propBoxShots(bx, wait, !!o.full) : [];
-    say2('Creo il PDF…');
+    // i box: un box uguale in più proposte (stessi materiali e stesso nome) si fotografa e si mette una volta sola
+    const all = [], seen = new Map();
+    parts.forEach(pt => { pt.bi = []; pt.bx.forEach(c => { const s = ppSig(c); if (!seen.has(s)) { seen.set(s, all.length); pt.bi.push(all.length); all.push(c); } }); });
+    const bshots = all.length ? await propBoxShots(all, wait, !!o.full) : [];
+    wait.textContent = 'Creo il PDF…';
     const cl = clients[room.client], who = o.who || (cl ? cl.name : room.name);
-    const D = propDoc(logo, mark, who.toUpperCase(), who);
-    if (img.plan) ppPagePlan(D, img.plan, 'PIANTA', true);
-    else if (img.planSvg) ppPagePlan(D, img.planSvg, 'PIANTA', true);
-    if (img.top) ppPageTop(D, img.top);
-    (img.views || []).forEach(s => { D.head(''); ppImg(D, s, ...PP_VIEW); D.foot(); });
-    if (img.swing) ppPagePlan(D, img.swing, sw.length > 1 ? 'PIANTA CON ESPOSITORI GIREVOLI APERTI' : 'PIANTA CON ESPOSITORE GIREVOLE APERTO');
-    if (bx.length) propBoxPages(D, bx, bshots, !!o.full);
+    const D = propDoc(logo, mark, who.toUpperCase(), who, ids.length > 1 ? 'PROPOSTE' : 'PROPOSTA'), head0 = D.head;
+    let pages = 0;
+    parts.forEach(pt => {
+      const pre = named ? pt.name.toUpperCase() : '';
+      D.head = (t, c) => { pages++; head0(pre && t ? `${pre} · ${t}` : pre || t, c); };
+      if (ids.length > 1) { ppPageDivider(D, pt); pages--; }
+      if (pt.img.plan) ppPagePlan(D, pt.img.plan, 'PIANTA', true);
+      else if (pt.img.planSvg) ppPagePlan(D, pt.img.planSvg, 'PIANTA', true);
+      if (pt.img.top) ppPageTop(D, pt.img.top);
+      (pt.img.views || []).forEach(s => { D.head(''); ppImg(D, s, ...PP_VIEW); D.foot(); });
+      if (pt.img.swing) ppPagePlan(D, pt.img.swing, pt.sw.length > 1 ? 'PIANTA CON ESPOSITORI GIREVOLI APERTI' : 'PIANTA CON ESPOSITORE GIREVOLE APERTO');
+      if (pt.bi.length) propBoxPages(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
+    });
+    D.head = head0;
     wait.remove();
-    if (D.pn === 1) return say('Nella proposta non c\'è nessuna pagina: scegline almeno una.');
-    if (!gl && (o.top || o.views || sw.length)) toast('Senza il 3D veloce la proposta ha solo la pianta disegnata e i box', 4500);
-    return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_Proposta.pdf`, 'La proposta è pronta');
+    if (!pages) return say('Nella proposta non c\'è nessuna pagina: scegline almeno una.');
+    if (!gl && (o.top || o.views || parts.some(pt => pt.sw.length))) toast('Senza il 3D veloce la proposta ha solo la pianta disegnata e i box', 4500);
+    return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_${ids.length > 1 ? 'Proposte' : 'Proposta'}.pdf`, ids.length > 1 ? 'Le proposte sono pronte' : 'La proposta è pronta');
   } catch (e) { console.error(e); wait.remove(); say('Non riesco a creare la proposta (serve internet per il motore 3D e il PDF). Riprova.'); }
 }
