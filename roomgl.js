@@ -482,6 +482,21 @@ const RoomGL = {
     if (this.updateCamera()) { this.updateMatrices(false); this.updateVisibility(); this.draw(); }
     if (performance.now() < this.until) this.raf = requestAnimationFrame(() => this.loop());
   },
+  /* foto per la proposta PDF (propnegozio.js): la vista di adesso con pr pixel per ogni px, su fondo bianco.
+     pts = punti del negozio (x, y in giù, z, in cm) → dove cadono nell'immagine (0..1); hide(userData) = pezzi da non mostrare */
+  shot(pr, pts = [], hide = null) {
+    if (!this.on || !this.rdr || !this.updateCamera()) return null;
+    const T = this.T, W = this._w, H = this._h, bg = this.scene.background;
+    this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._pr = pr;
+    this.updateMatrices(true); this.updateVisibility();
+    if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
+    this.scene.background = new T.Color(0xffffff);
+    this.draw();
+    const url = this.canvas.toDataURL('image/jpeg', 0.9);
+    this.scene.background = bg; this._pr = 0; this.updateVisibility();   // alla prossima immagine torna la densità dello schermo
+    const c = this.camera; c.updateMatrixWorld();
+    return { url, w: W * pr, h: H * pr, pts: pts.map(([x, y, z]) => { const v = new T.Vector3(x, y, z).applyMatrix4(this.view.matrix).project(c); return [(v.x + 1) / 2, (1 - v.y) / 2]; }) };
+  },
   /* clic: il pezzo 3D sotto il dito → l'elemento della stanza CSS corrispondente */
   hit(x, y) {
     if (!this.on || !this.camera) return null;

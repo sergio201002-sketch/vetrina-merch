@@ -317,12 +317,14 @@ function planScene3D() {
 /* muri del perimetro tra la telecamera e il negozio: si vedono tagliati bassi (come nei programmi di arredo) */
 function planCutaway() {
   if (!plInfo || !room || !room.plan) return;
-  const walk = cam.walk && !cam.focus, a = cam.yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
+  // proposta PDF (k.cut, propnegozio.js): dall'alto i muri davanti si tagliano come nella vista 3D ('front'), o tutti ('all')
+  const k = cam.walk && !cam.focus ? cam.walk : null, walk = !!k && !k.cut, yaw = k && k.cut ? k.yaw : cam.yaw, tilt = k && k.cut ? -k.pitch : cam.tilt;
+  const a = yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
   // tour: muri bassi solo se scelti, e solo dall'alto (dentro e mentre si costruisce i muri sono interi)
   const tour = window.TOUR && TOUR.on, tourLow = tour && !!ui.planLow && (TOUR.mode === 'over' || (TOUR.mode === 'fly' && !TOUR.wasIn));
   room.plan.walls.forEach((w, i) => {
     const n = plInfo.nin[w.id] || [0, 0];
-    const cut = tour ? tourLow : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && cam.tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
+    const cut = tour ? tourLow : k && k.cut === 'all' ? true : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
     const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
     if (f) f.style.visibility = cut ? 'hidden' : '';
     if (l) l.style.visibility = cut ? '' : 'hidden';
@@ -798,6 +800,7 @@ function planSideHTML() {
         <div class="row">Profondità interna <input type="number" id="plqD" value="700" step="5"> cm</div>
         <div class="row">Spessore muri <input type="number" id="plqT" value="30" step="1"> cm</div>
         <button class="btn dark" onclick="plQuickRect()" style="width:100%">Crea i 4 muri</button></details></div>
+    ${window.plPropHTML ? `<div class="sec plprops" id="plPropSec">${plPropHTML()}</div>` : ''}
     <div class="sec plprops" id="plAmbSec">${plAmbHTML()}</div>
     <div class="sec plprops" id="plBgSec">${plBgHTML()}</div>
     <div class="sec selbox plprops" id="planSelBox"></div>`;

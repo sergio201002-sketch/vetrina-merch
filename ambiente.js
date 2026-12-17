@@ -328,7 +328,7 @@ function openRoom(id, mode) {
   v.classList.remove('present', 'planroom', 'pl-big', 'pl-3d', 'tour', 'tr-in');
   if (window.TOUR) tourReset();                     // tour del negozio lasciato a metà (tour.js)
   // pianta del negozio (pianta.js): camminata e muri bassi
-  const planBtns = room.plan ? `<button class="rTour" onclick="event.stopPropagation(); tourStart()" title="Tour del negozio: arrivi dall'alto, i muri si alzano, poi clicchi i punti numerati per entrare nei box e davanti agli espositori"><svg class="ic"><use href="#i-sparkles"/></svg> Tour</button><button class="rWalk" onclick="event.stopPropagation(); planWalk()" title="Entra nel negozio e cammina all'altezza degli occhi"><svg class="ic"><use href="#i-play"/></svg> Cammina</button><button class="rLow ${ui.planLow ? 'on' : ''}" onclick="event.stopPropagation(); planLowToggle()" title="Tutti i muri tagliati bassi, per vedere dentro da ogni lato">Muri bassi</button>` : '';
+  const planBtns = room.plan ? `<button class="rTour" onclick="event.stopPropagation(); tourStart()" title="Tour del negozio: arrivi dall'alto, i muri si alzano, poi clicchi i punti numerati per entrare nei box e davanti agli espositori"><svg class="ic"><use href="#i-sparkles"/></svg> Tour</button><button class="rWalk" onclick="event.stopPropagation(); planWalk()" title="Entra nel negozio e cammina all'altezza degli occhi"><svg class="ic"><use href="#i-play"/></svg> Cammina</button><button class="rLow ${ui.planLow ? 'on' : ''}" onclick="event.stopPropagation(); planLowToggle()" title="Tutti i muri tagliati bassi, per vedere dentro da ogni lato">Muri bassi</button><button class="rShot" onclick="event.stopPropagation(); plShotAdd()" title="Aggiungi questa vista alla proposta PDF (una pagina con questa immagine)"><svg class="ic"><use href="#i-camera"/></svg></button>` : '';
   if (roomMode === 'show') {
     v.innerHTML = `
     <aside class="room-side">
@@ -340,6 +340,7 @@ function openRoom(id, mode) {
         <button class="btn dark" onclick="openSampleBoard()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-grid"/></svg> Sistema i campioni</button>
         <button class="btn" onclick="roomPaste()" style="width:100%;margin-bottom:6px" title="Incolla un elenco di codici e scegli in quali espositori metterli"><svg class="ic"><use href="#i-paste"/></svg> Incolla codici</button>
         <button class="btn" onclick="go('#/g2/${room.client}')" style="width:100%;margin-bottom:6px" title="Tutti i campioni della sala mostra per serie, a tutto schermo"><svg class="ic"><use href="#i-sparkles"/></svg> Galleria+</button>
+        ${room.plan ? `<button class="btn" onclick="plPropAsk()" style="width:100%;margin-bottom:6px" title="Proposta PDF come i progetti (A3): pianta con le misure, vista dall'alto con i nomi, viste 3D, girevoli aperti, box con i prodotti"><svg class="ic"><use href="#i-clipboard"/></svg> Proposta PDF</button>` : ''}
         <button class="btn" onclick="go('#/ambiente/${room.id}')" style="width:100%"><svg class="ic"><use href="#i-pencil"/></svg> Modifica disposizione</button></div>
       <div class="sec"><h4 id="roomItemsTitle">Espositori</h4><div class="addlist layers" id="roomItemList"></div></div>
     </aside>
