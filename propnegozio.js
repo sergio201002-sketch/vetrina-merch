@@ -512,7 +512,7 @@ function plPropAsk() {
       <div class="sch-t">Pagine</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
-      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, dall'ingresso e dagli angoli" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "Dall'ingresso e dagli angoli del negozio (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
+      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 6 viste da fuori del negozio con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "6 viste da fuori del negozio con i muri davanti abbassati: dall'ingresso, dagli angoli, dai lati e da dietro (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
       ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
       ${row('box', 'Box con i prodotti', nbx ? (multi ? "I box di ogni proposta: render con i numeri sulle superfici e l'elenco dei prodotti (un box uguale in più proposte, una volta sola)" : `${nbx === 1 ? 'Il box' : `I ${nbx} box`}: render con i numeri sulle superfici e l'elenco dei prodotti`) : 'Nel negozio non ci sono box con i materiali', !nbx)}
       ${row('full', 'Box: anche viste e misure', 'Per ogni box altre 3 pagine: viste, pianta e vista frontale con le quote', !nbx)}
@@ -619,33 +619,34 @@ async function ppShotTop(box) {
   const s = await ppSnap(p, L.map(l => l.p), ppNoLamp);
   if (s) { s.labels = L; s.area = A; } return s;
 }
-/* viste 3D: quelle scelte, se no dall'ingresso, dagli angoli e da metà dei muri (verso il centro, all'altezza degli occhi).
-   Un posto va bene se non è dentro (o dietro) un espositore o un box e davanti all'obiettivo, per un metro e mezzo, è libero */
+/* viste 3D: quelle scelte (se la telecamera è fuori dal negozio, i muri davanti si abbassano); se no come nei progetti
+   dell'ufficio tecnico: da fuori del negozio, all'altezza degli occhi e grandangolo, con i muri tra la telecamera e il
+   negozio abbassati: dall'ingresso, dai due angoli davanti, dai due lati e da dietro */
 function ppViews() {
   const S = room.plan.shots || [];
-  if (S.length) return S.map(s => s.o ? { o: s.o } : { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f, cut: s.cut || '' });
-  const e = plEntrance(), out = [{ x: e.x, z: e.z, y: PL_EYE, yaw: e.yaw, pitch: -7, f: TOUR_F_IN }];
-  const info = plInfo || plTopology(), J = plJoints(), poly = info.poly || [[0, 0], [room.w, 0], [room.w, room.d], [0, room.d]];
-  const cx = poly.reduce((t, p) => t + p[0], 0) / poly.length, cz = poly.reduce((t, p) => t + p[1], 0) / poly.length;
-  const inItem = (x, z, m) => room.items.some(it => { if (elevY(it) > 150) return false; const q = extOf(it); return Math.abs(x - it.x) < q.hx + m && Math.abs(z - it.z) < q.hz + m; });
-  const clear = (x, z, yaw) => {
-    if (!plPip(x, z, poly) || inItem(x, z, 35) || plBlocked(x, z, J)) return false;
-    for (const da of [-24, 0, 24]) { const a = (yaw + da) * Math.PI / 180; for (let d = 40; d <= 160; d += 20) { const px = x + Math.sin(a) * d, pz = z - Math.cos(a) * d; if (inItem(px, pz, 0) || plBlocked(px, pz, J)) return false; } }
-    return true;
+  if (S.length) return S.map(s => s.o ? { o: s.o } : { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f, cut: s.cut || 'out' });
+  const e = plEntrance(), W = room.w, D = room.d, cx = W / 2, cz = D / 2, OFF = 100, Y = 170, F = 0.72, PITCH = -6, R = Math.PI / 180;
+  const yawTo = (x, z) => Math.atan2(cx - x, -(cz - z)) / R, rel = y => ((y - e.yaw) % 360 + 540) % 360 - 180;
+  // box ed espositori alti a terra: se uno è appena dentro, davanti alla telecamera, si vede solo il suo retro
+  const tall = room.items.filter(it => elevY(it) < 60 && (extOf(it).H || 0) > 170).map(it => { const q = extOf(it); return [it.x - q.hx, it.z - q.hz, it.x + q.hx, it.z + q.hz]; });
+  const hit = (x, z, a, lim) => { const ux = Math.sin(a), uz = -Math.cos(a); for (let d = 0; d <= lim; d += 15) { const px = x + ux * d, pz = z + uz * d; if (tall.some(b => px > b[0] && px < b[2] && pz > b[1] && pz < b[3])) return true; } return false; };
+  const mk = (x, z, through, g) => {
+    const v = { x, z, y: Y, yaw: yawTo(x, z), pitch: PITCH, f: F, cut: 'out' }, near = OFF + 0.4 * through;
+    v.bad = [-28, -18, -9, 0, 9, 18, 28].filter(da => hit(x, z, (v.yaw + da) * R, near)).length / 7; v.g = g; return v;
   };
-  const spot = (px, pz, steps) => {
-    for (const s of steps) {
-      const dx = cx - px, dz = cz - pz, L = Math.hypot(dx, dz) || 1, x = px + dx / L * s, z = pz + dz / L * s, yaw = Math.atan2(cx - x, -(cz - z)) * 180 / Math.PI;
-      if (clear(x, z, yaw)) return { x, z, L, yaw };
-    }
-    return null;
-  };
-  const corners = poly.map(([px, pz]) => spot(px, pz, [70, 100, 140, 190, 250])).filter(Boolean).sort((a, b) => b.L - a.L);
-  const mids = room.plan.walls.filter(w => info.perim.has(w.id) && plG(w).L > 300).map(w => spot((w.x1 + w.x2) / 2, (w.z1 + w.z2) / 2, [90, 130, 180])).filter(Boolean);
-  corners.concat(mids).forEach(c => {
-    if (out.length < 5 && out.every(o => Math.hypot(o.x - c.x, o.z - c.z) > 260)) out.push({ x: c.x, z: c.z, y: PL_EYE, yaw: c.yaw, pitch: -8, f: TOUR_F_IN });
+  // i posti: ogni lato (davanti = l'ingresso) al centro e spostato di lato, e i quattro angoli, un metro fuori
+  const C = [];
+  [0, 90, 180, -90].forEach(da => {
+    const a = (e.yaw + da) * R, ux = Math.sin(a), uz = -Math.cos(a), ext = Math.abs(ux) * W / 2 + Math.abs(uz) * D / 2, span = Math.abs(uz) * W / 2 + Math.abs(ux) * D / 2;
+    [0, -0.35, 0.35].forEach(k => C.push(mk(cx - ux * (ext + OFF) - uz * span * k, cz - uz * (ext + OFF) + ux * span * k, 2 * ext, 's' + da)));
   });
-  return out;
+  [[0, 0], [W, 0], [W, D], [0, D]].forEach(([px, pz], i) => { const L = Math.hypot(px - cx, pz - cz) || 1; C.push(mk(px + (px - cx) / L * OFF, pz + (pz - cz) / L * OFF, 2 * L, 'c' + i)); });
+  // la vista dall'ingresso c'è sempre; poi le più libere, una per lato o angolo, fino a 6
+  const best = g => C.filter(v => v.g === g).sort((p, q) => p.bad - q.bad)[0];
+  const groups = [...new Set(C.map(v => v.g))].map(best), out = [groups[0]];
+  groups.slice(1).sort((p, q) => p.bad - q.bad).forEach(v => { if (out.length < 6 && (v.bad <= 3 / 7 || out.length < 3)) out.push(v); });
+  const ang = v => (rel(v.yaw) + 360) % 360;   // in giro intorno al negozio, partendo dall'ingresso
+  return [out[0], ...out.slice(1).sort((p, q) => ang(p) - ang(q))].map(({ bad, g, ...v }) => v);
 }
 /* girevoli aperti: il carrello di mezzo fuori, a tavolo se si può, e la quota dello spazio che prendono da aperti */
 async function ppShotSwing(box, sw) {

@@ -317,14 +317,16 @@ function planScene3D() {
 /* muri del perimetro tra la telecamera e il negozio: si vedono tagliati bassi (come nei programmi di arredo) */
 function planCutaway() {
   if (!plInfo || !room || !room.plan) return;
-  // proposta PDF (k.cut, propnegozio.js): dall'alto i muri davanti si tagliano come nella vista 3D ('front'), o tutti ('all')
+  // proposta PDF (k.cut, propnegozio.js): dall'alto i muri davanti si tagliano come nella vista 3D ('front'), o tutti ('all');
+  // 'out': viste da fuori del negozio, bassi i muri del perimetro tra la telecamera e il negozio (lei è dalla parte di fuori)
   const k = cam.walk && !cam.focus ? cam.walk : null, walk = !!k && !k.cut, yaw = k && k.cut ? k.yaw : cam.yaw, tilt = k && k.cut ? -k.pitch : cam.tilt;
   const a = yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
   // tour: muri bassi solo se scelti, e solo dall'alto (dentro e mentre si costruisce i muri sono interi)
   const tour = window.TOUR && TOUR.on, tourLow = tour && !!ui.planLow && (TOUR.mode === 'over' || (TOUR.mode === 'fly' && !TOUR.wasIn));
   room.plan.walls.forEach((w, i) => {
     const n = plInfo.nin[w.id] || [0, 0];
-    const cut = tour ? tourLow : k && k.cut === 'all' ? true : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
+    const cut = tour ? tourLow : k && k.cut === 'all' ? true : k && k.cut === 'out' ? plInfo.perim.has(w.id) && (k.x - w.x1) * n[0] + (k.z - w.z1) * n[1] < -w.t / 2
+      : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
     const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
     if (f) f.style.visibility = cut ? 'hidden' : '';
     if (l) l.style.visibility = cut ? '' : 'hidden';
