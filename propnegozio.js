@@ -216,28 +216,33 @@ function plPropsRefresh() {
   plPropRefresh(); const a = document.getElementById('plAmbSec'); if (a && window.plAmbHTML) a.innerHTML = plAmbHTML();
 }
 /* ── DIVIDERE IN PROPOSTE un negozio disegnato più volte, una copia accanto all'altra ──
-   Si taglia lungo il lato lungo in N parti. Ogni taglio cade vicino a 1/N, 2/N… dove non attraversa espositori né muri
-   (fra due copie, o lungo una parete che le separa). I muri restano quelli di una parte (le copie sono uguali); gli espositori,
-   le scritte, le luci e le viste di ogni parte diventano una proposta, spostati di quanto la loro copia è spostata rispetto
-   a quella che resta: lo spostamento si trova confrontando gli spigoli dei muri (se le copie non sono uguali, gli angoli). */
-function ppSplitCalc(N) {
-  const P = room.plan, ax = room.w >= room.d ? 'x' : 'z', oz = ax === 'x' ? 'z' : 'x', L = ax === 'x' ? room.w : room.d, D = ax === 'x' ? room.d : room.w;
-  const A1 = ax + '1', A2 = ax + '2', B1 = oz + '1', B2 = oz + '2', par = w => Math.abs(w[A1] - w[A2]) < 1;
+   Le linee di taglio le mette l'utente: si parte da quelle trovate da sole (dove non passano espositori né muri), si trascinano
+   e si agganciano ai muri. I muri restano quelli di una parte; gli espositori, le scritte, le luci e le viste di ogni parte
+   diventano una proposta, spostati di quanto la loro copia è spostata rispetto a quella che resta (dall'angolo dei muri di
+   ogni parte), più gli spostamenti a mano fatti nell'anteprima "Come viene ogni proposta". */
+const PP_SPLIT_COL = ['#d71920', '#0a7bc2', '#2e9a46', '#c77d00'];
+function ppSplitGeo() {
+  const ax = room.w >= room.d ? 'x' : 'z', oz = ax === 'x' ? 'z' : 'x';
+  return { ax, L: ax === 'x' ? room.w : room.d, D: ax === 'x' ? room.d : room.w, A1: ax + '1', A2: ax + '2', B1: oz + '1', B2: oz + '2' };
+}
+function ppSplitCalc(N, cuts0) {
+  const P = room.plan, { ax, L, D, A1, A2, B1, B2 } = ppSplitGeo(), par = w => Math.abs(w[A1] - w[A2]) < 1;
   const its = room.items.filter(it => !isUpper(it) && DISP[it.disp]);
   const iExt = it => { const e = extOf(it), h = ax === 'x' ? e.hx : e.hz; return [it[ax] - h, it[ax] + h]; };
   const score = c => {
     let s = 0;
     P.walls.forEach(w => {
       if (par(w)) { if (Math.abs(w[A1] - c) <= w.t / 2 + 0.5 && Math.abs(w[B1] - w[B2]) > D * 0.4) s -= 5; return; }   // lungo una parete che divide: meglio
-      const a = Math.min(w[A1], w[A2]) - w.t / 2, b = Math.max(w[A1], w[A2]) + w.t / 2; if (c > a + 0.5 && c < b - 0.5) s += 10;
+      const a = Math.min(w[A1], w[A2]) + w.t, b = Math.max(w[A1], w[A2]) - w.t; if (c > a && c < b) s += 10;   // attraversa un muro (non nell'angolo con un altro)
     });
     its.forEach(it => { const [a, b] = iExt(it); if (c > a && c < b) s += 100; });
     P.cols.forEach(o => { if (Math.abs(o[ax] - c) < Math.max(o.w || 0, o.d || 0) / 2) s += 100; });
     P.stairs.forEach(o => { if (Math.abs(o[ax] - c) < Math.max(o.w, o.l) / 2) s += 100; });
     return s;
   };
-  const cuts = [], sc = [];
-  for (let k = 1; k < N; k++) {
+  let cuts = [], sc = [];
+  if (cuts0) { cuts = cuts0.slice().sort((a, b) => a - b); sc = cuts.map(score); }
+  else for (let k = 1; k < N; k++) {
     const c0 = L * k / N, win = L / N * 0.35, lo = Math.max(cuts.length ? cuts[cuts.length - 1] + 60 : 60, c0 - win), hi = Math.min(L - 60, c0 + win), C = [];
     for (let c = lo; c <= hi; c += 2) C.push([c, score(c)]);
     if (!C.length) { cuts.push(c0); sc.push(999); continue; }
@@ -245,55 +250,98 @@ function ppSplitCalc(N) {
     C.forEach(([c, s], i) => { if (s !== m) return; const r = runs[runs.length - 1]; if (r && i === r.i + 1) { r.b = c; r.i = i; } else runs.push({ a: c, b: c, i }); });
     const dist = r => c0 < r.a ? r.a - c0 : c0 > r.b ? c0 - r.b : 0, r = runs.sort((p, q) => dist(p) - dist(q))[0];
     let c = dist(r) ? (r.a + r.b) / 2 : Math.max(r.a, Math.min(r.b, c0));
-    const on = P.walls.find(w => par(w) && Math.abs(w[A1] - c) <= w.t / 2 + 0.5 && Math.abs(w[B1] - w[B2]) > D * 0.4); if (on) c = on[A1];   // sulla parete che divide: nel suo mezzo
+    const lw = P.walls.filter(w => par(w) && Math.abs(w[B1] - w[B2]) > D * 0.4);
+    const on = lw.find(w => Math.abs(w[A1] - c) <= w.t / 2 + 0.5); if (on) c = on[A1];   // sulla parete che divide: nel suo mezzo
+    const nb = lw.filter(w => Math.abs(w[A1] - c) > 1 && Math.abs(w[A1] - c) < 150).sort((p, q) => Math.abs(p[A1] - c) - Math.abs(q[A1] - c))[0];
+    if (on && nb && score((c + nb[A1]) / 2) < 100) c = (c + nb[A1]) / 2;   // due copie una accanto all'altra: nel mezzo fra i loro muri
     cuts.push(c); sc.push(m);
   }
-  const bounds = [-Infinity, ...cuts, Infinity];
+  const n = cuts.length + 1, bounds = [-Infinity, ...cuts, Infinity];
   // pezzo di un muro dentro una parte (i muri lunghi si tagliano; una parete proprio sul taglio va in tutte e due)
   const piece = (w, lo, hi) => {
-    if (par(w)) { const v = w[A1]; return (v >= lo && v <= hi) || Math.abs(v - lo) < w.t / 2 - 1 || Math.abs(v - hi) < w.t / 2 - 1 ? Object.assign({}, w, { _ta: 0 }) : null; }
+    if (par(w)) { const v = w[A1]; return (v >= lo && v <= hi) || Math.abs(v - lo) < w.t + 5 || Math.abs(v - hi) < w.t + 5 ? Object.assign({}, w, { _ta: 0 }) : null; }   // vicino al taglio: in tutte e due, poi si sceglie
     const a = w[A1], b = w[A2], t0 = (lo - a) / (b - a), t1 = (hi - a) / (b - a), ta = Math.max(0, Math.min(t0, t1)), tb = Math.min(1, Math.max(t0, t1));
-    const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); if ((tb - ta) * len < 5) return null;
+    const len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1), l = (tb - ta) * len; if (l < 5 || ((ta > 0 || tb < 1) && l < 60)) return null;   // via i pezzetti dei muri delle copie accanto
     return Object.assign({}, w, { x1: w.x1 + (w.x2 - w.x1) * ta, z1: w.z1 + (w.z2 - w.z1) * ta, x2: w.x1 + (w.x2 - w.x1) * tb, z2: w.z1 + (w.z2 - w.z1) * tb, _ta: ta * len });
   };
   const inPart = (v, k) => v >= bounds[k] && v < bounds[k + 1], at = (o, k) => inPart(o[ax], k);
   const lpos = l => l[ax] != null ? l[ax] : (l[A1] + l[A2]) / 2;
   const parts = [];
-  for (let k = 0; k < N; k++) parts.push({
+  for (let k = 0; k < n; k++) parts.push({
     walls: P.walls.map(w => piece(w, bounds[k], bounds[k + 1])).filter(Boolean),
     items: room.items.filter(it => at(it, k)), texts: (P.texts || []).filter(o => at(o, k)), lights: (P.lights || []).filter(l => inPart(lpos(l), k)),
     shots: (P.shots || []).filter(s => s.o ? k === 0 : at(s, k)), cols: P.cols.filter(o => at(o, k)), stairs: P.stairs.filter(o => at(o, k)),
-    lo: k ? cuts[k - 1] : 0, hi: k < N - 1 ? cuts[k] : L
+    lo: k ? cuts[k - 1] : 0, hi: k < n - 1 ? cuts[k] : L
   });
-  return { N, ax, L, D, cuts, sc, parts };
+  // vicino a un taglio ci possono essere i muri di due copie (attaccati, sovrapposti, o la parete in comune): ogni parte tiene
+  // il suo, cioè quello più dentro che fa angolo con gli altri muri della parte; la parete in comune resta a tutte e due
+  const span = w => [Math.min(w[B1], w[B2]), Math.max(w[B1], w[B2])];
+  const ovl = (a, b) => { const [a0, a1] = span(a), [b0, b1] = span(b); return Math.min(a1, b1) - Math.max(a0, b0) >= Math.min(a1 - a0, b1 - b0) * 0.5; };
+  parts.forEach((p, k) => {
+    const pw = p.walls.filter(par), mid = (p.lo + p.hi) / 2, drop = new Set(), ids = new Set(p.walls.map(w => w.id));
+    const ends = w => [[w.x1, w.z1], [w.x2, w.z2]], orig = P.walls.filter(w => ids.has(w.id) && !par(w));
+    const conn = w => { const o = P.walls.find(x => x.id === w.id) || w; return ends(o).filter(([x, z]) => orig.some(q => ends(q).some(([a, b]) => Math.hypot(a - x, b - z) < 5))).length; };   // quanti angoli fa con i muri della parte
+    const onCut = w => (k && Math.abs(w[A1] - p.lo) < w.t + 5) || (k < n - 1 && Math.abs(w[A1] - p.hi) < w.t + 5);
+    pw.filter(onCut).sort((a, b) => Math.abs(b[A1] - mid) - Math.abs(a[A1] - mid)).forEach(w => {
+      const cw = conn(w), tw = (q) => Math.abs(q[A1] - w[A1]) <= (q.t + w.t) / 2 + 5;
+      const inner = q => Math.abs(q[A1] - mid) < Math.abs(w[A1] - mid) || Math.abs(q[A1] - w[A1]) < 1;   // più dentro, o proprio sopra
+      if (pw.some(q => q !== w && !drop.has(q) && Math.abs(q[A1] - w[A1]) < 150 && ovl(q, w) && (conn(q) > cw ? inner(q) || tw(q) : conn(q) === cw && tw(q) && inner(q)))) drop.add(w);
+    });
+    if (drop.size) p.walls = p.walls.filter(w => !drop.has(w));
+    // i muri della parte tagliati poco prima del loro angolo: si rimette l'angolo
+    const kp = p.walls.filter(par).map(q => P.walls.find(y => y.id === q.id) || q), near = (x, z) => kp.some(q => ends(q).some(([a, b]) => Math.hypot(a - x, b - z) < 5));
+    p.walls = p.walls.map(w => {
+      const o = par(w) ? null : P.walls.find(y => y.id === w.id); if (!o) return w;
+      const d1 = Math.hypot(w.x1 - o.x1, w.z1 - o.z1), d2 = Math.hypot(w.x2 - o.x2, w.z2 - o.z2);
+      if (d1 > 0.5 && d1 < 60 && near(o.x1, o.z1)) w = Object.assign({}, w, { x1: o.x1, z1: o.z1, _ta: 0 });
+      if (d2 > 0.5 && d2 < 60 && near(o.x2, o.z2)) w = Object.assign({}, w, { x2: o.x2, z2: o.z2 });
+      return w;
+    });
+  });
+  return { N: n, ax, L, D, cuts, sc, parts };
 }
-/* di quanto è spostata la copia Q rispetto a R: lo spostamento che fa combaciare più spigoli dei muri */
-function ppSplitShift(S, ref, k) {
-  const R = S.parts[ref], Qp = S.parts[k], X = S.ax === 'x', W = Qp.hi - Qp.lo;
-  const exp = (R.lo + R.hi - Qp.lo - Qp.hi) / 2;   // di quanto sono distanti i centri delle due parti: lo spostamento è vicino a questo
-  const E = ws => ws.flatMap(w => [[w.x1, w.z1], [w.x2, w.z2]]), Rp = E(R.walls), Q = E(Qp.walls), m = new Map();
-  Q.forEach(q => Rp.forEach(r => {
-    const dx = r[0] - q[0], dz = r[1] - q[1], da = X ? dx : dz, db = X ? dz : dx;
-    if (Math.abs(da - exp) > W * 0.3 || Math.abs(db) > S.D * 0.3) return;   // non le pareti in comune fra due copie (spostamento 0)
-    const key = Math.round(dx / 5) + ',' + Math.round(dz / 5), o = m.get(key) || { n: 0, x: 0, z: 0 }; o.n++; o.x += dx; o.z += dz; m.set(key, o);
-  }));
-  let best = null; m.forEach(o => { if (!best || o.n > best.n) best = o; });
-  if (best && best.n >= Math.max(3, Math.min(Rp.length, Q.length) * 0.25)) return [best.x / best.n, best.z / best.n];
-  return X ? [exp, 0] : [0, exp];
+/* di quanto si sposta ogni parte per stare sul negozio che resta: angolo dei suoi muri su quello dei muri che restano, più gli spostamenti a mano */
+function ppSplitShifts(S, ref, nudge = {}) {
+  const bb = p => {   // il primo muro da sinistra e il primo dall'alto (muri interi; altrimenti gli spigoli)
+    if (!p.walls.length) return null;
+    const xs = p.walls.filter(w => Math.abs(w.x1 - w.x2) < 1).map(w => w.x1), zs = p.walls.filter(w => Math.abs(w.z1 - w.z2) < 1).map(w => w.z1);
+    return [Math.min(...(xs.length ? xs : p.walls.flatMap(w => [w.x1, w.x2]))), Math.min(...(zs.length ? zs : p.walls.flatMap(w => [w.z1, w.z2])))];
+  };
+  const R = bb(S.parts[ref]);
+  return S.parts.map((p, k) => {
+    const n = nudge[k] || [0, 0]; if (k === ref) return [n[0], n[1]];
+    const Q = bb(p), d = R && Q ? [R[0] - Q[0], R[1] - Q[1]] : S.ax === 'x' ? [S.parts[ref].lo - p.lo, 0] : [0, S.parts[ref].lo - p.lo];
+    return [d[0] + n[0], d[1] + n[1]];
+  });
 }
-/* anteprima: le parti colorate, i tagli in rosso, i muri e gli espositori */
-function ppSplitSVG(S, ref) {
+const ppSplitItemRect = (it, col, dx = 0, dz = 0, sw = 1) => { const e = extOf(it); return `<rect x="${it.x + dx - e.hx}" y="${it.z + dz - e.hz}" width="${e.hx * 2}" height="${e.hz * 2}" fill="${col}" fill-opacity=".55" stroke="${col}" stroke-width="${sw}"/>`; };
+/* la pianta intera: le parti colorate, gli espositori del colore della loro proposta, le linee di taglio da trascinare */
+function ppSplitCutSVG(S, ref) {
   const P = room.plan, W = room.w, H = room.d, u = Math.max(W, H) / 100, X = S.ax === 'x';
-  const strip = (p, k) => { const a = p.lo, b = p.hi - p.lo; return `<rect x="${X ? a : 0}" y="${X ? 0 : a}" width="${X ? b : W}" height="${X ? H : b}" fill="${k === ref ? 'rgba(0,160,227,.16)' : k % 2 ? 'rgba(215,25,32,.06)' : 'rgba(0,0,0,.035)'}"/>`; };
-  let g = S.parts.map(strip).join('');
+  let g = S.parts.map((p, k) => { const a = p.lo, b = p.hi - p.lo; return `<rect x="${X ? a : 0}" y="${X ? 0 : a}" width="${X ? b : W}" height="${X ? H : b}" fill="${PP_SPLIT_COL[k % 4]}" fill-opacity="${k === ref ? 0.13 : 0.05}"/>`; }).join('');
   P.walls.forEach(w => { g += `<line x1="${w.x1}" y1="${w.z1}" x2="${w.x2}" y2="${w.z2}" stroke="#3a3a3a" stroke-width="${w.t}" stroke-linecap="square"/>`; });
-  room.items.forEach(it => { if (isUpper(it)) return; const e = extOf(it); g += `<rect x="${it.x - e.hx}" y="${it.z - e.hz}" width="${e.hx * 2}" height="${e.hz * 2}" fill="#b9b2a6" stroke="#6d675e" stroke-width="${u * 0.25}"/>`; });
-  S.cuts.forEach(c => { g += `<line x1="${X ? c : 0}" y1="${X ? 0 : c}" x2="${X ? c : W}" y2="${X ? H : c}" stroke="#d71920" stroke-width="${u * 0.7}" stroke-dasharray="${u * 2.4} ${u * 1.6}"/>`; });
+  S.parts.forEach((p, k) => p.items.forEach(it => { if (!isUpper(it)) g += ppSplitItemRect(it, PP_SPLIT_COL[k % 4], 0, 0, u * 0.25); }));
   S.parts.forEach((p, k) => {
-    const m = (p.lo + p.hi) / 2, fs = Math.min(u * 5.5, (p.hi - p.lo) / 7);
-    g += `<text x="${X ? m : W / 2}" y="${X ? fs * 1.3 : p.lo + fs * 1.3}" text-anchor="middle" font-size="${fs}" font-weight="800" fill="${k === ref ? '#0077aa' : '#1a1a1c'}" paint-order="stroke" stroke="#fff" stroke-width="${fs * 0.25}">Proposta ${k + 1}</text>`;
+    const m = (p.lo + p.hi) / 2, fs = Math.min(u * 4.5, (p.hi - p.lo) / 7);
+    g += `<text x="${X ? m : W / 2}" y="${X ? H / 2 : p.lo + (p.hi - p.lo) / 2}" text-anchor="middle" dominant-baseline="middle" font-size="${fs}" font-weight="800" fill="${PP_SPLIT_COL[k % 4]}" paint-order="stroke" stroke="#fff" stroke-width="${fs * 0.3}" pointer-events="none">Proposta ${k + 1}${k === ref ? ' · muri' : ''}</text>`;
   });
-  return `<svg viewBox="${-u} ${-u} ${W + 2 * u} ${H + 2 * u}" style="width:100%;max-height:46vh;display:block;background:#fff;border:1px solid var(--border);border-radius:8px">${g}</svg>`;
+  S.cuts.forEach((c, i) => {
+    const l = (sw, col, dash) => `<line x1="${X ? c : -u}" y1="${X ? -u : c}" x2="${X ? c : W + u}" y2="${X ? H + u : c}" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${u * 2.4} ${u * 1.4}"` : ''}/>`;
+    g += `<g class="ppcut" data-i="${i}" style="cursor:${X ? 'ew' : 'ns'}-resize">${l(u * 5, 'transparent')}${l(u * 0.8, '#d71920', 1)}
+      <circle cx="${X ? c : -u * 0.2}" cy="${X ? -u * 0.2 : c}" r="${u * 1.9}" fill="#d71920"/><circle cx="${X ? c : W + u * 0.2}" cy="${X ? H + u * 0.2 : c}" r="${u * 1.9}" fill="#d71920"/></g>`;
+  });
+  return `<svg id="ppCutSvg" viewBox="${-u * 3} ${-u * 3} ${W + 6 * u} ${H + 6 * u}" style="width:100%;max-height:44vh;flex:none;display:block;background:#fff;border:1px solid var(--border);border-radius:8px;touch-action:none;user-select:none">${g}</svg>`;
+}
+/* come viene la proposta k: i muri che restano e i suoi espositori, spostati */
+function ppSplitResSVG(S, ref, sh, k) {
+  const R = S.parts[ref]; if (!R.walls.length) return '<div class="s">La parte con i muri da tenere non ha muri.</div>';
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  R.walls.forEach(w => { x0 = Math.min(x0, w.x1 - w.t / 2, w.x2 - w.t / 2); x1 = Math.max(x1, w.x1 + w.t / 2, w.x2 + w.t / 2); z0 = Math.min(z0, w.z1 - w.t / 2, w.z2 - w.t / 2); z1 = Math.max(z1, w.z1 + w.t / 2, w.z2 + w.t / 2); });
+  const u = Math.max(x1 - x0, z1 - z0) / 100, [dx, dz] = sh[k];
+  let g = `<rect x="${x0}" y="${z0}" width="${x1 - x0}" height="${z1 - z0}" fill="#f6f4ef"/>`;
+  R.walls.forEach(w => { g += `<line x1="${w.x1}" y1="${w.z1}" x2="${w.x2}" y2="${w.z2}" stroke="#3a3a3a" stroke-width="${w.t}" stroke-linecap="square"/>`; });
+  S.parts[k].items.forEach(it => { if (!isUpper(it)) g += ppSplitItemRect(it, PP_SPLIT_COL[k % 4], dx, dz, u * 0.3); });
+  return `<svg viewBox="${x0 - u * 3} ${z0 - u * 3} ${x1 - x0 + u * 6} ${z1 - z0 + u * 6}" style="width:100%;height:min(40vh,420px);flex:none;display:block;background:#fff;border:1px solid var(--border);border-radius:8px">${g}</svg>`;
 }
 function ppSplitAuto() {
   const clean = lim => [4, 3, 2].find(n => ppSplitCalc(n).sc.every(s => s <= lim));
@@ -304,36 +352,70 @@ function plSplitAsk() {
   if (plProps() && plProps().length > 1) return say('Il negozio ha già più proposte: si divide solo una pianta che non ne ha.');
   if (room.plan.walls.length < 4 || room.items.length < 2) return say('Per dividere in proposte disegna prima il negozio più volte, uno accanto all\'altro, ognuno con i suoi espositori.');
   ppPropLeave(); roomSel = null;
-  let N = ppSplitAuto(), ref = N % 2 ? (N - 1) / 2 : 0, S = null;
+  const G = ppSplitGeo(), X = G.ax === 'x';
+  // dove si agganciano le linee: le facce e il mezzo dei muri lunghi nel verso del taglio
+  const sw = room.plan.walls.filter(w => Math.abs(w[G.A1] - w[G.A2]) < 1 && Math.abs(w[G.B1] - w[G.B2]) > G.D * 0.25).map(w => w[G.A1]).sort((a, b) => a - b);
+  const snaps = sw.concat(sw.slice(1).map((v, i) => v - sw[i] < 150 && v - sw[i] > 1 ? (v + sw[i]) / 2 : null).filter(v => v != null));   // il mezzo dei muri e il mezzo fra due muri vicini
+  let S = ppSplitCalc(ppSplitAuto()), ref = S.N % 2 ? (S.N - 1) / 2 : 0, view = ref, nudge = {};
   let m = document.getElementById('ppSplit'); if (m) m.remove();
-  document.body.insertAdjacentHTML('beforeend', `<div class="modal open" id="ppSplit" style="z-index:280"><div class="mbox" style="max-width:640px;width:calc(100vw - 32px)">
+  document.body.insertAdjacentHTML('beforeend', `<div class="modal open" id="ppSplit" style="z-index:280"><div class="mbox" style="max-width:1000px;width:calc(100vw - 24px)">
     <div class="mhead"><h3><svg class="ic"><use href="#i-copy"/></svg> Dividi in proposte · ${esc(room.name)}</h3></div>
-    <div id="ppSplitIn" style="padding:6px 18px 18px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 120px);overflow:auto"></div></div></div>`);
+    <div id="ppSplitIn" style="padding:6px 16px 16px;display:flex;flex-direction:column;gap:10px;max-height:calc(100vh - 110px);overflow:auto"></div></div></div>`);
   m = document.getElementById('ppSplit');
+  const place = (i, v) => {   // linea i in v (dentro le vicine, agganciata ai muri vicini)
+    const lo = i ? S.cuts[i - 1] + 60 : 60, hi = i < S.cuts.length - 1 ? S.cuts[i + 1] - 60 : S.L - 60;
+    v = Math.max(lo, Math.min(hi, v));
+    const s = snaps.reduce((b, p) => Math.abs(p - v) < Math.abs(b - v) ? p : b, Infinity);
+    return Math.abs(s - v) < S.L / 140 ? s : Math.round(v);
+  };
   const draw = () => {
-    S = ppSplitCalc(N); if (ref >= N) ref = N - 1;
-    const bad = S.sc.some(s => s >= 100);
+    const sh = ppSplitShifts(S, ref, nudge), bad = S.sc.some(s => s >= 100), nd = nudge[view];
     m.querySelector('#ppSplitIn').innerHTML = `
-      <div class="s" style="font-size:12.5px;color:var(--mid)">Ogni parte diventa una proposta dello stesso negozio. I muri restano quelli della parte in azzurro: le altre copie si tolgono e i loro espositori vanno al posto giusto nel negozio che resta.</div>
-      ${ppSplitSVG(S, ref)}
-      ${bad ? '<div style="color:#b0101a;font-size:12.5px;font-weight:700">Un taglio passa sopra un espositore: prova un altro numero di parti.</div>' : ''}
-      <div class="sch-t">Quante copie del negozio hai disegnato</div>
-      <div class="roomtabs">${[2, 3, 4].map(n => `<button class="${n === N ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div>
-      <div class="sch-t">Muri da tenere</div>
-      <div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === ref ? 'on' : ''}" data-r="${k}">Proposta ${k + 1} · ${p.items.length} espositori</button>`).join('')}</div>
-      <div class="s" style="font-size:12px;color:var(--mid)">Prima di dividere salvo una copia della pianta com'è adesso, tra le ambientazioni del cliente («${esc(room.name)} · prima di dividere»).</div>
-      <button class="btn red" id="ppSplitGo" style="justify-content:center;padding:12px"${bad ? ' disabled' : ''}><svg class="ic"><use href="#i-copy"/></svg> Dividi in ${N} proposte</button>
+      <div style="font-size:13px;color:var(--mid)"><b style="color:var(--dark)">Trascina le linee rosse</b> (o tocca la pianta) dove finisce una copia del negozio e comincia l'altra: si agganciano ai muri. Ogni espositore prende il colore della sua proposta.</div>
+      ${ppSplitCutSVG(S, ref)}
+      ${bad ? '<div style="color:#b0101a;font-size:12.5px;font-weight:700">Una linea passa sopra un espositore: va nella proposta dove c\'è il suo centro.</div>' : ''}
+      <div style="display:flex;gap:10px 22px;flex-wrap:wrap">
+        <div><div class="sch-t">Parti</div><div class="roomtabs">${[2, 3, 4].map(n => `<button class="${n === S.N ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div></div>
+        <div><div class="sch-t">Muri da tenere (il negozio che resta)</div><div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === ref ? 'on' : ''}" data-r="${k}">Proposta ${k + 1}</button>`).join('')}</div></div></div>
+      <div class="sch-t">Come viene ogni proposta</div>
+      <div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === view ? 'on' : ''}" data-v="${k}"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${PP_SPLIT_COL[k % 4]};margin-right:5px"></span>Proposta ${k + 1} · ${p.items.filter(it => !isUpper(it)).length} espositori</button>`).join('')}</div>
+      ${ppSplitResSVG(S, ref, sh, view)}
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px">Se gli espositori non sono al loro posto, spostali:
+        ${[['←', -10, 0], ['→', 10, 0], ['↑', 0, -10], ['↓', 0, 10]].map(([t, a, b]) => `<button class="btn" data-nd="${a},${b}" style="padding:5px 11px">${t}</button>`).join('')}
+        <span style="color:var(--mid)">10 cm${nd && (nd[0] || nd[1]) ? ` · spostati di ${nd[0]}, ${nd[1]} cm <button class="btn" data-nd="0,0,1" style="padding:3px 8px">Rimetti</button>` : ''}</span></div>
+      <div class="s" style="font-size:12px;color:var(--mid)">Prima di dividere salvo una copia della pianta com'è adesso («${esc(room.name)} · prima di dividere»): con «Torna com'era» si rimette tutto come prima.</div>
+      <button class="btn red" id="ppSplitGo" style="justify-content:center;padding:12px"><svg class="ic"><use href="#i-copy"/></svg> Dividi in ${S.N} proposte</button>
       <button class="btn" id="ppSplitNo">Annulla</button>`;
-    m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { N = +b.dataset.n; ref = N % 2 ? (N - 1) / 2 : 0; draw(); });
-    m.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { ref = +b.dataset.r; draw(); });
+    m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { S = ppSplitCalc(+b.dataset.n); ref = S.N % 2 ? (S.N - 1) / 2 : 0; view = ref; nudge = {}; draw(); });
+    m.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { ref = +b.dataset.r; view = ref; nudge = {}; draw(); });
+    m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = +b.dataset.v; draw(); });
+    m.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const [a, c, z] = b.dataset.nd.split(',').map(Number), o = nudge[view] || [0, 0]; nudge[view] = z ? [0, 0] : [o[0] + a, o[1] + c]; draw(); });
     m.querySelector('#ppSplitNo').onclick = () => m.remove();
-    m.querySelector('#ppSplitGo').onclick = () => { m.remove(); ppSplitDo(S, ref); };
+    m.querySelector('#ppSplitGo').onclick = () => { m.remove(); ppSplitDo(S, ref, nudge); };
+    // linee da trascinare; un tocco sulla pianta porta lì la linea più vicina
+    const svg = m.querySelector('#ppCutSvg');
+    const at = ev => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return X ? q.x : q.y; };
+    svg.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      const g = e.target.closest('.ppcut'), v0 = at(e);
+      const i = g ? +g.dataset.i : S.cuts.reduce((b, c, j) => Math.abs(c - v0) < Math.abs(S.cuts[b] - v0) ? j : b, 0);
+      const el = svg.querySelector(`.ppcut[data-i="${i}"]`); if (!el) return;
+      let c = place(i, v0);
+      const show = () => el.setAttribute('transform', X ? `translate(${c - S.cuts[i]},0)` : `translate(0,${c - S.cuts[i]})`);
+      show(); svg.setPointerCapture(e.pointerId);
+      const move = ev => { c = place(i, at(ev)); show(); };
+      const up = () => {
+        svg.removeEventListener('pointermove', move); svg.removeEventListener('pointerup', up); svg.removeEventListener('pointercancel', up);
+        const cs = S.cuts.slice(); cs[i] = c; S = ppSplitCalc(S.N, cs); draw();
+      };
+      svg.addEventListener('pointermove', move); svg.addEventListener('pointerup', up); svg.addEventListener('pointercancel', up);
+    });
   };
   m.addEventListener('click', e => { if (e.target === m) m.remove(); });
   draw();
 }
-function ppSplitDo(S, ref) {
-  const P = room.plan, R = S.parts[ref], cl = v => JSON.parse(JSON.stringify(v));
+function ppSplitDo(S, ref, nudge = {}) {
+  const P = room.plan, R = S.parts[ref], cl = v => JSON.parse(JSON.stringify(v)), sh = ppSplitShifts(S, ref, nudge);
   // copia di sicurezza: la pianta com'era (tra le ambientazioni, non nella sala mostra)
   const b = cl(room); b.id = uid(); b.name = room.name + ' · prima di dividere'; b.upd = b.created = Date.now();
   delete b.showroom; delete b.order; delete b.props; delete b.propCur; b.splitOf = room.id; b.items.forEach(it => { it.id = uid(); });
@@ -342,7 +424,7 @@ function ppSplitDo(S, ref) {
   const doors = P.doors.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
   const mv = ([dx, dz]) => o => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (o[k] != null) o[k] += dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (o[k] != null) o[k] += dz; }); };
   const props = S.parts.map((p, k) => {
-    const f = mv(k === ref ? [0, 0] : ppSplitShift(S, ref, k)), d = { items: cl(p.items), texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) };
+    const f = mv(sh[k]), d = { items: cl(p.items), texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) };
     d.items.forEach(f); d.texts.forEach(f); d.lights.forEach(f); d.shots.forEach(s => { if (!s.o) f(s); });
     if (P.amb) d.amb = cl(P.amb);
     return { id: uid(), name: 'Proposta ' + (k + 1), d };
@@ -354,7 +436,7 @@ function ppSplitDo(S, ref) {
   Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1, px: 0, pz: 0 });
   plCommit(); saveScenes(); plPropsRefresh();
   requestAnimationFrame(() => { planFit(true); applyCam(); });
-  toast(`Fatto: ${S.N} proposte dello stesso negozio. In alto a sinistra nel 3D passi dall'una all'altra`, 6000);
+  toast(`Fatto: ${S.N} proposte dello stesso negozio. In alto a sinistra nel 3D passi dall'una all'altra. Se non va, «Torna com'era»`, 6000);
 }
 /* ── tornare a com'era prima di dividere: la copia di sicurezza torna al posto della pianta (stesso nome, sala mostra, ordine) ── */
 function plSplitBak(r = room) {
