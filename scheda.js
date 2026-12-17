@@ -247,7 +247,8 @@ async function renderDisplayViews(c, views, opt = {}) {
     const imgs = {}, pending = [];
     const loadImg = url => imgs[url] || (imgs[url] = new Promise(r => { const im = new Image(); im.onload = () => r(im); im.onerror = () => r(null); im.src = url; }));
     const rev = {}; [window.FOTO_ROOM, window.FOTO_GAL, window.FOTO_MINI].forEach(mp => Object.entries(mp || {}).forEach(([o, v]) => { rev[v] = o; }));
-    const orig = o => opt.hq && ((typeof AVIF_OK !== 'undefined' && AVIF_OK) || !/\.avif$/i.test(o)) ? o : FOTO_MED[o] || o;   // hq: la foto originale
+    const phone = typeof RGL_PHONE !== 'undefined' && RGL_PHONE;   // telefono: foto medie e ombre più leggere (la memoria)
+    const orig = o => opt.hq && !phone && ((typeof AVIF_OK !== 'undefined' && AVIF_OK) || !/\.avif$/i.test(o)) ? o : FOTO_MED[o] || o;   // hq: la foto originale
     const bigOf = url => { const i = url.indexOf('foto/'); if (i < 0) return url; const rel = decodeURI(url.slice(i)), o = rev[rel] || rev[url.slice(i)]; return o ? new URL(encodeURI(orig(o)), location.href).href : url; };
     for (const el of root.querySelectorAll('*')) {
       const w = el.offsetWidth, h = el.offsetHeight; if (w < 0.05 || h < 0.05) continue;
@@ -319,7 +320,8 @@ async function renderDisplayViews(c, views, opt = {}) {
     const key = new T.DirectionalLight(0xfff6ec, opt.hq ? 0.6 : 0.85);
     if (opt.hq) key.position.set(ctr.x - R * 0.5, ctr.y + R * 1.25, ctr.z + R * 1.5); else key.position.set(ctr.x - R * 0.6, box.max.y + R * 1.6, ctr.z + R * 1.2);
     key.target.position.copy(ctr);
-    key.castShadow = true; key.shadow.mapSize.set(opt.hq ? 4096 : 2048, opt.hq ? 4096 : 2048); key.shadow.radius = 6; key.shadow.bias = -0.0005; key.shadow.normalBias = opt.hq ? 0.4 : 0;
+    const sm = opt.hq && !(typeof RGL_PHONE !== 'undefined' && RGL_PHONE) ? 4096 : 2048;
+    key.castShadow = true; key.shadow.mapSize.set(sm, sm); key.shadow.radius = 6; key.shadow.bias = -0.0005; key.shadow.normalBias = opt.hq ? 0.4 : 0;
     const sc = key.shadow.camera; sc.left = sc.bottom = -R * 1.4; sc.right = sc.top = R * 1.4; sc.near = 1; sc.far = R * 6;
     scene.add(key, key.target);
     const fill = new T.DirectionalLight(0xffffff, opt.hq ? 0.12 : 0.35); fill.position.set(ctr.x + R, box.max.y + R, ctr.z + R * 1.5); scene.add(fill);

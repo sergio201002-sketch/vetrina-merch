@@ -266,7 +266,7 @@ const RoomGL = {
     this.view.matrix.fromArray(this.flip.multiply(view).toFloat32Array()); this.view.matrixWorldNeedsUpdate = true;
     if (this.U) this.U.uW2S.value.copy(this.view.matrix).invert();
     if (this.lights) this.placeLights();
-    const hd = typeof roomHD !== 'function' || roomHD(), pr = Math.min(window.devicePixelRatio || 1, hd ? (RGL_PHONE ? 2 : 3) : 1.5);   // HD: densità piena dello schermo (telefono al massimo 2×: memoria)
+    const hd = typeof roomHD !== 'function' || roomHD(), pr = this.fixPR || Math.min(window.devicePixelRatio || 1, hd ? (RGL_PHONE ? 2 : 3) : 1.5);   // HD: densità piena dello schermo (telefono al massimo 2×: memoria); fixPR: mentre si fanno le foto della proposta
     if (this._w !== W || this._h !== H || this._pr !== pr) { this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._w = W; this._h = H; this._pr = pr; }
     const fw = 2 * Math.max(pox, W - pox), fh = 2 * Math.max(poy, H - poy);
     if (!this.camera) this.camera = new T.PerspectiveCamera(30, 1, 5, 100000);
@@ -493,7 +493,7 @@ const RoomGL = {
     this.scene.background = new T.Color(0xffffff);
     this.draw();
     const url = this.canvas.toDataURL('image/jpeg', 0.9);
-    this.scene.background = bg; this._pr = 0; this.updateVisibility();   // alla prossima immagine torna la densità dello schermo
+    this.scene.background = bg; this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();   // alla prossima immagine torna la densità dello schermo (durante le foto della proposta resta quella: niente ridimensionamenti)
     const c = this.camera; c.updateMatrixWorld();
     return { url, w: W * pr, h: H * pr, pts: pts.map(([x, y, z]) => { const v = new T.Vector3(x, y, z).applyMatrix4(this.view.matrix).project(c); return [(v.x + 1) / 2, (1 - v.y) / 2]; }) };
   },

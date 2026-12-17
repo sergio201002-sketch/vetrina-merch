@@ -533,9 +533,9 @@ function plPropAsk() {
 }
 
 /* ── telecamera per le foto ── */
-/* la vista 3D grande per un momento, con le proporzioni del riquadro della pagina (dietro al messaggio) */
+/* la vista 3D grande per un momento, con le proporzioni del riquadro della pagina (dietro al messaggio); sul telefono più piccola, per la memoria */
 function ppBox(box, aspect) {
-  const L = 1400, W = Math.round(aspect >= 1 ? L : L * aspect), H = Math.round(aspect >= 1 ? L / aspect : L);
+  const L = RGL_PHONE ? 1150 : 1400, W = Math.round(aspect >= 1 ? L : L * aspect), H = Math.round(aspect >= 1 ? L / aspect : L);
   Object.assign(box.style, { position: 'fixed', left: '0px', top: '0px', width: W + 'px', height: H + 'px', flex: 'none', zIndex: '590', maxWidth: 'none', maxHeight: 'none', minHeight: '0px' });
   return { W, H };
 }
@@ -772,6 +772,7 @@ async function plPropExport(o) {
         if (o.plan || o.top || o.views || pt.sw.length) {
           // il 3D veloce serve per le immagini: se è spento si accende per un momento
           if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
+          if (window.RoomGL) RoomGL.fixPR = PP_PR;   // tra una foto e l'altra la vista grande si disegna come la foto, non alla densità dello schermo (sul telefono la memoria finiva)
           gl = !!(window.RoomGL && RoomGL.on && RoomGL.rdr);
           if (gl && o.plan) { say2('preparo la pianta…'); img.plan = await ppShotPlan(box); }
           if (gl && o.top) { say2("preparo la vista dall'alto…"); img.top = await ppShotTop(box); }
@@ -785,6 +786,7 @@ async function plPropExport(o) {
         if (!img.plan && o.plan) img.planSvg = await ppPlanSVG();   // senza 3D veloce: la pianta disegnata
       }
     } finally {
+      if (window.RoomGL) RoomGL.fixPR = 0;
       box.style.cssText = keep.css;
       Object.keys(cam).forEach(k => { if (!(k in keep.cam)) delete cam[k]; }); Object.assign(cam, keep.cam);
       if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
