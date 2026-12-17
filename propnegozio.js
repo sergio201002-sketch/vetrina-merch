@@ -512,7 +512,7 @@ function plPropAsk() {
       <div class="sch-t">Pagine</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
-      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 6 viste da fuori del negozio con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "6 viste da fuori del negozio con i muri davanti abbassati: dall'ingresso, dagli angoli, dai lati e da dietro (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
+      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 5 viste intorno agli espositori, con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "5 viste intorno agli espositori, da dove si vede il davanti dei box, con i muri davanti abbassati (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
       ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
       ${row('box', 'Box con i prodotti', nbx ? (multi ? "I box di ogni proposta: render con i numeri sulle superfici e l'elenco dei prodotti (un box uguale in più proposte, una volta sola)" : `${nbx === 1 ? 'Il box' : `I ${nbx} box`}: render con i numeri sulle superfici e l'elenco dei prodotti`) : 'Nel negozio non ci sono box con i materiali', !nbx)}
       ${row('full', 'Box: anche viste e misure', 'Per ogni box altre 3 pagine: viste, pianta e vista frontale con le quote', !nbx)}
@@ -540,10 +540,18 @@ function ppBox(box, aspect) {
   return { W, H };
 }
 /* dall'alto davanti al negozio, inclinata di phi gradi (90 = dritta giù); f = obiettivo (8: quasi senza prospettiva) */
-const ppOver = (phi, f, cut) => R => { const p = phi * Math.PI / 180; return { x: room.w / 2, z: room.d / 2 + R * Math.cos(p), y: R * Math.sin(p), yaw: 0, pitch: -phi, f, cut }; };
+const ppOver = (phi, f, cut, B) => R => { const p = phi * Math.PI / 180, b = B || ppRoomB(); return { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 + R * Math.cos(p), y: R * Math.sin(p), yaw: 0, pitch: -phi, f, cut }; };
+const ppRoomB = () => ({ x0: 0, z0: 0, x1: room.w, z1: room.d });
+/* dove sono gli espositori (a terra), con un margine: il gruppo che le viste inquadrano */
+function ppSet(m = 30) {
+  const its = room.items.filter(it => !isUpper(it)); if (!its.length) return ppRoomB();
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  its.forEach(it => { const q = extOf(it); x0 = Math.min(x0, it.x - q.hx); z0 = Math.min(z0, it.z - q.hz); x1 = Math.max(x1, it.x + q.hx); z1 = Math.max(z1, it.z + q.hz); });
+  return { x0: Math.max(0, x0 - m), z0: Math.max(0, z0 - m), x1: Math.min(room.w, x1 + m), z1: Math.min(room.d, z1 + m) };
+}
 /* distanza che fa stare tutto il negozio nell'immagine W × H (margini mx, my in frazione): stessi calcoli del 3D (planCam) */
-function ppFit(pose, W, H, mx, my) {
-  const C = []; for (const x of [0, room.w]) for (const z of [0, room.d]) for (const y of [0, -room.h]) C.push([x, y, z]);
+function ppFit(pose, W, H, mx, my, B = ppRoomB()) {
+  const C = []; for (const x of [B.x0, B.x1]) for (const z of [B.z0, B.z1]) for (const y of [0, -room.h]) C.push([x, y, z]);
   const fits = R => {
     const p = pose(R), P = Math.max(260, Math.round(H * p.f)), m = new DOMMatrix(`rotateX(${p.pitch}deg) rotateY(${p.yaw}deg)`);
     return C.every(([x, y, z]) => {
@@ -603,50 +611,46 @@ function ppLabelItems() {
   });
 }
 /* larghezza / altezza del negozio visto dalla telecamera p in una vista W × H */
-function ppSpan(p, W, H) {
+function ppSpan(p, W, H, B = ppRoomB()) {
   const P = Math.max(260, Math.round(H * p.f)), m = new DOMMatrix(`rotateX(${p.pitch}deg) rotateY(${p.yaw}deg)`), xs = [], ys = [];
-  for (const x of [0, room.w]) for (const z of [0, room.d]) for (const y of [0, -room.h]) { const v = m.transformPoint(new DOMPoint(x - p.x, y + p.y, z - p.z)); xs.push(v.x * P / -v.z); ys.push(v.y * P / -v.z); }
+  for (const x of [B.x0, B.x1]) for (const z of [B.z0, B.z1]) for (const y of [0, -room.h]) { const v = m.transformPoint(new DOMPoint(x - p.x, y + p.y, z - p.z)); xs.push(v.x * P / -v.z); ys.push(v.y * P / -v.z); }
   return (Math.max(...xs) - Math.min(...xs)) / Math.max(1, Math.max(...ys) - Math.min(...ys));
 }
 /* vista con i nomi: il riquadro con le proporzioni del negozio visto così, più grande possibile, e le scritte ai lati */
 async function ppShotTop(box) {
-  const pose = ppOver(68, 0.85, 'front'), L = ppLabelItems();
+  // negozio grande con gli espositori raccolti in una parte: si inquadra quella parte (con un po' di pavimento intorno)
+  let B = ppSet(150); if ((B.x1 - B.x0) * (B.z1 - B.z0) > 0.6 * room.w * room.d) B = ppRoomB();
+  const pose = ppOver(68, 0.85, 'front', B), L = ppLabelItems();
   let a = 1.4, A, p;
   for (let k = 0; k < 3; k++) {
     A = a >= 272 / 240 ? [74, 30 + (240 - 272 / a) / 2, 272, 272 / a] : [210 - 120 * a, 30, 240 * a, 240];
-    const { W, H } = ppBox(box, A[2] / A[3]); p = ppFit(pose, W, H, 0.03, 0.03); a = ppSpan(p, W, H);
+    const { W, H } = ppBox(box, A[2] / A[3]); p = ppFit(pose, W, H, 0.03, 0.03, B); a = ppSpan(p, W, H, B);
   }
   const s = await ppSnap(p, L.map(l => l.p), ppNoLamp);
   if (s) { s.labels = L; s.area = A; } return s;
 }
 /* viste 3D: quelle scelte (se la telecamera è fuori dal negozio, i muri davanti si abbassano); se no come nei progetti
-   dell'ufficio tecnico: da fuori del negozio, all'altezza degli occhi e grandangolo, con i muri tra la telecamera e il
-   negozio abbassati: dall'ingresso, dai due angoli davanti, dai due lati e da dietro */
+   dell'ufficio tecnico: puntate sugli espositori. La telecamera gira intorno al gruppo degli espositori (all'altezza degli
+   occhi, grandangolo, alla distanza che lo fa stare nell'immagine) e i muri tra lei e il gruppo si abbassano, anche le
+   pareti divisorie; si scelgono le direzioni da cui si vede il davanti dei box e degli espositori, almeno 60° l'una dall'altra */
 function ppViews() {
   const S = room.plan.shots || [];
   if (S.length) return S.map(s => s.o ? { o: s.o } : { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f, cut: s.cut || 'out' });
-  const e = plEntrance(), W = room.w, D = room.d, cx = W / 2, cz = D / 2, OFF = 100, Y = 170, F = 0.72, PITCH = -6, R = Math.PI / 180;
-  const yawTo = (x, z) => Math.atan2(cx - x, -(cz - z)) / R, rel = y => ((y - e.yaw) % 360 + 540) % 360 - 180;
-  // box ed espositori alti a terra: se uno è appena dentro, davanti alla telecamera, si vede solo il suo retro
-  const tall = room.items.filter(it => elevY(it) < 60 && (extOf(it).H || 0) > 170).map(it => { const q = extOf(it); return [it.x - q.hx, it.z - q.hz, it.x + q.hx, it.z + q.hz]; });
-  const hit = (x, z, a, lim) => { const ux = Math.sin(a), uz = -Math.cos(a); for (let d = 0; d <= lim; d += 15) { const px = x + ux * d, pz = z + uz * d; if (tall.some(b => px > b[0] && px < b[2] && pz > b[1] && pz < b[3])) return true; } return false; };
-  const mk = (x, z, through, g) => {
-    const v = { x, z, y: Y, yaw: yawTo(x, z), pitch: PITCH, f: F, cut: 'out' }, near = OFF + 0.4 * through;
-    v.bad = [-28, -18, -9, 0, 9, 18, 28].filter(da => hit(x, z, (v.yaw + da) * R, near)).length / 7; v.g = g; return v;
-  };
-  // i posti: ogni lato (davanti = l'ingresso) al centro e spostato di lato, e i quattro angoli, un metro fuori
-  const C = [];
-  [0, 90, 180, -90].forEach(da => {
-    const a = (e.yaw + da) * R, ux = Math.sin(a), uz = -Math.cos(a), ext = Math.abs(ux) * W / 2 + Math.abs(uz) * D / 2, span = Math.abs(uz) * W / 2 + Math.abs(ux) * D / 2;
-    [0, -0.35, 0.35].forEach(k => C.push(mk(cx - ux * (ext + OFF) - uz * span * k, cz - uz * (ext + OFF) + ux * span * k, 2 * ext, 's' + da)));
-  });
-  [[0, 0], [W, 0], [W, D], [0, D]].forEach(([px, pz], i) => { const L = Math.hypot(px - cx, pz - cz) || 1; C.push(mk(px + (px - cx) / L * OFF, pz + (pz - cz) / L * OFF, 2 * L, 'c' + i)); });
-  // la vista dall'ingresso c'è sempre; poi le più libere, una per lato o angolo, fino a 6
-  const best = g => C.filter(v => v.g === g).sort((p, q) => p.bad - q.bad)[0];
-  const groups = [...new Set(C.map(v => v.g))].map(best), out = [groups[0]];
-  groups.slice(1).sort((p, q) => p.bad - q.bad).forEach(v => { if (out.length < 6 && (v.bad <= 3 / 7 || out.length < 3)) out.push(v); });
-  const ang = v => (rel(v.yaw) + 360) % 360;   // in giro intorno al negozio, partendo dall'ingresso
-  return [out[0], ...out.slice(1).sort((p, q) => ang(p) - ang(q))].map(({ bad, g, ...v }) => v);
+  const B = ppSet(30), cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.PI / 180, A = PP_VIEW[2] / PP_VIEW[3];
+  const F = 0.72, Y = 170, its = room.items.filter(it => !isUpper(it)), C = [], Bh = Object.assign({}, B);
+  for (let a = 0; a < 360; a += 22.5) {
+    const t = a * R, ux = Math.sin(t), uz = -Math.cos(t);
+    // la distanza più vicina che fa stare tutto il gruppo nella foto, con un po' di margine
+    const pose = D => ({ x: cx - ux * D, z: cz - uz * D, y: Y, yaw: a, pitch: -Math.atan2(Y - 110, D) / R, f: F, cut: 'see', see: [B.x0, B.z0, B.x1, B.z1] });
+    const v = ppFit(pose, 1000 * A, 1000, 0.07, 0.02, Bh), dist = Math.hypot(v.x - cx, v.z - cz);
+    let sc = 0;
+    its.forEach(it => { const r = (it.rot || 0) * R, L = Math.hypot(v.x - it.x, v.z - it.z) || 1; sc += Math.max(-0.3, (Math.sin(r) * (v.x - it.x) + Math.cos(r) * (v.z - it.z)) / L) * (DISP[it.disp] && DISP[it.disp].mode === 'box' ? 2 : 1); });
+    C.push({ a, sc, v, dist });
+  }
+  const out = [], gap = (p, q) => Math.abs(((p - q) % 360 + 540) % 360 - 180);
+  C.slice().sort((p, q) => q.sc - p.sc).forEach(c => { if (out.length < 5 && out.every(o => gap(o.a, c.a) >= 60)) out.push(c); });
+  const a0 = out[0].a;   // dalla migliore, poi in giro intorno
+  return out.sort((p, q) => (p.a - a0 + 360) % 360 - (q.a - a0 + 360) % 360).map(c => c.v);
 }
 /* girevoli aperti: il carrello di mezzo fuori, a tavolo se si può, e la quota dello spazio che prendono da aperti */
 async function ppShotSwing(box, sw) {

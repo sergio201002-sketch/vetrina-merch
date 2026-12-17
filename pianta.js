@@ -318,14 +318,23 @@ function planScene3D() {
 function planCutaway() {
   if (!plInfo || !room || !room.plan) return;
   // proposta PDF (k.cut, propnegozio.js): dall'alto i muri davanti si tagliano come nella vista 3D ('front'), o tutti ('all');
-  // 'out': viste da fuori del negozio, bassi i muri del perimetro tra la telecamera e il negozio (lei è dalla parte di fuori)
+  // 'out': viste da fuori del negozio, bassi i muri del perimetro tra la telecamera e il negozio (lei è dalla parte di fuori);
+  // 'see': bassi tutti i muri (anche le pareti divisorie) tra la telecamera e il gruppo degli espositori k.see = [x0, z0, x1, z1]
   const k = cam.walk && !cam.focus ? cam.walk : null, walk = !!k && !k.cut, yaw = k && k.cut ? k.yaw : cam.yaw, tilt = k && k.cut ? -k.pitch : cam.tilt;
   const a = yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
+  // (lo spazio tra la telecamera e il gruppo: i triangoli dalla telecamera ai lati del gruppo rivolti verso di lei)
+  const sg = k && k.cut === 'see' && k.see, T = [];
+  if (sg) { const [x0, z0, x1, z1] = sg, P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    P.forEach((a, i) => { const b = P[(i + 1) % 4]; if ((k.x - a[0]) * (b[1] - a[1]) - (k.z - a[1]) * (b[0] - a[0]) > 0) T.push([[k.x, k.z], a, b]); }); }
+  const inT = (x, z) => T.some(([a, b, c]) => { const s1 = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]), s2 = (c[0] - b[0]) * (z - b[1]) - (c[1] - b[1]) * (x - b[0]), s3 = (a[0] - c[0]) * (z - c[1]) - (a[1] - c[1]) * (x - c[0]);
+    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0); });
+  const between = w => { const L = Math.hypot(w.x2 - w.x1, w.z2 - w.z1) || 1, n = Math.max(2, Math.ceil(L / 15)), ox = -(w.z2 - w.z1) / L * w.t / 2, oz = (w.x2 - w.x1) / L * w.t / 2;
+    for (let q = 0; q <= n; q++) { const x = w.x1 + (w.x2 - w.x1) * q / n, z = w.z1 + (w.z2 - w.z1) * q / n; if (inT(x, z) || inT(x + ox, z + oz) || inT(x - ox, z - oz)) return true; } return false; };
   // tour: muri bassi solo se scelti, e solo dall'alto (dentro e mentre si costruisce i muri sono interi)
   const tour = window.TOUR && TOUR.on, tourLow = tour && !!ui.planLow && (TOUR.mode === 'over' || (TOUR.mode === 'fly' && !TOUR.wasIn));
   room.plan.walls.forEach((w, i) => {
     const n = plInfo.nin[w.id] || [0, 0];
-    const cut = tour ? tourLow : k && k.cut === 'all' ? true : k && k.cut === 'out' ? plInfo.perim.has(w.id) && (k.x - w.x1) * n[0] + (k.z - w.z1) * n[1] < -w.t / 2
+    const cut = tour ? tourLow : k && k.cut === 'all' ? true : sg ? between(w) : k && k.cut === 'out' ? plInfo.perim.has(w.id) && (k.x - w.x1) * n[0] + (k.z - w.z1) * n[1] < -w.t / 2
       : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
     const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
     if (f) f.style.visibility = cut ? 'hidden' : '';
