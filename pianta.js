@@ -63,7 +63,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
 const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
 const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', frame: '#3a3b3f', handle: '#c9ccd0', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
-const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights' };
+const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights', shot: 'shots' };
 // viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
 const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
 let plV = null;               // vista della pianta: s = px per cm, ox / oy = dove sta lo 0, 0 sullo schermo
@@ -319,27 +319,69 @@ function planCutaway() {
   if (!plInfo || !room || !room.plan) return;
   // proposta PDF (k.cut, propnegozio.js): dall'alto i muri davanti si tagliano come nella vista 3D ('front'), o tutti ('all');
   // 'out': viste da fuori del negozio, bassi i muri del perimetro tra la telecamera e il negozio (lei è dalla parte di fuori);
-  // 'see': bassi tutti i muri (anche le pareti divisorie) tra la telecamera e il gruppo degli espositori k.see = [x0, z0, x1, z1]
+  // 'see': bassi tutti i muri (anche le pareti divisorie) tra la telecamera e quello che guarda (plSeeTris); 'none': muri come sono
   const k = cam.walk && !cam.focus ? cam.walk : null, walk = !!k && !k.cut, yaw = k && k.cut ? k.yaw : cam.yaw, tilt = k && k.cut ? -k.pitch : cam.tilt;
   const a = yaw * Math.PI / 180, dx = Math.sin(a), dz = -Math.cos(a);
-  // (lo spazio tra la telecamera e il gruppo: i triangoli dalla telecamera ai lati del gruppo rivolti verso di lei)
-  const sg = k && k.cut === 'see' && k.see, T = [];
-  if (sg) { const [x0, z0, x1, z1] = sg, P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
-    P.forEach((a, i) => { const b = P[(i + 1) % 4]; if ((k.x - a[0]) * (b[1] - a[1]) - (k.z - a[1]) * (b[0] - a[0]) > 0) T.push([[k.x, k.z], a, b]); }); }
-  const inT = (x, z) => T.some(([a, b, c]) => { const s1 = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]), s2 = (c[0] - b[0]) * (z - b[1]) - (c[1] - b[1]) * (x - b[0]), s3 = (a[0] - c[0]) * (z - c[1]) - (a[1] - c[1]) * (x - c[0]);
-    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0); });
-  const between = w => { const L = Math.hypot(w.x2 - w.x1, w.z2 - w.z1) || 1, n = Math.max(2, Math.ceil(L / 15)), ox = -(w.z2 - w.z1) / L * w.t / 2, oz = (w.x2 - w.x1) / L * w.t / 2;
-    for (let q = 0; q <= n; q++) { const x = w.x1 + (w.x2 - w.x1) * q / n, z = w.z1 + (w.z2 - w.z1) * q / n; if (inT(x, z) || inT(x + ox, z + oz) || inT(x - ox, z - oz)) return true; } return false; };
+  const T = k && k.cut === 'see' ? plSeeTris(k) : null;
   // tour: muri bassi solo se scelti, e solo dall'alto (dentro e mentre si costruisce i muri sono interi)
   const tour = window.TOUR && TOUR.on, tourLow = tour && !!ui.planLow && (TOUR.mode === 'over' || (TOUR.mode === 'fly' && !TOUR.wasIn));
   room.plan.walls.forEach((w, i) => {
     const n = plInfo.nin[w.id] || [0, 0];
-    const cut = tour ? tourLow : k && k.cut === 'all' ? true : sg ? between(w) : k && k.cut === 'out' ? plInfo.perim.has(w.id) && (k.x - w.x1) * n[0] + (k.z - w.z1) * n[1] < -w.t / 2
+    const cut = tour ? tourLow : k && k.cut === 'none' ? false : k && k.cut === 'all' ? true : T ? plWallIn(w, T) : k && k.cut === 'out' ? plInfo.perim.has(w.id) && (k.x - w.x1) * n[0] + (k.z - w.z1) * n[1] < -w.t / 2
       : !walk && (!!ui.planLow || (plInfo.perim.has(w.id) && tilt < 75 && dx * n[0] + dz * n[1] > 0.3));
     const f = document.querySelector(`#roomScene [data-wall="pw${i}"]`), l = document.querySelector(`#roomScene [data-wall="pl${i}"]`);
     if (f) f.style.visibility = cut ? 'hidden' : '';
     if (l) l.style.visibility = cut ? '' : 'hidden';
   });
+}
+/* scatti coi muri davanti abbassati ('see'): lo spazio tra la telecamera e quello che guarda, in triangoli.
+   k.tri = [[x, z], [x, z]]: il fondo dell'inquadratura (scatti messi sulla pianta); k.see = [x0, z0, x1, z1]: il gruppo
+   degli espositori (viste automatiche della proposta), coi suoi lati rivolti verso la telecamera */
+function plSeeTris(k) {
+  const T = [], c = [k.x, k.z];
+  if (k.tri) T.push([c, k.tri[0], k.tri[1]]);
+  else if (k.see) { const [x0, z0, x1, z1] = k.see, P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
+    P.forEach((a, i) => { const b = P[(i + 1) % 4]; if ((k.x - a[0]) * (b[1] - a[1]) - (k.z - a[1]) * (b[0] - a[0]) > 0) T.push([c, a, b]); }); }
+  return T;
+}
+/* il muro (anche solo un pezzo, compreso lo spessore) sta dentro uno dei triangoli */
+function plWallIn(w, T) {
+  const inT = (x, z) => T.some(([a, b, c]) => { const s1 = (b[0] - a[0]) * (z - a[1]) - (b[1] - a[1]) * (x - a[0]), s2 = (c[0] - b[0]) * (z - b[1]) - (c[1] - b[1]) * (x - b[0]), s3 = (a[0] - c[0]) * (z - c[1]) - (a[1] - c[1]) * (x - c[0]);
+    return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0); });
+  const L = Math.hypot(w.x2 - w.x1, w.z2 - w.z1) || 1, n = Math.max(2, Math.ceil(L / 15)), ox = -(w.z2 - w.z1) / L * w.t / 2, oz = (w.x2 - w.x1) / L * w.t / 2;
+  for (let q = 0; q <= n; q++) { const x = w.x1 + (w.x2 - w.x1) * q / n, z = w.z1 + (w.z2 - w.z1) * q / n; if (inT(x, z) || inT(x + ox, z + oz) || inT(x - ox, z - oz)) return true; }
+  return false;
+}
+/* ── scatti per la proposta PDF messi sulla pianta (strumento Scatto): la telecamera in x, z a y cm da terra, che guarda
+   il punto tx, tz. Senza 3D: nel PDF la foto la fa il 3D bello. Le viste prese camminando nel 3D non hanno tx, tz ── */
+const PL_SHOT_A = 390.8 / 229.6;   // proporzioni delle viste 3D nella pagina del PDF (PP_VIEW)
+const plShotEnd = v => v.tx != null ? { x: v.tx, z: v.tz } : { x: v.x + Math.sin(v.yaw * Math.PI / 180) * 300, z: v.z - Math.cos(v.yaw * Math.PI / 180) * 300 };
+/* il fondo dell'inquadratura alla distanza del punto guardato; cut: la parte che si libera dai muri, il centro della foto
+   (60% della larghezza) fino a poco prima del punto guardato. I muri ai lati della foto restano */
+function plShotTri(v, cut) {
+  const e = plShotEnd(v), d = Math.max(50, Math.hypot(e.x - v.x, e.z - v.z)) * (cut ? 0.92 : 1), a = v.yaw * Math.PI / 180, ux = Math.sin(a), uz = -Math.cos(a);
+  const h = d * PL_SHOT_A / 2 / (v.f || 0.72) * (cut ? 0.6 : 1);
+  return [[v.x + ux * d - uz * h, v.z + uz * d + ux * h], [v.x + ux * d + uz * h, v.z + uz * d - ux * h]];
+}
+/* direzione verso il punto guardato, e inclinazione per avere al centro della foto quello che c'è a 1,20 m da terra */
+function plShotAim(v) {
+  if (v.tx == null) return;
+  const d = Math.max(30, Math.hypot(v.tx - v.x, v.tz - v.z));
+  v.yaw = plR1(Math.atan2(v.tx - v.x, -(v.tz - v.z)) * 180 / Math.PI);
+  v.pitch = plR1(Math.max(-40, Math.min(10, -Math.atan2((v.y || 170) - 120, d) * 180 / Math.PI)));
+}
+function plAddShot(p) {
+  const S = room.plan.shots = room.plan.shots || [], max = typeof PP_MAX !== 'undefined' ? PP_MAX : 12;
+  if (S.length >= max) { toast(`Ci sono già ${max} viste per la proposta: togline una`); return; }
+  plPush();
+  // guarda gli espositori (il centro del gruppo); se è lì vicino, il centro del negozio
+  const B = window.ppSet ? ppSet(30) : { x0: 0, z0: 0, x1: room.w, z1: room.d };
+  let tx = (B.x0 + B.x1) / 2, tz = (B.z0 + B.z1) / 2;
+  if (Math.hypot(tx - p.x, tz - p.z) < 120) { tx = room.w / 2; tz = room.d / 2; }
+  if (Math.hypot(tx - p.x, tz - p.z) < 120) { tx = p.x; tz = p.z - 300; }
+  const v = { id: uid(), x: plR5(p.x), z: plR5(p.z), y: 170, f: 0.72, cut: 'see', tx: plR5(tx), tz: plR5(tz) }; plShotAim(v);
+  S.push(v); PLS.sel = { k: 'shot', id: v.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+  if (window.plPropRefresh) plPropRefresh();
 }
 function planLowToggle() {
   ui.planLow = !ui.planLow; saveUI();
@@ -728,7 +770,7 @@ function plNormalize() {
     [P.cols, P.stairs, P.texts, room.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
     if (P.bg) { P.bg.x -= dx; P.bg.z -= dz; }
     const lsh = l => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (l[k] != null) l[k] -= dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (l[k] != null) l[k] -= dz; }); };
-    const vsh = v => { if (!v.o) { v.x -= dx; v.z -= dz; } };   // viste scelte per la proposta PDF
+    const vsh = v => { if (!v.o) lsh(v); };   // viste scelte per la proposta PDF (e il punto che guardano)
     (P.lights || []).forEach(lsh); (P.shots || []).forEach(vsh);
     // le altre proposte dello stesso negozio: espositori, scritte, luci e viste si spostano con i muri
     (room.props || []).forEach(p => { const d = p.d; if (!d) return; [d.items, d.texts].forEach(l => (l || []).forEach(o => { o.x -= dx; o.z -= dz; })); (d.lights || []).forEach(lsh); (d.shots || []).forEach(vsh); });
@@ -781,9 +823,10 @@ const PL_GLY = {
   meas: '<path d="M1.5 8h13M1.5 4.5v7M14.5 4.5v7M5 6.5v3M8 6.5v3M11 6.5v3" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   spot: '<circle cx="8" cy="6" r="3" fill="currentColor"/><path d="M5 10l-2 4M8 10v4.5M11 10l2 4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   led: '<rect x="1" y="6.5" width="14" height="3" rx="1.5" fill="currentColor"/><path d="M3 11.5v2M6 11.5v2M10 11.5v2M13 11.5v2" stroke="currentColor" stroke-width="1.2"/>',
+  cam: '<rect x="1.5" y="5" width="10" height="8" rx="1.5" fill="currentColor"/><path d="M11.5 8l3.5-2v6l-3.5-2z" fill="currentColor"/>',
   link: '<path d="M6.6 9.4a2.9 2.9 0 0 0 4.1 0l2.5-2.5a2.9 2.9 0 0 0-4.1-4.1L8 3.9M9.4 6.6a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['spot', 'Faretto'], ['led', 'LED'], ['link', 'Collega']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
@@ -792,6 +835,7 @@ const PL_HINT = {
   door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
   spot: 'Faretto: clicca dove metterlo (poi colore della luce, potenza, fascio, e se puntarlo su un box)',
   led: 'Striscia LED: clicca dove comincia e dove finisce (sul soffitto)',
+  cam: 'Scatto per la proposta PDF: clicca dove mettere la telecamera (guarda gli espositori), poi trascina il pallino rosso per dire dove guarda',
   link: 'Collega: tocca gli elementi uno dopo l\'altro (il primo resta fermo), poi Collega per spostarli insieme o i comandi per metterli precisi',
   bgscale: 'Metti in scala la piantina: clicca le due estremità di una misura che conosci (es. una quota scritta), poi scrivi quanti cm è',
   bgmove: 'Sposta la piantina: trascinala sotto i muri · Esc per finire',
@@ -1112,6 +1156,18 @@ function plStaticSVG(W, H) {
       g += `<circle cx="${l.x}" cy="${l.z}" r="${(r * 1.9).toFixed(1)}" fill="${col}" opacity=".35"/><circle cx="${l.x}" cy="${l.z}" r="${r.toFixed(1)}" fill="${col}" stroke="${st}" stroke-width="${sel ? 2.5 : 1.5}" ${plNS}/>`;
     }
   });
+  // scatti per la proposta PDF: la telecamera col numero della vista, cosa inquadra fino al punto guardato
+  // (scelto: il pallino da trascinare e in rosso i muri che nella foto si abbassano)
+  (P.shots || []).forEach((v, i) => {
+    if (v.o) return; if (!v.id) v.id = uid();
+    const sel = PLS.sel && PLS.sel.k === 'shot' && PLS.sel.id === v.id, st = sel ? '#c0102a' : '#1f6fd1', e = plShotEnd(v), tri = plShotTri(v);
+    if (sel && v.cut !== 'none') { const T = [[[v.x, v.z], ...plShotTri(v, true)]]; P.walls.forEach(w => { if (v.tx != null && plWallIn(w, T)) g += `<path d="M${w.x1} ${w.z1}L${w.x2} ${w.z2}" stroke="#c0102a" stroke-width="${w.t + 6 * px}" opacity=".45"/>`; }); }
+    g += `<path d="M${v.x} ${v.z}L${plPt(tri[0])}L${plPt(tri[1])}Z" fill="${sel ? 'rgba(192,16,42,.10)' : 'rgba(31,111,209,.06)'}" stroke="${st}" stroke-width="1" stroke-dasharray="5 4" ${plNS}/>`;
+    g += sel ? `<path d="M${v.x} ${v.z}L${e.x} ${e.z}" stroke="${st}" stroke-width="1" ${plNS}/><circle cx="${e.x}" cy="${e.z}" r="${(9 * px).toFixed(2)}" fill="#fff" stroke="${st}" stroke-width="2.5" ${plNS}/><circle cx="${e.x}" cy="${e.z}" r="${(3.5 * px).toFixed(2)}" fill="${st}"/>`
+      : `<circle cx="${e.x}" cy="${e.z}" r="${(3 * px).toFixed(2)}" fill="${st}"/>`;
+    g += `<g transform="translate(${v.x} ${v.z}) rotate(${v.yaw})"><path d="M${-5 * px} ${-7 * px}L${-9 * px} ${-14 * px}L${9 * px} ${-14 * px}L${5 * px} ${-7 * px}Z" fill="${st}"/><rect x="${-10 * px}" y="${-7 * px}" width="${20 * px}" height="${15 * px}" rx="${3 * px}" fill="${st}" stroke="#fff" stroke-width="1.5" ${plNS}/></g>
+      <text x="${v.x}" y="${v.z + 0.5 * px}" font-size="${(10 * px).toFixed(2)}" text-anchor="middle" dominant-baseline="central" fill="#fff" font-weight="800">${i + 1}</text>`;
+  });
   // quote: da muro a muro, fuori dal negozio per i muri esterni
   if (PLS.quote) P.walls.forEach(w => {
     const gg = plG(w), L = plIn(w, J); if (L < 15) return;
@@ -1349,6 +1405,7 @@ function plDelete() {
   if (s.k === 'wall') { P.walls = P.walls.filter(w => w.id !== s.id); P.doors = P.doors.filter(d => d.wall !== s.id); }
   else P[PL_KEY[s.k]] = P[PL_KEY[s.k]].filter(x => x.id !== s.id);
   PLS.sel = null; plCommit();
+  if (s.k === 'shot' && window.plPropRefresh) plPropRefresh();
 }
 function plDup() {
   const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text', 'light'].includes(s.k)) return;
@@ -1417,6 +1474,11 @@ function plSet(f, v) {
   } else if (s.k === 'text') {
     if (f === 's' && String(v).trim()) el.s = String(v).trim().slice(0, 40);
     if (f === 'size' && num && n >= 5) el.size = n;
+  } else if (s.k === 'shot') {
+    if (f === 'f' && num && n > 0.3) el.f = n;
+    if (f === 'cut') el.cut = v;
+    if (f === 'y' && num && n >= 20) el.y = Math.min(2000, n);
+    plShotAim(el);
   } else if (s.k === 'light') {
     if (f === 't' || f === 'a') el[f] = v;
     if (f === 'p') el.p = +v;
@@ -1498,6 +1560,16 @@ function plSideRefresh() {
         <div class="s">Puntato</div><div class="btns"><button class="btn ${el.tx == null ? 'dark' : ''}" onclick="plSet('aim', 'down')">In giù</button><button class="btn ${el.tx != null ? 'dark' : ''}" onclick="plSet('aim', 'item')">Sul box o espositore più vicino</button></div>`}
       ${inp('Altezza da terra', 'h', el.h || room.h)}
       <div class="s">Si vede col 3D realistico (Luce e pavimento del 3D).</div>${tail(true)}`;
+  } else if (s.k === 'shot') {
+    const n = room.plan.shots.indexOf(el) + 1, seg = (f, opts, cur) => `<div class="btns">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'dark' : ''}" onclick="plSet('${f}', '${v}')">${l}</button>`).join('')}</div>`;
+    const fk = el.f >= 0.8 ? '0.85' : el.f >= 0.66 ? '0.72' : '0.6', low = el.cut !== 'none';
+    h = `<h4>Vista ${n} della proposta PDF</h4>
+      <div class="s">Trascina la telecamera per spostarla${el.tx != null ? ' e il pallino rosso per dire dove guarda' : ''}. Non serve il 3D: la foto la fa il PDF, col 3D bello.</div>
+      <div class="s">Obiettivo</div>${seg('f', [['0.85', 'Normale'], ['0.72', 'Largo'], ['0.6', 'Grandangolo']], fk)}
+      <div class="s">Muri davanti alla telecamera</div>${seg('cut', [['see', 'Abbassati'], ['none', 'Come sono']], low ? 'see' : 'none')}
+      ${inp('Altezza della telecamera', 'y', el.y || 170)}
+      <div class="s">${low && el.tx != null ? 'In rosso i muri che nella foto si abbassano. ' : ''}160–170 cm = altezza degli occhi; più in alto per vedere dall'alto.</div>
+      <div class="btns"><button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
   } else if (s.k === 'text') {
     h = `<h4>Scritta selezionata</h4>
       <div class="row"><input type="text" value="${esc(el.s)}" onchange="plSet('s', this.value)"></div>${inp('Grandezza', 'size', el.size || 30)}${tail(true)}`;
@@ -1515,6 +1587,11 @@ function plZoomAt(mx, my, f) {
 function plHit(p) {
   const tol = 8 / plV.s, P = room.plan;
   if (cam.walk && Math.hypot(p.x - cam.walk.x, p.z - cam.walk.z) < tol * 2) return { k: 'walker' };
+  for (const v of P.shots || []) {
+    if (v.o || !v.id) continue; const e = plShotEnd(v);
+    if (PLS.sel && PLS.sel.k === 'shot' && PLS.sel.id === v.id && Math.hypot(p.x - e.x, p.z - e.z) < 10 / plV.s + tol) return { k: 'shot', id: v.id, aim: true };
+    if (Math.hypot(p.x - v.x, p.z - v.z) < 12 / plV.s + tol) return { k: 'shot', id: v.id };
+  }
   for (const l of P.lights || []) {
     if (l.k === 'led' ? plSeg(p.x, p.z, l.x1, l.z1, l.x2, l.z2).d < tol * 1.2 : Math.hypot(p.x - l.x, p.z - l.z) < Math.max(10, 9 / plV.s) + tol) return { k: 'light', id: l.id };
   }
@@ -1593,6 +1670,9 @@ function plDragMove(D, p, e) {
       if (L.k === 'led') { L.x1 = plR5(o.x1 + dx); L.z1 = plR5(o.z1 + dz); L.x2 = L.x1 + (o.x2 - o.x1); L.z2 = L.z1 + (o.z2 - o.z1); }
       else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); }
       break; }
+    case 'shot': { const v = D.el, o = D.o;
+      if (D.hit.aim) { v.tx = plR5(p.x); v.tz = plR5(p.z); } else { v.x = plR5(o.x + dx); v.z = plR5(o.z + dz); }
+      plShotAim(v); break; }
     default: D.el.x = plR5(D.o.x + dx); D.el.z = plR5(D.o.z + dz);
   }
   plStatic = null; planDraw();
@@ -1638,6 +1718,7 @@ function plClick(p, hit, e) {
       planDraw(true); plSideRefresh(); return;
     }
     case 'spot': plAddLight({ k: 'spot', x: plR5(p.x), z: plR5(p.z) }); return;
+    case 'cam': plAddShot(p); return;
     case 'led':
       if (!PLS.led) { PLS.led = { x: plR5(p.x), z: plR5(p.z) }; planDraw(true); return; }
       { const a = PLS.led, b = plLedEnd(a, p); PLS.led = null; if (Math.hypot(b.x - a.x, b.z - a.z) >= 20) plAddLight({ k: 'led', x1: a.x, z1: a.z, x2: b.x, z2: b.z }); else planDraw(true); }

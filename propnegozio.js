@@ -7,7 +7,8 @@
    Le immagini sono il 3D veloce fotografato in grande (RoomGL.shot): per un momento la vista 3D si ingrandisce dietro
    al messaggio "Preparo la proposta", con le proporzioni del riquadro della pagina, e la telecamera è quella della
    camminata (cam.walk): dall'alto quasi senza prospettiva per le piante, in prospettiva per la vista con i nomi.
-   Viste scelte: room.plan.shots = [{ x, z, y, yaw, pitch, f, cut } (camminata e tour) | { o: { yaw, tilt, zoom, px, pz } }]
+   Viste scelte: room.plan.shots = [{ id, x, z, y, yaw, pitch, f, cut, tx, tz } (strumento Scatto della pianta: guarda tx, tz;
+   camminata e tour: senza tx, tz) | { o: { yaw, tilt, zoom, px, pz } }]
    ════════════════════════════════════════════════════════════ */
 document.head.insertAdjacentHTML('beforeend', `<style>
 .pp-shots { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
@@ -37,13 +38,15 @@ function plShotAdd() {
   const k = cam.walk, r = v => Math.round(v * 10) / 10;
   if (k) {
     const low = window.TOUR && TOUR.on && !!ui.planLow && TOUR.mode === 'over';   // dal tour con i muri bassi: tutti tagliati
-    S.push({ x: r(k.x), z: r(k.z), y: r(k.y != null ? k.y : PL_EYE), yaw: r(k.yaw), pitch: r(k.pitch), f: k.f || 0.85, cut: low ? 'all' : '' });
+    S.push({ id: uid(), x: r(k.x), z: r(k.z), y: r(k.y != null ? k.y : PL_EYE), yaw: r(k.yaw), pitch: r(k.pitch), f: k.f || 0.85, cut: low ? 'all' : '' });
   } else S.push({ o: { yaw: r(cam.yaw), tilt: r(cam.tilt), zoom: cam.zoom || 1, px: r(cam.px || 0), pz: r(cam.pz || 0) } });
   saveRoom(); plPropRefresh();
   toast(plPropName() ? `Vista ${S.length} della ${plPropName()} aggiunta al PDF` : `Vista ${S.length} aggiunta alla proposta PDF`);
 }
 function plShotGo(i) {
   const s = room && room.plan && (room.plan.shots || [])[i]; if (!s || (window.TOUR && TOUR.on)) return;
+  // con la pianta aperta: si sceglie lo scatto nella pianta (senza muovere il 3D)
+  if (!s.o && s.id && document.getElementById('plSvg')) { PLS.sel = { k: 'shot', id: s.id }; if (roomSel) { roomSel = null; renderRoom(); } else { plStatic = null; planDraw(); plSideRefresh(); } return; }
   cam.focus = null;
   if (s.o) { cam.walk = null; Object.assign(cam, s.o); applyCam(true); }
   else { cam.walk = { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f }; applyCam(); }
@@ -55,9 +58,10 @@ function plPropHTML() {
   return `<h4>Proposta PDF</h4>
     <div class="s">Come i progetti dell'ufficio tecnico (A3): pianta con le misure, vista dall'alto con i nomi, viste 3D, girevoli aperti e i box con i prodotti.</div>
     <button class="btn red" onclick="plPropAsk()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-clipboard"/></svg> Proposta PDF</button>
-    <button class="btn" onclick="plShotAdd()" style="width:100%" title="La vista che c'è adesso nel 3D (anche camminando) diventa una pagina della proposta"><svg class="ic"><use href="#i-camera"/></svg> Aggiungi questa vista</button>
+    <div class="btns" style="margin:0"><button class="btn" onclick="plTool('cam')" title="Metti la telecamera sulla pianta e trascina il pallino dove deve guardare: non serve il 3D"><svg class="ic"><use href="#i-camera"/></svg> Scatto sulla pianta</button>
+      <button class="btn" onclick="plShotAdd()" title="La vista che c'è adesso nel 3D (anche camminando) diventa una pagina della proposta">Aggiungi questa vista</button></div>
     <div class="pp-shots">${S.length ? S.map((s, i) => `<span class="pp-chip"><button onclick="plShotGo(${i})" title="Vai a questa vista">Vista ${i + 1}</button><button onclick="plShotDel(${i})" title="Togli questa vista">✕</button></span>`).join('')
-      : `<small>Viste 3D: gira o cammina nel 3D e premi «Aggiungi questa vista» (anche dal tour). Senza, nel PDF ci sono quelle dall'ingresso e dagli angoli.</small>`}</div>`;
+      : `<small>Viste 3D: «Scatto sulla pianta» e clicca dove mettere la telecamera (non serve il 3D), oppure gira nel 3D e premi «Aggiungi questa vista». Senza, il PDF ne fa 5 intorno agli espositori.</small>`}</div>`;
 }
 function plPropRefresh() { const el = document.getElementById('plPropSec'); if (el && room && room.plan) el.innerHTML = plPropHTML(); }
 
@@ -635,7 +639,10 @@ async function ppShotTop(box) {
    pareti divisorie; si scelgono le direzioni da cui si vede il davanti dei box e degli espositori, almeno 60° l'una dall'altra */
 function ppViews() {
   const S = room.plan.shots || [];
-  if (S.length) return S.map(s => s.o ? { o: s.o } : { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f, cut: s.cut || 'out' });
+  // le scelte: messe sulla pianta (guardano tx, tz: bassi i muri tra la telecamera e lì) o prese nel 3D ('out': bassi i muri
+  // del perimetro con la telecamera fuori); 'none' = muri come sono
+  if (S.length) return S.map(s => s.o ? { o: s.o } : Object.assign({ x: s.x, z: s.z, y: s.y || PL_EYE, yaw: s.yaw, pitch: s.pitch || 0, f: s.f || 0.85 },
+    s.cut === 'none' ? { cut: 'none' } : s.tx != null ? { cut: 'see', tri: plShotTri(s, true) } : { cut: s.cut === 'all' ? 'all' : 'out' }));
   const B = ppSet(30), cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.PI / 180, A = PP_VIEW[2] / PP_VIEW[3];
   const F = 0.72, Y = 170, its = room.items.filter(it => !isUpper(it)), C = [], Bh = Object.assign({}, B);
   for (let a = 0; a < 360; a += 22.5) {
