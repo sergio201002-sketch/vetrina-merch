@@ -564,6 +564,7 @@ function roomTwist(da) {
 }
 /* due dita: si spostano insieme = sposta, si allargano = zoom (camminando = avanti e indietro) */
 function roomPinch(dx, dy, ratio, p) {
+  if (window.PCV && PCV.on && cam.walk) { p.pf = p.pf || cam.walk.f || 0.85; pcvZoomTo(p.pf * ratio); return; }   // «Visualizza cam»: due dita = zoom
   const tour = window.TOUR && TOUR.on;
   if (tour && TOUR.mode !== 'over' && TOUR.mode !== 'in') return;
   if (tour ? TOUR.mode === 'in' : room && room.plan && cam.walk && !cam.focus) {
@@ -619,7 +620,7 @@ function bindOrbit(el) {
   el.addEventListener('pointerup', e => {
     const was = !!pinch; drop(e); if (was) return;
     // clic senza trascinare: l'espositore sotto il puntatore (la cattura del puntatore nasconde il vero bersaglio)
-    if (st && !st.rb && !orbitMoved && !(e.target.closest && e.target.closest('.camctl'))) {   // tasto destro senza trascinare: niente clic
+    if (st && !st.rb && !orbitMoved && !(window.PCV && PCV.on) && !(e.target.closest && e.target.closest('.camctl'))) {   // tasto destro senza trascinare: niente clic
       const hit = (window.RoomGL && RoomGL.on && RoomGL.hit(e.clientX, e.clientY)) || document.elementFromPoint(e.clientX, e.clientY), ri = hit && hit.closest('.ritem');
       if (window.TOUR && TOUR.on) tourClick(ri && ri.dataset.id, hit);
       else if (ri && roomMode === 'show') {
@@ -633,7 +634,7 @@ function bindOrbit(el) {
     }
     st = null; setTimeout(() => orbitMoved = false, 0);
   });
-  el.addEventListener('wheel', e => { e.preventDefault(); if (window.TOUR && TOUR.on && tourWheel(e)) return; if (room && room.plan && cam.walk && !cam.focus) { plWalkMove(e.deltaY < 0 ? 40 : -40, 0); return; } cam.zoom =Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
+  el.addEventListener('wheel', e => { e.preventDefault(); if (window.TOUR && TOUR.on && tourWheel(e)) return; if (window.PCV && PCV.on && cam.walk) { pcvZoom(e.deltaY < 0 ? 1.06 : 1 / 1.06); return; } if (room && room.plan && cam.walk && !cam.focus) { plWalkMove(e.deltaY < 0 ? 40 : -40, 0); return; } cam.zoom =Math.max(0.5, Math.min(4, cam.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1))); applyCam(); }, { passive: false });
 }
 
 /* ── pianta vista dall'alto: trascina per spostare ── */

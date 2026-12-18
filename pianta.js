@@ -335,11 +335,12 @@ function planCutaway() {
   });
 }
 /* scatti coi muri davanti abbassati ('see'): lo spazio tra la telecamera e quello che guarda, in triangoli.
-   k.tri = [[x, z], [x, z]]: il fondo dell'inquadratura (scatti messi sulla pianta); k.see = [x0, z0, x1, z1]: il gruppo
+   k.tri = [[x, z], [x, z]] o k.aimD (distanza del punto guardato): scatti messi sulla pianta, la parte centrale dell'inquadratura; k.see = [x0, z0, x1, z1]: il gruppo
    degli espositori (viste automatiche della proposta), coi suoi lati rivolti verso la telecamera */
 function plSeeTris(k) {
   const T = [], c = [k.x, k.z];
   if (k.tri) T.push([c, k.tri[0], k.tri[1]]);
+  else if (k.aimD) { const a = k.yaw * Math.PI / 180; T.push([c, ...plShotTri({ x: k.x, z: k.z, yaw: k.yaw, f: k.f, tx: k.x + Math.sin(a) * k.aimD, tz: k.z - Math.cos(a) * k.aimD }, true)]); }
   else if (k.see) { const [x0, z0, x1, z1] = k.see, P = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]];
     P.forEach((a, i) => { const b = P[(i + 1) % 4]; if ((k.x - a[0]) * (b[1] - a[1]) - (k.z - a[1]) * (b[0] - a[0]) > 0) T.push([c, a, b]); }); }
   return T;
@@ -363,12 +364,13 @@ function plShotTri(v, cut) {
   const h = d * PL_SHOT_A / 2 / (v.f || 0.72) * (cut ? 0.6 : 1);
   return [[v.x + ux * d - uz * h, v.z + uz * d + ux * h], [v.x + ux * d + uz * h, v.z + uz * d - ux * h]];
 }
-/* direzione verso il punto guardato, e inclinazione per avere al centro della foto quello che c'è a 1,20 m da terra */
+/* direzione verso il punto guardato, e inclinazione per avere al centro della foto quello che c'è a 1,20 m da terra
+   (se non l'hai girata tu in «Visualizza cam», v.pm) */
 function plShotAim(v) {
   if (v.tx == null) return;
   const d = Math.max(30, Math.hypot(v.tx - v.x, v.tz - v.z));
   v.yaw = plR1(Math.atan2(v.tx - v.x, -(v.tz - v.z)) * 180 / Math.PI);
-  v.pitch = plR1(Math.max(-40, Math.min(10, -Math.atan2((v.y || 170) - 120, d) * 180 / Math.PI)));
+  if (!v.pm) v.pitch = plR1(Math.max(-40, Math.min(10, -Math.atan2((v.y || 170) - 120, d) * 180 / Math.PI)));
 }
 function plAddShot(p) {
   const S = room.plan.shots = room.plan.shots || [], max = typeof PP_MAX !== 'undefined' ? PP_MAX : 12;
@@ -380,7 +382,7 @@ function plAddShot(p) {
   if (Math.hypot(tx - p.x, tz - p.z) < 120) { tx = room.w / 2; tz = room.d / 2; }
   if (Math.hypot(tx - p.x, tz - p.z) < 120) { tx = p.x; tz = p.z - 300; }
   const v = { id: uid(), x: plR5(p.x), z: plR5(p.z), y: 170, f: 0.72, cut: 'see', tx: plR5(tx), tz: plR5(tz) }; plShotAim(v);
-  S.push(v); PLS.sel = { k: 'shot', id: v.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+  S.push(v); PLS.sel = { k: 'shot', id: v.id }; PLS.tool = 'sel'; roomSel = null; plCommit(); plHintSync();
   if (window.plPropRefresh) plPropRefresh();
 }
 function planLowToggle() {
@@ -1569,7 +1571,7 @@ function plSideRefresh() {
       <div class="s">Muri davanti alla telecamera</div>${seg('cut', [['see', 'Abbassati'], ['none', 'Come sono']], low ? 'see' : 'none')}
       ${inp('Altezza della telecamera', 'y', el.y || 170)}
       <div class="s">${low && el.tx != null ? 'In rosso i muri che nella foto si abbassano. ' : ''}160–170 cm = altezza degli occhi; più in alto per vedere dall'alto.</div>
-      <div class="btns"><button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
+      <div class="btns"><button class="btn dark" onclick="plCamView(${n - 1})"><svg class="ic"><use href="#i-monitor"/></svg> Visualizza cam</button><button class="btn" onclick="plDelete()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
   } else if (s.k === 'text') {
     h = `<h4>Scritta selezionata</h4>
       <div class="row"><input type="text" value="${esc(el.s)}" onchange="plSet('s', this.value)"></div>${inp('Grandezza', 'size', el.size || 30)}${tail(true)}`;
@@ -1671,7 +1673,7 @@ function plDragMove(D, p, e) {
       else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); }
       break; }
     case 'shot': { const v = D.el, o = D.o;
-      if (D.hit.aim) { v.tx = plR5(p.x); v.tz = plR5(p.z); } else { v.x = plR5(o.x + dx); v.z = plR5(o.z + dz); }
+      if (D.hit.aim) { v.tx = plR5(p.x); v.tz = plR5(p.z); delete v.pm; } else { v.x = plR5(o.x + dx); v.z = plR5(o.z + dz); }
       plShotAim(v); break; }
     default: D.el.x = plR5(D.o.x + dx); D.el.z = plR5(D.o.z + dz);
   }
@@ -1773,7 +1775,7 @@ function planBind(svg) {
   svg.addEventListener('wheel', e => { e.preventDefault(); const r = svg.getBoundingClientRect(); plZoomAt(e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15); }, { passive: false });
   svg.addEventListener('dblclick', e => {
     if (PLS.chain) { e.preventDefault(); plEndChain(); return; }
-    if (PLS.tool === 'sel') { const h = plHit(plToW(e)); if (h && h.k === 'item' && DISP[(room.items.find(i => i.id === h.id) || {}).disp] && DISP[room.items.find(i => i.id === h.id).disp].slots) { roomSel = h.id; editItem(); } }
+    if (PLS.tool === 'sel') { const h = plHit(plToW(e)); if (h && h.k === 'shot' && window.plCamView) { plCamView(room.plan.shots.findIndex(v => v.id === h.id)); return; } if (h && h.k === 'item' && DISP[(room.items.find(i => i.id === h.id) || {}).disp] && DISP[room.items.find(i => i.id === h.id).disp].slots) { roomSel = h.id; editItem(); } }
   });
   svg.addEventListener('contextmenu', e => { e.preventDefault(); if (PLS.chain) plEndChain(); else if (PLS.tool !== 'sel') plTool('sel'); });
 }
@@ -1784,11 +1786,14 @@ window.addEventListener('keydown', e => {
   if (!room || !room.plan || (view !== 'room' && view !== 'show')) return;
   const inInput = e.target.matches && e.target.matches('input, select, textarea'), stop = () => { e.preventDefault(); e.stopImmediatePropagation(); };
   if (window.TOUR && TOUR.on) { if (!inInput && tourKey(e)) stop(); return; }   // tour del negozio (tour.js)
+  const pcv = window.PCV && PCV.on;   // «Visualizza cam» (propnegozio.js): Esc chiude, le frecce spostano la telecamera
+  if (pcv && e.key === 'Escape') { pcvClose(false); stop(); return; }
   if (cam.walk && !cam.focus && !inInput && !e.ctrlKey && !e.metaKey) {
     const k = e.key.toLowerCase(), m = { arrowup: [1, 0], w: [1, 0], arrowdown: [-1, 0], s: [-1, 0], a: [0, -1], d: [0, 1] }[k];
     if (m) { plWalkMove(m[0] * 25, m[1] * 22); stop(); return; }
     if (k === 'arrowleft' || k === 'arrowright') { plWalkTurn(k === 'arrowleft' ? -6 : 6); stop(); return; }
   }
+  if (pcv) return;
   if (view !== 'room') return;
   if (e.target.id === 'plLen') { if (e.key === 'Enter') { plLenGo(); stop(); } else if (e.key === 'Escape') { e.target.blur(); plEndChain(); stop(); } return; }
   if (inInput) return;

@@ -60,8 +60,101 @@ function plPropHTML() {
     <button class="btn red" onclick="plPropAsk()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-clipboard"/></svg> Proposta PDF</button>
     <div class="btns" style="margin:0"><button class="btn" onclick="plTool('cam')" title="Metti la telecamera sulla pianta e trascina il pallino dove deve guardare: non serve il 3D"><svg class="ic"><use href="#i-camera"/></svg> Scatto sulla pianta</button>
       <button class="btn" onclick="plShotAdd()" title="La vista che c'è adesso nel 3D (anche camminando) diventa una pagina della proposta">Aggiungi questa vista</button></div>
+    ${S.some(s => !s.o) ? `<button class="btn dark" onclick="plCamView()" style="width:100%;margin-top:6px" title="Quello che vedono le telecamere, come nel PDF: gira e fai lo zoom"><svg class="ic"><use href="#i-monitor"/></svg> Visualizza cam</button>` : ''}
     <div class="pp-shots">${S.length ? S.map((s, i) => `<span class="pp-chip"><button onclick="plShotGo(${i})" title="Vai a questa vista">Vista ${i + 1}</button><button onclick="plShotDel(${i})" title="Togli questa vista">✕</button></span>`).join('')
       : `<small>Viste 3D: «Scatto sulla pianta» e clicca dove mettere la telecamera (non serve il 3D), oppure gira nel 3D e premi «Aggiungi questa vista». Senza, il PDF ne fa 5 intorno agli espositori.</small>`}</div>`;
+}
+/* ── «Visualizza cam»: quello che vede la telecamera di uno scatto, a tutto schermo con le proporzioni della foto del PDF
+   (i muri davanti abbassati come nel PDF). Trascina = gira (cam.walk come nella camminata), rotella / due dita / barra = zoom
+   (obiettivo f), frecce = sposta. Va col 3D veloce spento (la scena normale); Fatto salva nello scatto, Annulla lo rimette ── */
+window.PCV = { on: false };
+document.head.insertAdjacentHTML('beforeend', `<style>
+.pcv-shade { position: fixed; inset: 0; background: #151517; z-index: 58; }
+#viewRoom.camview { z-index: 300 !important; }   /* la vista è un livello a sé: tutto quello che c'è dentro sta sopra il resto */
+#viewRoom.camview #room3d { position: fixed !important; z-index: 59; margin: 0 !important; border-radius: 0 !important; flex: none !important; min-height: 0 !important; }
+#viewRoom.camview #room3d > :not(#roomScene):not(.glc) { display: none !important; }
+.pcv-bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 60; background: #1f1f22; color: #eee; padding: 8px 10px calc(8px + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; justify-content: center; font-size: 13px; }
+.pcv-g { display: inline-flex; align-items: center; gap: 5px; }
+.pcv-bar button { border: 1px solid #47474c; background: #2c2c30; color: #fff; border-radius: 8px; font: inherit; font-weight: 700; padding: 6px 10px; cursor: pointer; min-width: 34px; }
+.pcv-bar button.on { background: #fff; color: #111; }
+.pcv-bar button.red { background: #c0102a; border-color: #c0102a; }
+.pcv-bar input[type=range] { width: 130px; accent-color: #c0102a; }
+.pcv-hint { position: fixed; top: 0; left: 0; right: 0; z-index: 60; color: #bbb; font-size: 12px; text-align: center; padding: 6px 10px; }
+</style>`);
+function plCamView(i) {
+  const S = (room && room.plan && room.plan.shots) || [];
+  if (typeof i !== 'number' || i < 0) i = PCV.on ? PCV.i : S.findIndex(s => !s.o);
+  if (!S[i] || S[i].o) { toast('Metti prima uno scatto sulla pianta (strumento Scatto)'); return; }
+  if (window.TOUR && TOUR.on) return;
+  if (!PCV.on) {
+    plPush(); PCV.undo = JSON.stringify(S); PCV.back = { walk: cam.walk, focus: cam.focus }; PCV.on = true;
+    if (roomSel) { roomSel = null; renderRoom(); }
+    const vr = document.getElementById('viewRoom'); vr.classList.add('camview');
+    vr.insertAdjacentHTML('beforeend', `<div class="pcv-shade"></div><div class="pcv-hint"></div><div class="pcv-bar"></div>`);
+  } else pcvStore();
+  PCV.i = i; cam.focus = null; cam.walk = ppShotPose(S[i]);
+  if (S[i].id) PLS.sel = { k: 'shot', id: S[i].id };
+  pcvBar(); pcvLay();
+}
+function pcvBar() {
+  const S = room.plan.shots, s = S[PCV.i], k = cam.walk, n = S.filter(v => !v.o).length, low = s.cut !== 'none';
+  const bar = document.querySelector('.pcv-bar'), hint = document.querySelector('.pcv-hint'); if (!bar) return;
+  hint.textContent = `Vista ${PCV.i + 1}: quello che vede la telecamera, come nel PDF · trascina per girarla · rotella, due dita o la barra = zoom · frecce = spostala`
+    + (innerHeight > innerWidth ? ' · gira il telefono per vederla più grande' : '');
+  bar.innerHTML = `${n > 1 ? `<span class="pcv-g"><button onclick="pcvGo(-1)" title="Vista prima">◀</button><b>Vista ${PCV.i + 1}</b><button onclick="pcvGo(1)" title="Vista dopo">▶</button></span>` : `<b>Vista ${PCV.i + 1}</b>`}
+    <span class="pcv-g">Zoom <button onclick="pcvZoom(1 / 1.1)">−</button><input id="pcvF" type="range" min="0.45" max="1.8" step="0.01" value="${k.f}" oninput="pcvZoomTo(+this.value, true)"><button onclick="pcvZoom(1.1)">+</button></span>
+    <span class="pcv-g">Altezza <button onclick="pcvH(-10)">−</button><b id="pcvY">${Math.round(k.y)} cm</b><button onclick="pcvH(10)">+</button></span>
+    <span class="pcv-g">Muri davanti <button class="${low ? 'on' : ''}" onclick="pcvCut(1)">Abbassati</button><button class="${low ? '' : 'on'}" onclick="pcvCut(0)">Come sono</button></span>
+    <span class="pcv-g"><button onclick="pcvClose(false)">Annulla</button><button class="red" onclick="pcvClose(true)">Fatto</button></span>`;
+}
+/* il 3D grande quanto si può tra la scritta in alto e i comandi in basso, con le proporzioni della foto */
+function pcvLay() {
+  const box = document.getElementById('room3d'), bar = document.querySelector('.pcv-bar'), hint = document.querySelector('.pcv-hint'); if (!box || !bar) return;
+  const A = PP_VIEW[2] / PP_VIEW[3], top = hint ? hint.offsetHeight : 0, W = innerWidth, H = innerHeight - bar.offsetHeight - top;
+  const w = Math.min(W, H * A), h = w / A;
+  Object.assign(box.style, { left: ((W - w) / 2).toFixed(1) + 'px', top: (top + (H - h) / 2).toFixed(1) + 'px', width: w.toFixed(1) + 'px', height: h.toFixed(1) + 'px' });
+  applyCam();
+}
+window.addEventListener('resize', () => { if (PCV.on) { pcvBar(); pcvLay(); } });
+function pcvZoomTo(f, fromBar) {
+  if (!PCV.on || !cam.walk) return;
+  cam.walk.f = Math.max(0.45, Math.min(1.8, f)); applyCam();
+  const r = document.getElementById('pcvF'); if (r && !fromBar) r.value = cam.walk.f;
+}
+const pcvZoom = m => cam.walk && pcvZoomTo((cam.walk.f || 0.85) * m);
+function pcvH(dh) {
+  if (!PCV.on || !cam.walk) return;
+  cam.walk.y = Math.max(20, Math.min(2000, (cam.walk.y || PL_EYE) + dh)); applyCam();
+  const b = document.getElementById('pcvY'); if (b) b.textContent = Math.round(cam.walk.y) + ' cm';
+}
+function pcvCut(low) {
+  const s = room.plan.shots[PCV.i]; pcvStore();
+  s.cut = low ? (s.tx != null ? 'see' : '') : 'none';
+  cam.walk = ppShotPose(s); applyCam(); pcvBar();
+}
+function pcvGo(d) {
+  const S = room.plan.shots, n = S.length; let i = PCV.i;
+  for (let k = 0; k < n; k++) { i = (i + d + n) % n; if (!S[i].o) break; }
+  plCamView(i);
+}
+/* quello che si vede adesso torna nello scatto: posto, direzione, inclinazione (da ora non più automatica), zoom, altezza;
+   il punto guardato resta alla stessa distanza */
+function pcvStore() {
+  const s = room.plan.shots[PCV.i], k = cam.walk; if (!s || s.o || !k) return;
+  const r = v => Math.round(v * 10) / 10, d = s.tx != null ? Math.hypot(s.tx - s.x, s.tz - s.z) : 0, tilt = Math.abs(r(k.pitch) - (s.pitch || 0)) > 0.05;
+  Object.assign(s, { x: r(k.x), z: r(k.z), y: r(k.y), yaw: r(k.yaw), pitch: r(k.pitch), f: Math.round(k.f * 100) / 100 });
+  if (s.tx != null) { const a = k.yaw * Math.PI / 180; s.tx = r(s.x + Math.sin(a) * d); s.tz = r(s.z - Math.cos(a) * d); if (tilt) s.pm = 1; }
+}
+function pcvClose(keep) {
+  if (!PCV.on) return;
+  if (keep) pcvStore(); else { room.plan.shots = JSON.parse(PCV.undo); plUndo.pop(); }
+  PCV.on = false;
+  document.querySelectorAll('.pcv-shade, .pcv-hint, .pcv-bar').forEach(e => e.remove());
+  document.getElementById('viewRoom').classList.remove('camview');
+  const box = document.getElementById('room3d'); if (box) ['left', 'top', 'width', 'height'].forEach(p => { box.style[p] = ''; });
+  cam.walk = PCV.back.walk; cam.focus = PCV.back.focus;
+  saveRoom(); applyCam(); plStatic = null; if (document.getElementById('plSvg')) planDraw(); plSideRefresh(); plPropRefresh();
+  if (keep) toast(`Vista ${PCV.i + 1} salvata: nel PDF esce così`);
 }
 function plPropRefresh() { const el = document.getElementById('plPropSec'); if (el && room && room.plan) el.innerHTML = plPropHTML(); }
 
@@ -633,6 +726,8 @@ async function ppShotTop(box) {
   const s = await ppSnap(p, L.map(l => l.p), ppNoLamp);
   if (s) { s.labels = L; s.area = A; } return s;
 }
+const ppShotPose = s => s.o ? { o: s.o } : Object.assign({ x: s.x, z: s.z, y: s.y || PL_EYE, yaw: s.yaw, pitch: s.pitch || 0, f: s.f || 0.85 },
+  s.cut === 'none' ? { cut: 'none' } : s.tx != null ? { cut: 'see', aimD: Math.hypot(s.tx - s.x, s.tz - s.z) } : { cut: s.cut === 'all' ? 'all' : 'out' });
 /* viste 3D: quelle scelte (se la telecamera è fuori dal negozio, i muri davanti si abbassano); se no come nei progetti
    dell'ufficio tecnico: puntate sugli espositori. La telecamera gira intorno al gruppo degli espositori (all'altezza degli
    occhi, grandangolo, alla distanza che lo fa stare nell'immagine) e i muri tra lei e il gruppo si abbassano, anche le
@@ -641,8 +736,7 @@ function ppViews() {
   const S = room.plan.shots || [];
   // le scelte: messe sulla pianta (guardano tx, tz: bassi i muri tra la telecamera e lì) o prese nel 3D ('out': bassi i muri
   // del perimetro con la telecamera fuori); 'none' = muri come sono
-  if (S.length) return S.map(s => s.o ? { o: s.o } : Object.assign({ x: s.x, z: s.z, y: s.y || PL_EYE, yaw: s.yaw, pitch: s.pitch || 0, f: s.f || 0.85 },
-    s.cut === 'none' ? { cut: 'none' } : s.tx != null ? { cut: 'see', tri: plShotTri(s, true) } : { cut: s.cut === 'all' ? 'all' : 'out' }));
+  if (S.length) return S.map(ppShotPose);
   const B = ppSet(30), cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.PI / 180, A = PP_VIEW[2] / PP_VIEW[3];
   const F = 0.72, Y = 170, its = room.items.filter(it => !isUpper(it)), C = [], Bh = Object.assign({}, B);
   for (let a = 0; a < 360; a += 22.5) {
