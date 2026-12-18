@@ -635,7 +635,7 @@ const ppCountTxt = k => [k.n ? `${k.n} espositor${k.n === 1 ? 'e' : 'i'}` : '', 
 function plPropAsk() {
   if (!room || !room.plan) return;
   if (window.TOUR && TOUR.on) tourEnd();
-  const o = Object.assign({ plan: 1, dist: 1, top: 1, views: 1, swing: 1, box: 1, full: 0, sint: 0 }, ui.propPl || {});
+  const o = Object.assign({ plan: 1, dist: 1, top: 1, views: 1, swing: 1, box: 1, full: 0, sint: 0, dw: 1 }, ui.propPl || {});
   const P = plProps(), multi = !!(P && P.length > 1), cnt = (multi ? P.map(ppPropItems) : [room.items]).map(ppCountOf);
   const nsw = Math.max(...cnt.map(k => k.sw)), nbx = Math.max(...cnt.map(k => k.bx)), S = room.plan.shots || [], cl = clients[room.client];
   const row = (k, t, d, off) => `<label class="sch-one"${off ? ' style="opacity:.45"' : ''}><input type="checkbox" data-k="${k}"${o[k] && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
@@ -655,6 +655,7 @@ function plPropAsk() {
       <div class="sch-t">Pagine</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
       ${row('dist', 'Pianta con le distanze', 'Le distanze tra un box e l\'altro, tra gli espositori e dai muri, più le misure dei muri')}
+      <div class="roomtabs" style="margin:-4px 0 0 30px"><button data-dw="1" class="${o.dw !== 0 ? 'on' : ''}">Anche dai muri</button><button data-dw="0" class="${o.dw === 0 ? 'on' : ''}">Solo tra box ed espositori</button></div>
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
       ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 5 viste intorno agli espositori, con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "5 viste intorno agli espositori, da dove si vede il davanti dei box, con i muri davanti abbassati (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
       ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
@@ -680,11 +681,14 @@ function plPropAsk() {
     sintTxt();
   });
   fullSet(); sintTxt();
+  // distanze: anche dai muri, o solo tra box ed espositori
+  let dw = o.dw === 0 ? 0 : 1;
+  m.querySelectorAll('[data-dw]').forEach(b => b.onclick = () => { dw = +b.dataset.dw; m.querySelectorAll('[data-dw]').forEach(x => x.classList.toggle('on', x === b)); });
   m.querySelector('#ppNo').onclick = () => m.remove();
   m.querySelector('#ppGo').onclick = () => {
     const which = (m.querySelector('input[name="ppWhich"]:checked') || {}).value, props = !multi ? [] : which === '*' ? P.map(p => p.id) : which ? [which] : [];
     if (multi && !props.length) return toast('Scegli una proposta');
-    const c = { sint: sint ? 1 : 0 }; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
+    const c = { sint: sint ? 1 : 0, dw }; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
     ui.propPl = Object.assign({}, ui.propPl || {}, c); saveUI();
     const who = m.querySelector('#ppWho').value.trim(), x = Object.assign({}, o, c);
     m.remove();
@@ -808,7 +812,7 @@ function ppDistOf(C, k, m) {
     const dx = +q[1], dz = +q[2], X = dx !== 0, e1 = ppDistEnd(A, dx, dz, rf), c = m != null ? m : X ? (A.z0 + A.z1) / 2 : (A.x0 + A.x1) / 2;
     const wd = X ? ppWallAt(e1.c, c, dx, 0) : ppWallAt(c, e1.c, 0, dz); if (!(wd < 3000)) return null;
     const c2 = e1.c + (X ? dx : dz) * wd;
-    return { k, X, dir: [dx, dz], a: X ? { x: e1.c, z: c } : { x: c, z: e1.c }, b: X ? { x: c2, z: c } : { x: c, z: c2 }, v: wd, ends: [e1] };
+    return { k, X, w: true, dir: [dx, dz], a: X ? { x: e1.c, z: c } : { x: c, z: e1.c }, b: X ? { x: c2, z: c } : { x: c, z: c2 }, v: wd, ends: [e1] };
   }
   const Bo = C.by.get(r.slice(0, -1)), X = r.slice(-1) === 'x'; if (!Bo) return null;
   const s = Math.sign(X ? Bo.x0 + Bo.x1 - A.x0 - A.x1 : Bo.z0 + Bo.z1 - A.z0 - A.z1) || 1, dx = X ? s : 0, dz = X ? 0 : s;
@@ -828,8 +832,11 @@ function ppDistKey(ia, ib) {
   const X = gx > -1 || gz > -1 ? gx >= gz : Math.abs(B.x0 + B.x1 - A.x0 - A.x1) >= Math.abs(B.z0 + B.z1 - A.z0 - A.z1);
   return [ia, ib].sort().join('|') + (X ? 'x' : 'z');
 }
+// nel PDF le distanze dai muri sì o no (scelta della Proposta PDF, uguale per tutti i negozi)
+const ppNoWall = () => !!(ui.propPl && ui.propPl.dw === 0);
 function ppDistList() {
   const C = ppDistCtx(), { S, B, hide } = C, MIN = 3, seen = new Set(), span = new Set(), keys = [], out = [];
+  const noWall = ppNoWall();   // proposta «solo tra box ed espositori»: niente misure dai muri
   const isOff = k => k in hide ? !!hide[k] : S.auto === false;
   B.forEach(a => {
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
@@ -850,13 +857,23 @@ function ppDistList() {
   });
   // la stessa misura (stesso tratto sullo stesso asse) una volta sola: espositori in fila contro un muro ne hanno una
   keys.forEach(([k, m]) => {
-    const d = ppDistOf(C, k, m); if (!d) return; d.off = isOff(k);
+    const d = ppDistOf(C, k, m); if (!d) return; d.off = isOff(k) || !!(d.w && noWall);
     const c1 = d.X ? d.a.x : d.a.z, c2 = d.X ? d.b.x : d.b.z, sk = (d.X ? 'x' : 'z') + Math.round(Math.min(c1, c2) / 4) + ',' + Math.round(Math.max(c1, c2) / 4);
     if (!d.off) { if (span.has(sk)) return; span.add(sk); }
     out.push(d);
   });
+  // senza i muri: chi è rimasto senza misure prende quella dall'espositore più vicino (anche di sbieco, con le linee di richiamo)
+  if (noWall) B.forEach(a => {
+    if (out.some(d => !d.off && d.ends.some(e => e.id === a.id))) return;
+    let best = null;
+    B.forEach(b => { if (b === a) return; const g = Math.max(b.x0 - a.x1, a.x0 - b.x1, b.z0 - a.z1, a.z0 - b.z1); if (g > -1 && (!best || g < best.g)) best = { b, g }; });
+    if (!best) return;
+    const gx = Math.max(best.b.x0 - a.x1, a.x0 - best.b.x1), gz = Math.max(best.b.z0 - a.z1, a.z0 - best.b.z1);
+    const k = [a.id, best.b.id].sort().join('|') + (gx >= gz ? 'x' : 'z'); if (out.some(d => d.k === k)) return;
+    const d = ppDistOf(C, k); if (!d || d.v < MIN) return; d.off = isOff(k); out.push(d);
+  });
   // quelle scelte da te tra due cose (anche se non sono vicine)
-  (S.pairs || []).forEach(k => { if (out.some(d => d.k === k)) return; const d = ppDistOf(C, k); if (!d) return; d.p = true; d.off = !!hide[k]; out.push(d); });
+  (S.pairs || []).forEach(k => { if (out.some(d => d.k === k)) return; const d = ppDistOf(C, k); if (!d) return; d.p = true; d.off = !!hide[k] || !!(d.w && noWall); out.push(d); });
   (S.add || []).forEach(d => { const k = 'u:' + d.id; out.push({ k, u: true, a: { x: d.x1, z: d.z1 }, b: { x: d.x2, z: d.z2 }, v: Math.hypot(d.x2 - d.x1, d.z2 - d.z1), off: !!hide[k], ends: [] }); });
   return out;
 }

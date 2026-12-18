@@ -1752,6 +1752,12 @@ function plDistCard() {
   if (M) { if (c.previousElementSibling !== M) M.after(c); c.classList.add('below'); } else { if (c.parentNode !== P) P.appendChild(c); c.classList.remove('below'); }
   c.innerHTML = plDistSide();
 }
+// nel PDF anche le misure dai muri (1) o solo tra box ed espositori (0): la stessa scelta della finestra Proposta PDF
+function plDistWalls(on) {
+  ui.propPl = Object.assign({}, ui.propPl || {}, { dw: on ? 1 : 0 }); saveUI();
+  plStatic = null; planDraw(); plSideRefresh();
+  toast(on ? 'Nel PDF anche le misure dai muri' : 'Nel PDF solo le distanze tra box ed espositori');
+}
 function plDistClose() { PLS.dsel = null; PLS.dtmp = null; PLS.dv = null; plStatic = null; planDraw(); plSideRefresh(); }
 /* sposta uno dei due (o l'espositore dal muro) perché la distanza diventi quella scritta: lungo la linea della misura,
    con quelli collegati a lui e quelli sopra */
@@ -1790,6 +1796,7 @@ function plDistSide(help) {
       <p style="color:var(--dark)">${on} nel PDF${mine ? ` · ${mine} tue` : ''}</p></div>
       <div class="btns"><button class="btn" onclick="plDispPick()"><svg class="ic"><use href="#i-move"/></svg> Disposizione: più box insieme</button></div>
       <div class="s">Misure automatiche</div><div class="btns"><button class="btn" onclick="plDistAll(1)">Tutte</button><button class="btn" onclick="plDistAll(0)">Nessuna</button></div>
+      <div class="s">Nel PDF</div><div class="btns"><button class="btn ${ppNoWall() ? '' : 'dark'}" onclick="plDistWalls(1)">Anche dai muri</button><button class="btn ${ppNoWall() ? 'dark' : ''}" onclick="plDistWalls(0)">Solo tra box ed espositori</button></div>
       <div class="btns"><button class="btn dark" onclick="plTool('sel')"><svg class="ic"><use href="#i-check"/></svg> Fatto</button></div>`;
   }
   const what = d.u ? 'Misura tua' : d.ends.length > 1 ? `Da ${esc(d.ends[0].name)} a ${esc(d.ends[1].name)}` : `Da ${esc(d.ends[0].name)} al muro`;
@@ -1808,7 +1815,8 @@ function plDistSide(help) {
     h += row('Si sposta', d.ends.length > 1 ? d.ends.map((e, i) => bt(!both && i === mi, `PLS.dmov = '${e.id}'; plSideRefresh()`, esc(e.name))).join('') + bt(both, `PLS.dmov = '*'; plSideRefresh()`, 'Tutti e due')
       : `<span>${esc(d.ends[0].name)} (il muro resta)</span>`);
   }
-  h += row('Nel PDF', bt(!d.off, "plDistSet('off', 0)", 'Sì') + bt(d.off, "plDistSet('off', 1)", 'No'));
+  if (d.w && ppNoWall()) h += row('Nel PDF', `<span>No: le misure dai muri sono spente</span>${bt(false, 'plDistWalls(1)', 'Rimettile')}`);
+  else h += row('Nel PDF', bt(!d.off, "plDistSet('off', 0)", 'Sì') + bt(d.off, "plDistSet('off', 1)", 'No'));
   d.ends.forEach(e => {
     if (!e.refs.length) return;
     h += row(`${esc(e.name)} parte da`, PP_REF.filter(([k]) => e.refs.includes(k)).map(([k, l]) => bt(e.cur === k, `plDistSet('ref', '${k}', '${e.id}')`, l)).join(''));
