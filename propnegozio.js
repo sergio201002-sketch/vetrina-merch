@@ -620,7 +620,7 @@ const ppCountTxt = k => [k.n ? `${k.n} espositor${k.n === 1 ? 'e' : 'i'}` : '', 
 function plPropAsk() {
   if (!room || !room.plan) return;
   if (window.TOUR && TOUR.on) tourEnd();
-  const o = Object.assign({ plan: 1, top: 1, views: 1, swing: 1, box: 1, full: 0 }, ui.propPl || {});
+  const o = Object.assign({ plan: 1, dist: 1, top: 1, views: 1, swing: 1, box: 1, full: 0, sint: 0 }, ui.propPl || {});
   const P = plProps(), multi = !!(P && P.length > 1), cnt = (multi ? P.map(ppPropItems) : [room.items]).map(ppCountOf);
   const nsw = Math.max(...cnt.map(k => k.sw)), nbx = Math.max(...cnt.map(k => k.bx)), S = room.plan.shots || [], cl = clients[room.client];
   const row = (k, t, d, off) => `<label class="sch-one"${off ? ' style="opacity:.45"' : ''}><input type="checkbox" data-k="${k}"${o[k] && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
@@ -634,8 +634,12 @@ function plPropAsk() {
       ${multi ? `<div class="sch-t">Quale proposta</div>
         ${P.map((p, i) => `<label class="sch-one"><input type="radio" name="ppWhich" value="${p.id}"${p.id === ppPropCur().id ? ' checked' : ''}><span><b>${esc(p.name)}${p.id === ppPropCur().id ? ' · quella aperta' : ''}</b><br><small>${ppCountTxt(cnt[i])}</small></span></label>`).join('')}
         <label class="sch-one"><input type="radio" name="ppWhich" value="*"><span><b>Tutte e ${P.length} in un PDF solo</b><br><small>${RGL_PHONE ? 'Sul telefono è pesante: meglio una alla volta' : 'Una dopo l\'altra, ognuna con la sua pagina d\'inizio'}</small></span></label>` : ''}
+      <div class="sch-t">Tipo di proposta</div>
+      <div class="roomtabs"><button data-sint="0" class="${o.sint ? '' : 'on'}">Completa</button><button data-sint="1" class="${o.sint ? 'on' : ''}">Sintetica</button></div>
+      <small id="ppSintTxt" style="color:var(--mid);font-size:12px;line-height:1.4"></small>
       <div class="sch-t">Pagine</div>
       ${row('plan', 'Pianta con le misure', "Dall'alto, con le misure dei muri da muro a muro e l'altezza del soffitto")}
+      ${row('dist', 'Pianta con le distanze', 'Le distanze tra un box e l\'altro, tra gli espositori e dai muri, più le misure dei muri')}
       ${row('top', "Vista dall'alto con i nomi", 'In prospettiva, con il nome di ogni espositore e di ogni box')}
       ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 5 viste intorno agli espositori, con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "5 viste intorno agli espositori, da dove si vede il davanti dei box, con i muri davanti abbassati (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
       ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
@@ -645,15 +649,31 @@ function plPropAsk() {
       <button class="btn" id="ppNo">Annulla</button></div></div></div>`);
   m = document.getElementById('ppAsk');
   m.addEventListener('click', e => { if (e.target === m) m.remove(); });
+  // sintetica: poche pagine (pianta con le distanze, vista dall'alto, 3 viste, i box due per pagina); completa: tutto
+  let sint = !!o.sint;
+  const sintTxt = () => { m.querySelector('#ppSintTxt').textContent = sint
+    ? `Poche pagine: pianta con le misure e le distanze, vista dall'alto con i nomi, ${S.length ? 'le viste scelte' : '3 viste 3D'} e i box due per pagina con i prodotti.`
+    : 'Tutte le pagine, come i progetti dell\'ufficio tecnico: ogni box nella sua pagina.'; };
+  const setK = (k, v) => { const i = m.querySelector(`input[data-k="${k}"]`); if (i && !i.disabled) i.checked = !!v; };
+  // nella sintetica i box sono due per pagina: «anche viste e misure» non c'è (spento, la scelta resta per la completa)
+  const fullI = m.querySelector('input[data-k="full"]'), fullOff = !fullI || fullI.disabled;
+  const fullSet = () => { if (fullOff) return; fullI.disabled = sint; fullI.closest('label').style.opacity = sint ? '.45' : ''; fullI.checked = !sint && !!o.full; };
+  m.querySelectorAll('[data-sint]').forEach(b => b.onclick = () => {
+    sint = b.dataset.sint === '1'; m.querySelectorAll('[data-sint]').forEach(x => x.classList.toggle('on', x === b));
+    fullSet();
+    Object.entries(sint ? { plan: 0, dist: 1, top: 1, views: 1, swing: 0, box: 1 } : { plan: 1, dist: 1, top: 1, views: 1, swing: 1, box: 1 }).forEach(([k, v]) => setK(k, v));
+    sintTxt();
+  });
+  fullSet(); sintTxt();
   m.querySelector('#ppNo').onclick = () => m.remove();
   m.querySelector('#ppGo').onclick = () => {
     const which = (m.querySelector('input[name="ppWhich"]:checked') || {}).value, props = !multi ? [] : which === '*' ? P.map(p => p.id) : which ? [which] : [];
     if (multi && !props.length) return toast('Scegli una proposta');
-    const c = {}; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
+    const c = { sint: sint ? 1 : 0 }; m.querySelectorAll('input[data-k]').forEach(i => { if (!i.disabled) c[i.dataset.k] = i.checked ? 1 : 0; });
     ui.propPl = Object.assign({}, ui.propPl || {}, c); saveUI();
     const who = m.querySelector('#ppWho').value.trim(), x = Object.assign({}, o, c);
     m.remove();
-    plPropExport(Object.assign(x, { who, props, swing: !!(nsw && x.swing), box: !!(nbx && x.box), full: !!(nbx && x.box && x.full) }));
+    plPropExport(Object.assign(x, { who, props, swing: !!(nsw && x.swing), box: !!(nbx && x.box), full: !!(nbx && x.box && x.full && !x.sint) }));
   };
 }
 
@@ -714,8 +734,81 @@ function ppPlanMarks() {
   room.plan.texts.forEach(t => { if (t.s && t.s.trim()) mk.notes.push({ i: add(t.x, t.z), s: t.s.trim() }); });
   return mk;
 }
-async function ppShotPlan(box) {
-  const { W, H } = ppBox(box, PP_PLAN[2] / PP_PLAN[3]), mk = ppPlanMarks();
+/* distanze per la pianta con le distanze: da ogni espositore e box (a terra) in ognuna delle 4 direzioni, la cosa più vicina
+   davanti alla sua faccia: un altro espositore (la distanza tra i due, una volta sola) o il muro. Accostati (meno di 3 cm) niente.
+   La quota sta sulla linea tra le due facce, a metà del tratto in cui si guardano. Più le misure dei muri della pianta */
+function ppDistMarks() {
+  const mk = ppPlanMarks(), add = (x, z) => mk.pts.push([x, 0, z]) - 1, MIN = 3, seen = new Set(), span = new Set();
+  const B = room.items.filter(it => !isUpper(it)).map(it => { const q = extOf(it); return { id: it.id, x0: it.x - q.hx, x1: it.x + q.hx, z0: it.z - q.hz, z1: it.z + q.hz }; });
+  // dal punto (px, pz) nella direzione (dx, dz): quanto manca alla faccia del muro più vicino
+  const wallAt = (px, pz, dx, dz) => {
+    let best = Infinity;
+    room.plan.walls.forEach(w => {
+      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, den = dx * ez - dz * ex;
+      if (Math.abs(den) < 1e-9) {   // muro nel verso della quota: se ci si va dentro, conta la sua testa
+        const L = Math.hypot(ex, ez) || 1; if (Math.abs((px - w.x1) * ez - (pz - w.z1) * ex) / L > w.t / 2 + 0.5) return;
+        [[w.x1, w.z1], [w.x2, w.z2]].forEach(([x, z]) => { const f = (x - px) * dx + (z - pz) * dz; if (f > -1 && f < best) best = f; });
+        return;
+      }
+      const t = ((w.x1 - px) * ez - (w.z1 - pz) * ex) / den, u = ((w.x1 - px) * dz - (w.z1 - pz) * dx) / den;
+      if (u < -0.001 || u > 1.001) return;
+      const cos = Math.abs(-dx * ez + dz * ex) / (Math.hypot(ex, ez) || 1), f = t - w.t / 2 / Math.max(0.2, cos);
+      if (f > -1 && f < best) best = f;
+    });
+    return best;
+  };
+  // la stessa misura (stesso tratto sullo stesso asse) una volta sola: espositori in fila contro un muro ne hanno una
+  const dim = (ax, az, bx, bz, v) => {
+    const X = Math.abs(bx - ax) > Math.abs(bz - az), r = q => Math.round(q / 4), k = X ? `x${r(Math.min(ax, bx))},${r(Math.max(ax, bx))}` : `z${r(Math.min(az, bz))},${r(Math.max(az, bz))}`;
+    if (span.has(k)) return; span.add(k);
+    mk.dims.push({ a: add(ax, az), b: add(bx, bz), out: add(ax, az), v: Math.round(v * 10) / 10, gap: 1 });
+  };
+  B.forEach(a => {
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
+      const X = dx !== 0, face = X ? (dx > 0 ? a.x1 : a.x0) : (dz > 0 ? a.z1 : a.z0), lo = X ? a.z0 : a.x0, hi = X ? a.z1 : a.x1;
+      let near = null, gap = Infinity;
+      B.forEach(b => {
+        if (b === a) return;
+        const blo = X ? b.z0 : b.x0, bhi = X ? b.z1 : b.x1, ov = Math.min(hi, bhi) - Math.max(lo, blo); if (ov < 5) return;
+        const g = X ? (dx > 0 ? b.x0 - face : face - b.x1) : (dz > 0 ? b.z0 - face : face - b.z1);
+        if (g >= -1 && g < gap) { gap = g; near = { b, m: (Math.max(lo, blo) + Math.min(hi, bhi)) / 2 }; }
+      });
+      const c = (lo + hi) / 2, wd = X ? wallAt(face, c, dx, 0) : wallAt(c, face, 0, dz);
+      if (near && gap <= wd) {
+        const key = [a.id, near.b.id].sort().join('|') + (X ? 'x' : 'z'); if (gap < MIN || seen.has(key)) return; seen.add(key);
+        if (X) dim(face, near.m, face + dx * gap, near.m, gap); else dim(near.m, face, near.m, face + dz * gap, gap);
+      } else if (wd >= MIN && wd < 3000) {
+        if (X) dim(face, c, face + dx * wd, c, wd); else dim(c, face, c, face + dz * wd, wd);
+      }
+    });
+  });
+  return mk;
+}
+/* box della proposta sintetica: due per pagina, il render con i numeri e sotto il nome e i prodotti */
+function ppBoxMini(D, list, shots) {
+  const { pdf } = D;
+  for (let j = 0; j < list.length; j += 2) {
+    const two = list.slice(j, j + 2);
+    D.head(two.length > 1 ? 'BOX' : propBoxTitle(two[0], propProducts(two[0])).title, two.length > 1 ? null : two[0]);
+    two.forEach((c, q) => {
+      const shot = shots[j + q], keys = propProducts(c), num = new Map(keys.map((k, i) => [k, i + 1])), { ser, title } = propBoxTitle(c, keys);
+      const X = q ? 212.6 : 14.6, W = 192;
+      if (shot && shot[0]) D.view(c, num, shot[0], X, 34.4, W, 160, 2.2, 7.5);
+      let y = 205; D.ink(); D.font(11.5, true); const tl = pdf.splitTextToSize(title, W - 4); pdf.text(tl, X + 2, y); y += (tl.length - 1) * 4.8 + 2.6;
+      pdf.setLineWidth(0.3); pdf.line(X + 2, y, X + W - 2, y); y += 5;
+      const bare = t => t.toUpperCase().replace(/[^A-Z0-9]+/g, ''), sole = ser.length === 1 && bare(title).includes(bare(ser[0]));
+      keys.forEach((key, i) => {
+        const s = SAMPLE[key], code = (s.k || []).join('/'), rest = [sole ? '' : s.s, s.c, propFin(s), s.z].filter(Boolean).join(' ').toUpperCase();
+        D.font(9.5); const ls = pdf.splitTextToSize(`${i + 1}. ${code ? code + '_ ' : ''}${rest}`, W - 6);
+        if (y + ls.length * 4.2 > 272) return;
+        pdf.text(ls, X + 2, y); y += ls.length * 4.2 + 0.8;
+      });
+    });
+    D.foot();
+  }
+}
+async function ppShotPlan(box, mk = ppPlanMarks()) {
+  const { W, H } = ppBox(box, PP_PLAN[2] / PP_PLAN[3]);
   const s = await ppSnap(ppFit(ppOver(90, 8, ''), W, H, 0.1, 0.1), mk.pts, ppNoLamp);
   if (s) s.marks = mk; return s;
 }
@@ -801,15 +894,16 @@ async function ppShotSwing(box, sw) {
   finally { keep.reverse().forEach(([e, t, tr]) => { e.style.transform = t; e.style.transition = tr; }); }
 }
 /* senza 3D veloce: la pianta disegnata (muri, espositori, quote) come immagine */
-async function ppPlanSVG() {
+async function ppPlanSVG(mk) {   // mk: le quote da mettere sopra nel PDF (allora non quelle disegnate)
   const W = Math.round(PP_PLAN[2] * 8), H = Math.round(PP_PLAN[3] * 8), bg = room.plan.bg, keep = { v: plV, sel: PLS.sel, rs: roomSel, q: PLS.quote, hide: bg && bg.hide };
   try {
     const w = Math.max(100, room.w), d = Math.max(100, room.d), s = Math.min(W * 0.84 / w, H * 0.84 / d);
-    plV = { s, ox: (W - w * s) / 2, oy: (H - d * s) / 2 }; PLS.sel = null; roomSel = null; PLS.quote = true; if (bg) bg.hide = true;
+    plV = { s, ox: (W - w * s) / 2, oy: (H - d * s) / 2 }; PLS.sel = null; roomSel = null; PLS.quote = !mk; if (bg) bg.hide = true;
+    const pts = mk ? mk.pts.map(([x, , z]) => [(plV.ox + x * s) / W, (plV.oy + z * s) / H]) : [];
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${plStaticSVG(W, H)}</svg>`;
     const im = await schLoadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)); if (!im) return null;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(im, 0, 0, W, H);
-    return { url: cv.toDataURL('image/jpeg', 0.9), w: W, h: H, pts: [], marks: { pts: [], dims: [], notes: [], open: [] } };
+    return { url: cv.toDataURL('image/jpeg', 0.9), w: W, h: H, pts, marks: mk || { pts: [], dims: [], notes: [], open: [] } };
   } finally { plV = keep.v; PLS.sel = keep.sel; roomSel = keep.rs; PLS.quote = keep.q; if (bg) bg.hide = keep.hide; plStatic = null; }
 }
 
@@ -832,6 +926,24 @@ function ppDim(D, A, B, out, off, txt) {
   const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
   pdf.text(txt, mx - ux * tw / 2 + nx * sh, my - uy * tw / 2 + ny * sh, { angle: Math.atan2(-uy, ux) * 180 / Math.PI });
 }
+/* distanza dentro la pianta (tra due espositori, o dall'espositore al muro): la linea tra le due facce con le stanghette;
+   la scritta lungo la linea, o se non ci sta di fianco su fondo bianco */
+function ppGap(D, A, B, txt) {
+  const { pdf } = D, L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 0.6) return;
+  let ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L; if (ux < -0.01 || (Math.abs(ux) <= 0.01 && uy > 0)) { ux = -ux; uy = -uy; }
+  const nx = uy, ny = -ux, mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+  D.red(0.22); pdf.line(A[0], A[1], B[0], B[1]);
+  [A, B].forEach(p => pdf.line(p[0] - nx * 1.1, p[1] - ny * 1.1, p[0] + nx * 1.1, p[1] + ny * 1.1));
+  D.font(7.5); const tw = pdf.getTextWidth(txt), capH = 7.5 * 0.3528 * 0.72;
+  pdf.setFillColor(255, 255, 255);
+  if (tw + 2.5 <= L) {   // lungo la linea, su un fondino bianco (se un'altra quota ci passa sopra si legge lo stesso)
+    const sx = mx - ux * tw / 2 + nx * 1.1, sy = my - uy * tw / 2 + ny * 1.1, xs = [sx, sx + ux * tw, sx + nx * capH, sx + ux * tw + nx * capH], ys = [sy, sy + uy * tw, sy + ny * capH, sy + uy * tw + ny * capH];
+    const x0 = Math.min(...xs), y0 = Math.min(...ys); pdf.rect(x0 - 0.5, y0 - 0.5, Math.max(...xs) - x0 + 1, Math.max(...ys) - y0 + 1, 'F');
+    pdf.text(txt, sx, sy, { angle: Math.atan2(-uy, ux) * 180 / Math.PI }); return;
+  }
+  const hor = Math.abs(ux) > 0.7, x = hor ? mx - tw / 2 : mx + 1.8, y = hor ? my - 2 : my + capH / 2;
+  pdf.rect(x - 0.7, y - capH - 0.7, tw + 1.4, capH + 1.4, 'F'); pdf.text(txt, x, y);
+}
 /* scritta della pianta (es. "parete da costruire"): riquadro azzurro come nei progetti */
 function ppNote(D, x, y, txt) {
   const { pdf } = D; D.font(7.5, true);
@@ -844,7 +956,7 @@ function ppPagePlan(D, s, title, ceil) {
   D.head(title);
   const g = ppImg(D, s, ...PP_PLAN), mk = s.marks || {}, P = i => [g.dx + s.pts[i][0] * g.dw, g.dy + s.pts[i][1] * g.dh];
   const dir = (a, o) => { const L = Math.hypot(o[0] - a[0], o[1] - a[1]) || 1; return [(o[0] - a[0]) / L, (o[1] - a[1]) / L]; };
-  (mk.dims || []).forEach(d => { const a = P(d.a); ppDim(D, a, P(d.b), dir(a, P(d.out)), 7, D.cm(d.v)); });
+  (mk.dims || []).forEach(d => { const a = P(d.a); if (d.gap) ppGap(D, a, P(d.b), D.cm(d.v)); else ppDim(D, a, P(d.b), dir(a, P(d.out)), 7, D.cm(d.v)); });
   (mk.open || []).forEach(d => { const a = P(d.a); ppDim(D, a, P(d.b), dir(a, P(d.out)), 6, 'APERTO ' + D.cm(d.v)); });
   (mk.notes || []).forEach(n => ppNote(D, ...P(n.i), n.s));
   if (ceil) { D.ink(); D.font(9.5, true); pdf.text(['ALTEZZA', 'SOFFITTO'], 352, 46); D.font(9.5); pdf.text('H ' + D.cm(room.h), 352, 54.6); }
@@ -911,21 +1023,24 @@ async function plPropExport(o) {
         const pt = { name: id ? ppPropCur().name : '', k: ppCountOf(room.items), sw: o.swing ? ppSwings() : [], bx: o.box ? ppBoxes() : [], img: {} }, img = pt.img;
         parts.push(pt);
         const say2 = t => { step.textContent = (named ? pt.name + ' · ' : '') + t; };
-        if (o.plan || o.top || o.views || pt.sw.length) {
+        if (o.plan || o.dist || o.top || o.views || pt.sw.length) {
           // il 3D veloce serve per le immagini: se è spento si accende per un momento
           if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
           if (window.RoomGL) RoomGL.fixPR = PP_PR;   // tra una foto e l'altra la vista grande si disegna come la foto, non alla densità dello schermo (sul telefono la memoria finiva)
           gl = !!(window.RoomGL && RoomGL.on && RoomGL.rdr);
           if (gl && o.plan) { say2('preparo la pianta…'); img.plan = await ppShotPlan(box); }
+          if (gl && o.dist) { say2('preparo la pianta con le distanze…'); img.dist = await ppShotPlan(box, ppDistMarks()); }
           if (gl && o.top) { say2("preparo la vista dall'alto…"); img.top = await ppShotTop(box); }
           if (gl && o.views) {
-            const V = ppViews(); img.views = [];
+            // sintetica: delle viste automatiche le prime 3 (quelle scelte tutte)
+            const V = ppViews().slice(0, o.sint && !(room.plan.shots || []).length ? 3 : 99); img.views = [];
             ppBox(box, PP_VIEW[2] / PP_VIEW[3]);
             for (const [i, v] of V.entries()) { say2(`preparo le viste 3D: ${i + 1} di ${V.length}…`); const s = await ppSnap(v, []); if (s) img.views.push(s); }
           }
           if (gl && pt.sw.length) { say2(pt.sw.length > 1 ? 'apro i girevoli…' : 'apro il girevole…'); img.swing = await ppShotSwing(box, pt.sw); }
         }
         if (!img.plan && o.plan) img.planSvg = await ppPlanSVG();   // senza 3D veloce: la pianta disegnata
+        if (!img.dist && o.dist) img.distSvg = await ppPlanSVG(ppDistMarks());
       }
     } finally {
       if (window.RoomGL) RoomGL.fixPR = 0;
@@ -942,7 +1057,7 @@ async function plPropExport(o) {
     // i box: un box uguale in più proposte (stessi materiali e stesso nome) si fotografa e si mette una volta sola
     const all = [], seen = new Map();
     parts.forEach(pt => { pt.bi = []; pt.bx.forEach(c => { const s = ppSig(c); if (!seen.has(s)) { seen.set(s, all.length); pt.bi.push(all.length); all.push(c); } }); });
-    const bshots = all.length ? await propBoxShots(all, step, !!o.full) : [];
+    const bshots = all.length ? await propBoxShots(all, step, !!o.full, !!o.sint) : [];
     step.textContent = 'Creo il PDF…';
     const cl = clients[room.client], who = o.who || (cl ? cl.name : room.name);
     const D = propDoc(logo, mark, who.toUpperCase(), who, ids.length > 1 ? 'PROPOSTE' : 'PROPOSTA'), head0 = D.head;
@@ -953,10 +1068,11 @@ async function plPropExport(o) {
       if (ids.length > 1) { ppPageDivider(D, pt); pages--; }
       if (pt.img.plan) ppPagePlan(D, pt.img.plan, 'PIANTA', true);
       else if (pt.img.planSvg) ppPagePlan(D, pt.img.planSvg, 'PIANTA', true);
+      if (pt.img.dist || pt.img.distSvg) ppPagePlan(D, pt.img.dist || pt.img.distSvg, 'PIANTA CON LE DISTANZE', !pt.img.plan && !pt.img.planSvg);
       if (pt.img.top) ppPageTop(D, pt.img.top);
       (pt.img.views || []).forEach(s => { D.head(''); ppImg(D, s, ...PP_VIEW); D.foot(); });
       if (pt.img.swing) ppPagePlan(D, pt.img.swing, pt.sw.length > 1 ? 'PIANTA CON ESPOSITORI GIREVOLI APERTI' : 'PIANTA CON ESPOSITORE GIREVOLE APERTO');
-      if (pt.bi.length) propBoxPages(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
+      if (pt.bi.length) (o.sint ? ppBoxMini : propBoxPages)(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
     });
     D.head = head0;
     step.textContent = 'Preparo il file PDF…'; wait.remove();
