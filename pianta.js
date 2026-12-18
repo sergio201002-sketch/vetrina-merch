@@ -1734,20 +1734,24 @@ function plDistCard() {
   if (M) { if (c.previousElementSibling !== M) M.after(c); c.classList.add('below'); } else { if (c.parentNode !== P) P.appendChild(c); c.classList.remove('below'); }
   c.innerHTML = plDistSide();
 }
-function plDistClose() { PLS.dsel = null; PLS.dtmp = null; plStatic = null; planDraw(); plSideRefresh(); }
+function plDistClose() { PLS.dsel = null; PLS.dtmp = null; PLS.dv = null; plStatic = null; planDraw(); plSideRefresh(); }
 /* sposta uno dei due (o l'espositore dal muro) perché la distanza diventi quella scritta: lungo la linea della misura,
    con quelli collegati a lui e quelli sopra */
 function plDistMove() {
   const d = (PLS.dl || []).find(x => x.k === PLS.dsel), inp = document.getElementById('plDistV'); if (!d || !inp || !d.ends.length) return;
   const v = parseFloat(String(inp.value).replace(',', '.')); if (!(v >= 0)) { toast('Scrivi la distanza in cm'); return; }
-  const mi = d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0, it = room.items.find(i => i.id === d.ends[mi].id); if (!it) return;
+  // si sposta uno dei due, o tutti e due di metà (PLS.dmov '*': il centro tra loro resta dov'è, per le composizioni simmetriche)
+  const both = d.ends.length > 1 && PLS.dmov === '*', mi = d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0;
+  const it = room.items.find(i => i.id === d.ends[mi].id); if (!it) return;
   const o = d.ends.length > 1 && room.items.find(i => i.id === d.ends[1 - mi].id);
   if (o && it.grp && it.grp === o.grp) { toast('Sono collegati: si spostano insieme. Scollegali per cambiare la distanza', 5000); return; }
-  const delta = v - d.v, sg = mi === 0 ? -1 : 1; if (Math.abs(delta) < 0.05) return;
-  plPush(); plMoveGrab(plGrab(plGroupOf({ k: 'item', id: it.id })), d.dir[0] * delta * sg, d.dir[1] * delta * sg);
-  PLS.dmov = it.id; if (!d.p && !d.u) PLS.dtmp = d.k;   // resta scelta anche se dopo non è più tra quelle automatiche
-  settleStacks(); plCommit(); plStatic = null; planDraw(); plSideRefresh();
-  toast(`${d.ends[mi].name} spostato: ora ${plFmt(v)} cm`);
+  const delta = v - d.v; if (Math.abs(delta) < 0.05) return;
+  plPush();
+  const mv = (id, f) => plMoveGrab(plGrab(plGroupOf({ k: 'item', id })), d.dir[0] * delta * f, d.dir[1] * delta * f);
+  if (both) { mv(d.ends[0].id, -0.5); mv(d.ends[1].id, 0.5); } else mv(it.id, mi === 0 ? -1 : 1);
+  if (!both) PLS.dmov = it.id; if (!d.p && !d.u) PLS.dtmp = d.k;   // resta scelta anche se dopo non è più tra quelle automatiche
+  PLS.dv = null; settleStacks(); plCommit(); plStatic = null; planDraw(); plSideRefresh();
+  toast(both ? `Spostati tutti e due di ${plFmt(Math.abs(delta) / 2)} cm: ora ${plFmt(v)} cm` : `${d.ends[mi].name} spostato: ora ${plFmt(v)} cm`);
 }
 function plDistSide(help) {
   if (!help && PLS.dfrom) {
@@ -1772,10 +1776,16 @@ function plDistSide(help) {
   const row = (lab, body) => `<div class="r"><span class="l">${lab}</span>${body}</div>`, bt = (on, js, t) => `<button class="btn ${on ? 'dark' : ''}" onclick="${js}">${t}</button>`;
   let h = `<h4>${plFmt(d.v)} cm <span class="w">${what}</span></h4>`;
   if (d.ends.length) {   // la distanza che vuoi: si sposta uno dei due
-    const mi = d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0;
-    h += row('La voglio di', `<input type="number" id="plDistV" value="${plR1(d.v)}" min="0" step="1" style="width:76px" onkeydown="if (event.key === 'Enter') plDistMove()"> cm
+    const both = d.ends.length > 1 && PLS.dmov === '*', mi = !both && d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0;
+    const val = PLS.dv && PLS.dv[0] === d.k ? PLS.dv[1] : plR1(d.v);   // quello che hai scritto resta anche se cambi chi si sposta
+    h += row('La voglio di', `<input type="number" id="plDistV" value="${esc(String(val))}" min="0" step="1" style="width:76px" oninput="PLS.dv = [PLS.dsel, this.value]" onkeydown="if (event.key === 'Enter') plDistMove()"> cm
       <button class="btn dark" onclick="plDistMove()"><svg class="ic"><use href="#i-move"/></svg> Sposta</button>`);
-    h += row('Si sposta', d.ends.length > 1 ? d.ends.map((e, i) => bt(i === mi, `PLS.dmov = '${e.id}'; plSideRefresh()`, esc(e.name))).join('') : `<span>${esc(d.ends[0].name)} (il muro resta)</span>`);
+    // uguale a un'altra distanza tra due espositori (es. i box a croce: davanti-dietro come sinistra-destra)
+    const same = [...new Map((PLS.dl || []).filter(x => x.k !== d.k && x.ends.length > 1 && !x.tmp && Math.abs(x.v - d.v) >= 0.5)
+      .map(x => [plR1(x.v), x])).values()].sort((a, b) => Math.abs(a.v - d.v) - Math.abs(b.v - d.v)).slice(0, 4);
+    if (same.length) h += row('Uguale a', same.map(x => `<button class="btn" title="${esc(x.ends[0].name + ' – ' + x.ends[1].name)}" onclick="PLS.dv = [PLS.dsel, '${plR1(x.v)}']; document.getElementById('plDistV').value = '${plR1(x.v)}'">${plFmt(x.v)}</button>`).join(''));
+    h += row('Si sposta', d.ends.length > 1 ? d.ends.map((e, i) => bt(!both && i === mi, `PLS.dmov = '${e.id}'; plSideRefresh()`, esc(e.name))).join('') + bt(both, `PLS.dmov = '*'; plSideRefresh()`, 'Tutti e due')
+      : `<span>${esc(d.ends[0].name)} (il muro resta)</span>`);
   }
   h += row('Nel PDF', bt(!d.off, "plDistSet('off', 0)", 'Sì') + bt(d.off, "plDistSet('off', 1)", 'No'));
   d.ends.forEach(e => {
