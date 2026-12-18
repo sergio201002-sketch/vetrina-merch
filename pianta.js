@@ -69,6 +69,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 .pl-link button:disabled { opacity: .35; cursor: default; background: #fff; }
 .pl-link button.dark { background: var(--dark); color: #fff; border-color: var(--dark); }
 .pl-link button.blue { background: #1f6fd1; color: #fff; border-color: #1f6fd1; }
+.pl-link .g { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; margin: -2px 0 6px; color: var(--mid); font-weight: 700; }
 @media (max-width: 1000px) { .pl-tools .lb { display: none; } .pl-bar button { padding: 6px 7px; } }
 @media (max-width: 720px) { #viewRoom.planroom .room-main { height: 88vh; } #viewRoom.planroom .room-plan { flex: 1.5; } #plHintTxt { display: none; } }
 </style>`);
@@ -662,41 +663,70 @@ function plUnlink(refs) {
   plRefs().forEach(q => { const o = plObj(q); if (o.grp && n[o.grp] < 2) delete o.grp; });   // un gruppo di uno solo non serve
   plCommit(); toast('Scollegato');
 }
+/* composizioni collegate: si allinea il centro di tutta la composizione (ui.plAlGrp, di serie acceso) oppure solo del pezzo toccato */
+const plAlGrp = () => ui.plAlGrp !== false;
+function plAlGrpSet(v) { ui.plAlGrp = !!v; saveUI(); planDraw(true); plSideRefresh(); }
+/* riquadro di più elementi: box, espositori, muri, colonne, scale (scritte e luci solo se non c'è altro) */
+function plUnitBox(refs) {
+  const solid = refs.filter(r => ['item', 'wall', 'col', 'stair'].includes(r.k)), use = solid.length ? solid : refs;
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  use.forEach(r => {
+    const o = plObj(r); if (!o) return;
+    const c = r.k === 'wall' || (r.k === 'light' && o.k === 'led') ? { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 } : { x: o.x, z: o.z };
+    const hx = plHalf(r, 1, 0), hz = plHalf(r, 0, 1);
+    x0 = Math.min(x0, c.x - hx); x1 = Math.max(x1, c.x + hx); z0 = Math.min(z0, c.z - hz); z1 = Math.max(z1, c.z + hz);
+  });
+  return { x0, x1, z0, z1 };
+}
+/* cosa si allinea toccando r: il pezzo, o la sua composizione. fixed = gruppi che restano fermi (del n. 1 e del n. 2):
+   lì si muove solo il pezzo. anchor = il n. 1 / n. 2: un muro resta il muro (centrati sul muro) */
+function plUnit(r, fixed, anchor) {
+  const o = plObj(r), one = { refs: [r], c: plCenterOf(r), half: (dx, dz) => plHalf(r, dx, dz), wall: r.k === 'wall' };
+  if (!o.grp || (fixed && fixed.has(o.grp))) return one;
+  const refs = plGroupOf(r);
+  if (!plAlGrp() || (anchor && r.k === 'wall')) return Object.assign(one, { refs });
+  const b = plUnitBox(refs);
+  return { refs, grp: o.grp, c: { x: (b.x0 + b.x1) / 2, z: (b.z0 + b.z1) / 2 }, half: (dx, dz) => Math.abs(dx) * (b.x1 - b.x0) / 2 + Math.abs(dz) * (b.z1 - b.z0) / 2, wall: false };
+}
 /* mettili precisi rispetto al n. 1 (che resta fermo): c = centro su centro (sul muro: centrato sul muro), x = stessa colonna,
    z = stessa riga, mid = il 3 (e gli altri) in mezzo tra 1 e 2, con lo stesso spazio dai due lati.
-   Chi si sposta si porta dietro i suoi collegati (se non sono collegati anche al n. 1) */
+   Chi si sposta si porta dietro i suoi collegati (se non sono collegati anche al n. 1); di una composizione conta il centro di tutta */
 function plAlign(mode) {
   const M = PLS.multi.filter(r => plObj(r)); if (M.length < (mode === 'mid' ? 3 : 2)) return;
-  const A = M[0], ca = plCenterOf(A), ga = plObj(A).grp;
-  const move = (r, mx, mz) => {
+  const A = M[0], ga = plObj(A).grp, ua = plUnit(A, null, true), ca = ua.c;
+  const fixed = new Set([ga].filter(Boolean)), done = new Set();
+  const movers = rs => rs.map(r => plUnit(r, fixed)).filter(u => { if (!u.grp) return true; if (done.has(u.grp)) return false; done.add(u.grp); return true; });
+  const move = (u, mx, mz) => {
     if (Math.abs(mx) < 0.05 && Math.abs(mz) < 0.05) return;
-    const o = plObj(r); plMoveGrab(plGrab(o.grp && o.grp !== ga ? plGroupOf(r) : [r]), mx, mz);
+    plMoveGrab(plGrab(u.refs), mx, mz);
   };
   if (mode === 'mid') {
-    const B = M[1], cb = plCenterOf(B);
+    const B = M[1], gb = plObj(B).grp, ub = plUnit(B, fixed, true), cb = ub.c;
+    if (gb) fixed.add(gb);
     let d;
-    if (A.k === 'wall' || B.k === 'wall') { const g = plG(plObj(A.k === 'wall' ? A : B)); d = { x: g.nx, z: g.nz }; }
+    if (ua.wall || ub.wall) { const g = plG(plObj(ua.wall ? A : B)); d = { x: g.nx, z: g.nz }; }
     else {
       const L = Math.hypot(cb.x - ca.x, cb.z - ca.z); if (L < 1) { toast('1 e 2 sono nello stesso punto'); return; }
       d = { x: (cb.x - ca.x) / L, z: (cb.z - ca.z) / L };
       if (Math.abs(d.x) > 0.966) d = { x: Math.sign(d.x), z: 0 }; else if (Math.abs(d.z) > 0.966) d = { x: 0, z: Math.sign(d.z) };   // quasi dritti: in orizzontale o in verticale
     }
     if ((cb.x - ca.x) * d.x + (cb.z - ca.z) * d.z < 0) d = { x: -d.x, z: -d.z };
-    const pr = c => c.x * d.x + c.z * d.z, t = ((pr(ca) + plHalf(A, d.x, d.z)) + (pr(cb) - plHalf(B, d.x, d.z))) / 2;
+    const pr = c => c.x * d.x + c.z * d.z, t = ((pr(ca) + ua.half(d.x, d.z)) + (pr(cb) - ub.half(d.x, d.z))) / 2;
     plPush();
-    M.slice(2).forEach(r => { const k = t - pr(plCenterOf(r)); move(r, d.x * k, d.z * k); });
+    movers(M.slice(2)).forEach(u => { const k = t - pr(u.c); move(u, d.x * k, d.z * k); });
   } else {
     plPush();
-    M.slice(1).forEach(r => {
-      const c = plCenterOf(r); let mx = ca.x - c.x, mz = ca.z - c.z;
+    movers(M.slice(1)).forEach(u => {
+      const c = u.c; let mx = ca.x - c.x, mz = ca.z - c.z;
       if (mode === 'x') mz = 0;
       if (mode === 'z') mx = 0;
-      if (mode === 'c' && A.k === 'wall') { const g = plG(plObj(A)), k = mx * g.ux + mz * g.uz; mx = g.ux * k; mz = g.uz * k; }
-      move(r, mx, mz);
+      if (mode === 'c' && ua.wall) { const g = plG(plObj(A)), k = mx * g.ux + mz * g.uz; mx = g.ux * k; mz = g.uz * k; }
+      move(u, mx, mz);
     });
   }
   settleStacks(); plCommit();
-  toast({ c: 'Centro su centro', x: 'Allineati in verticale', z: 'Allineati in orizzontale', mid: 'In mezzo tra 1 e 2' }[mode]);
+  const grp = plAlGrp() && M.some(r => plObj(r).grp);
+  toast({ c: 'Centro su centro', x: 'Allineati in verticale', z: 'Allineati in orizzontale', mid: 'In mezzo tra 1 e 2' }[mode] + (grp ? ' (composizioni intere)' : ''));
 }
 /* nel pannello di un elemento: collegarlo ad altri, o scollegarlo */
 // da un espositore scelto: «Distanza da…» (poi tocchi l'altra cosa e scrivi i cm)
@@ -713,12 +743,13 @@ function plLinkRow(r) {
 function plLinkSync(box) {
   const el = box.querySelector('#plLink'); if (!el) return;
   const on = PLS.tool === 'link'; box.classList.toggle('pl-linking', on); el.hidden = !on; if (!on) { el.innerHTML = ''; return; }
-  const M = PLS.multi.filter(r => plObj(r)), n = M.length, key = PLS.tool + M.map(r => r.k + r.id + (plObj(r).grp || '')).join();
+  const M = PLS.multi.filter(r => plObj(r)), n = M.length, key = PLS.tool + plAlGrp() + M.map(r => r.k + r.id + (plObj(r).grp || '')).join();
   if (el.dataset.key === key) return;
   el.dataset.key = key;
   const b = (fn, lab, ok, tip, cl) => `<button ${cl ? `class="${cl}"` : ''} onclick="${fn}" ${ok ? '' : 'disabled'} title="${tip || ''}">${lab}</button>`;
   el.innerHTML = `<div class="h"><b>Collega e allinea</b><span>${n ? 'il n. 1 resta fermo' : 'tocca gli elementi uno dopo l\'altro'}</span></div>
     <div class="l">${n ? M.map((r, i) => `<span><i>${i + 1}</i>${esc(plName(r))}${plObj(r).grp ? ' 🔗' : ''}</span>`).join(' &nbsp; ') : '<span style="color:var(--mid);font-weight:600">box, espositori, muri, pareti, colonne, scale, scritte, luci</span>'}</div>
+    ${M.some(r => plObj(r).grp) ? `<div class="g">Centro di ${b('plAlGrpSet(1)', 'Tutta la composizione', true, 'Di un pezzo collegato conta il centro di tutta la sua composizione (contorno tratteggiato)', plAlGrp() ? 'blue' : '')}${b('plAlGrpSet(0)', 'Solo il pezzo toccato', true, 'Conta il centro del solo pezzo toccato; i collegati si spostano lo stesso insieme', plAlGrp() ? '' : 'blue')}</div>` : ''}
     <div class="b">${b('plLinkGo()', '🔗 Collega', n >= 2, 'Si spostano insieme', 'blue')}${M.some(r => plObj(r).grp) ? b('plUnlink(PLS.multi)', 'Scollega', true) : ''}
       ${b("plAlign('c')", 'Centro su centro', n >= 2, 'Gli altri con il centro sul centro del n. 1 (sul muro: centrati sul muro)')}
       ${b("plAlign('z')", 'Allinea ↔', n >= 2, 'Stessa riga del n. 1 (in orizzontale)')}${b("plAlign('x')", 'Allinea ↕', n >= 2, 'Stessa colonna del n. 1 (in verticale)')}
@@ -1273,7 +1304,15 @@ function plOverlaySVG() {
         + label((a.x + b.x) / 2, (a.z + b.z) / 2 - 12 * px, plFmt(Math.hypot(b.x - a.x, b.z - a.z)) + ' cm');
     } else if (PLS.cur) { const q = plDistSnap(PLS.cur); if (q.kind !== 'grid') g += mark(q, q.kind === 'pt' ? '#16883a' : '#1f6fd1'); }
   }
-  if (PLS.tool === 'link') PLS.multi.forEach((r, i) => { g += plOutline(r, i + 1); });
+  if (PLS.tool === 'link') {
+    PLS.multi.forEach((r, i) => { g += plOutline(r, i + 1); });
+    if (plAlGrp()) { const seen = new Set(PLS.multi.map(r => r.k + r.id));   // composizioni: il resto tratteggiato e il centro di tutta
+      PLS.multi.forEach(r => { const o = plObj(r); if (!o || !o.grp || seen.has('g' + o.grp)) return; seen.add('g' + o.grp);
+        const G = plGroupOf(r); G.forEach(q => { if (!seen.has(q.k + q.id)) g += plOutline(q); });
+        const b = plUnitBox(G), cx = (b.x0 + b.x1) / 2, cz = (b.z0 + b.z1) / 2, k = 9 * px;
+        g += `<path d="M${cx - k} ${cz}H${cx + k}M${cx} ${cz - k}V${cz + k}" stroke="#1f6fd1" stroke-width="2" ${plNS}/><circle cx="${cx}" cy="${cz}" r="${4 * px}" fill="none" stroke="#1f6fd1" stroke-width="1.5" ${plNS}/>`; });
+    }
+  }
   else {
     const r = roomSel ? { k: 'item', id: roomSel } : PLS.sel, o = r && PL_LINKABLE.includes(r.k) && plObj(r);
     if (o && o.grp) plGroupOf(r).forEach(q => { if (q.k !== r.k || q.id !== r.id) g += plOutline(q); });
@@ -1547,6 +1586,7 @@ function plSideRefresh() {
       <p><b>Collega</b>: da quel momento trascinandone uno si spostano tutti insieme (i muri attaccati si allungano). <b>Scollega</b> li separa.</p>
       <p><b>Centro su centro</b>, <b>Allinea ↔ / ↕</b>: gli altri si mettono rispetto al n. 1, che resta fermo (sul muro: centrati sul muro).
         <b>In mezzo tra 1 e 2</b>: il 3 va alla stessa distanza dai due.</p>
+      <p>Se tocchi un pezzo di una <b>composizione collegata</b>, conta il centro di tutta la composizione (gli altri pezzi tratteggiati, il centro con la crocetta). Per centrare solo quel pezzo scegli «Solo il pezzo toccato».</p>
       <p>I comandi sono in basso nella pianta. Esc o Fatto per finire.</p></div>`;
     return;
   }
