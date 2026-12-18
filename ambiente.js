@@ -695,7 +695,7 @@ function renderRoomSide() {
     document.getElementById('roomItemsTitle').textContent = `Espositori (${items.length})`;
     document.getElementById('roomItemList').innerHTML = items.length ? items.map(it => {
       const c = comps[it.comp], d = DISP[it.disp];
-      return `<button onclick="exploreItem('${it.id}')"><img src="${d ? d.img : ''}" alt="">
+      return `<button onclick="exploreItem('${it.id}')">${typeof misDot === 'function' ? misDot('item', it.id) : ''}<img src="${d ? d.img : ''}" alt="">
         <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))}${d && d.slots ? ' · ' + (c ? filledOf(c) : 0) + (d.mode === 'box' ? ' superfici' : ' campioni') : ''}</span></span></button>`;
     }).join('') : `<div style="font-size:12px;color:var(--mid)">La sala mostra è vuota: premi "Modifica disposizione" per mettere gli espositori.</div>`;
     return;
@@ -706,8 +706,8 @@ function renderRoomSide() {
     const c = comps[sel.comp], d = DISP[sel.disp], m = roomModels[sel.id];
     const y = elevY(sel), shelf = d.mode === 'shelf';
     box.innerHTML = `<h4>Espositore selezionato</h4>
-      <div class="t">${esc(c ? c.name : d.name)}</div>
-      <div class="s">${esc(itemLabel(sel))}${itemCode(sel) ? ` · cod. <b>${esc(itemCode(sel))}</b>` : ''}<br>${Math.round(m.L)}×${Math.round(m.P)} cm${d.slots ? (c ? ` · ${filledOf(c)} ${d.mode === 'box' ? 'superfici' : 'campioni'}` : ' · <span style="color:var(--red)">senza campioni</span>') : ''}
+      <div class="t">${esc(c ? c.name : d.name)}${typeof misDot === 'function' ? misDot('item', sel.id, true) : ''}</div>
+      <div class="s">${esc(itemLabel(sel))}${itemCode(sel) ? ` · cod. <b>${esc(itemCode(sel))}</b>` : ''}<br>${typeof misLabel === 'function' ? esc(misLabel(sel).main) : Math.round(m.L) + '×' + Math.round(m.P) + ' cm'}${d.slots ? (c ? ` · ${filledOf(c)} ${d.mode === 'box' ? 'superfici' : 'campioni'}` : ' · <span style="color:var(--red)">senza campioni</span>') : ''}
         ${isSystem(sel) ? `<br>${isUpper(sel) ? '<svg class="ic"><use href="#i-cup"/></svg> agganciato sopra un altro mobile (' + y + ' cm da terra)' : 'a terra'}` : ''}</div>
       ${shelf ? `<div class="row"><b>Altezza da terra</b> <input type="number" step="5" min="10" max="${room.h - 20}" value="${y}" onchange="setItemY(this.value)"> cm
         <button class="btn" onclick="nudgeY(5)"><svg class="ic"><use href="#i-cup"/></svg></button><button class="btn" onclick="nudgeY(-5)"><svg class="ic"><use href="#i-cdown"/></svg></button></div>` : ''}
@@ -737,12 +737,12 @@ function renderRoomSide() {
   document.getElementById('roomItemList').innerHTML = items.length ? items.map(it => {
     const c = comps[it.comp], d = DISP[it.disp], y = elevY(it);
     const where = isUpper(it) ? '<svg class="ic"><use href="#i-cup"/></svg> sopra' : y > 0 ? `h ${y} cm` : 'a terra';
-    return `<button class="${it.id === roomSel ? 'sel' : ''}" onclick="selectItem('${it.id}')"><img src="${d ? d.img : ''}" alt="">
+    return `<button class="${it.id === roomSel ? 'sel' : ''}" onclick="selectItem('${it.id}')">${typeof misDot === 'function' ? misDot('item', it.id) : ''}<img src="${d ? d.img : ''}" alt="">
       <span><b>${esc(c ? c.name : d ? d.name : '')}</b><br><span style="color:var(--mid)">${esc(itemLabel(it))}${itemCode(it) ? ' · ' + esc(itemCode(it)) : ''} · ${where}${d && d.slots && c ? ' · ' + filledOf(c) + (d.mode === 'box' ? ' superfici' : ' campioni') : ''}</span></span></button>`;
   }).join('') : `<div style="font-size:12px;color:var(--mid)">La stanza è vuota: metti un espositore del cliente o uno dal catalogo.</div>`;
   const inRoom = new Set(room.items.map(i => i.comp));
   const cc = visibleComps(room.client).filter(c => !inRoom.has(c.id) && DISP[c.disp].mode !== 'box');   // i box hanno la loro lista
-  document.getElementById('roomAddList').innerHTML = cc.length ? cc.map(c => `<div class="addrow"><img src="${DISP[c.disp].img}" alt="">
+  document.getElementById('roomAddList').innerHTML = cc.length ? cc.map(c => `<div class="addrow">${typeof misDot === 'function' ? misDot('comp', c.id) : ''}<img src="${DISP[c.disp].img}" alt="">
       <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${filledOf(c)} campioni${elsewhere.has(c.id) ? ' · in ' + esc(elsewhere.get(c.id).join(', ')) : ''}</span></span>
       <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`).join('')
     : `<div style="font-size:12px;color:var(--mid)">Tutti gli espositori del cliente sono già nella stanza.</div>`;
@@ -750,7 +750,7 @@ function renderRoomSide() {
   const bl = typeof bxAll === 'function' ? bxAll().filter(c => !inRoom.has(c.id) && (c.client === room.client || !clients[c.client]))
     .sort((a, b) => (b.client === room.client) - (a.client === room.client) || (b.upd || 0) - (a.upd || 0)) : [];
   document.getElementById('roomBoxList').innerHTML = bl.length ? bl.map(c => { const s = SAMPLE[c.slots[0]] || SAMPLE[c.slots.find(k => SAMPLE[k])], b = boxOf(c);
-    return `<div class="addrow"><i style="width:34px;height:34px;flex:none;border-radius:4px;background:#e7e3db center/cover;${s ? swatchStyle(s) : ''}"></i>
+    return `<div class="addrow">${typeof misDot === 'function' ? misDot('comp', c.id) : ''}<i style="width:34px;height:34px;flex:none;border-radius:4px;background:#e7e3db center/cover;${s ? swatchStyle(s) : ''}"></i>
       <span><b>${esc(c.name)}</b><br><span style="color:var(--mid)">${c.client === room.client ? 'del cliente' : 'senza cliente'} · ${b.L}×${b.P} cm · ${filledOf(c)} superfici${elsewhere.has(c.id) ? ' · in ' + esc(elsewhere.get(c.id).join(', ')) : ''}</span></span>
       <button class="btn" onclick="addCompItem('${c.id}')"><svg class="ic"><use href="#i-plus"/></svg> Metti</button></div>`; }).join('')
     : `<div style="font-size:12px;color:var(--mid)">Nessun altro box: fanne uno nuovo qui sotto o nella sezione Box.</div>`;

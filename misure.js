@@ -45,6 +45,22 @@ svg.mislines { position: absolute; inset: 0; width: 100%; height: 100%; overflow
 .mispanel .mdims button.on { background: #1d1d20; border-color: #1d1d20; color: #fff; }
 .misfp { position: absolute; border: 2px dashed var(--red); border-radius: 3px; pointer-events: none; z-index: 3; }
 .misfp span { position: absolute; left: 50%; top: -20px; transform: translateX(-50%); background: var(--red); color: #fff; font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 6px; white-space: nowrap; }
+.addlist button, .addrow { position: relative; }
+.misdot { position: absolute; left: 1px; top: 1px; z-index: 2; flex: none !important; width: 16px; height: 16px; border-radius: 50%; background: #1d1d20; color: #fff;
+  font: italic 700 11px/16px Georgia, 'Times New Roman', serif; text-align: center; cursor: pointer; box-shadow: 0 0 0 2px #fff; user-select: none; }
+.misdot::before { content: ''; position: absolute; inset: -7px; border-radius: 50%; }
+.misdot:hover, .misdot.on { background: var(--red); }
+.misdot.inl { position: relative; left: auto; top: -1px; display: inline-block; vertical-align: middle; margin-left: 6px; box-shadow: none; }
+.mispop { position: fixed; z-index: 600; width: 236px; background: #fff; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px rgba(0,0,0,.2);
+  padding: 10px 12px 11px; font-size: 12px; color: #222; }
+.mispop .mp-h { display: flex; gap: 6px; align-items: flex-start; }
+.mispop .mp-h b { flex: 1; font-size: 12.5px; line-height: 1.25; }
+.mispop .mp-h button { border: 0; background: none; cursor: pointer; padding: 0 2px; font-size: 18px; line-height: 1; color: #888; }
+.mispop .mp-big { font: 700 19px var(--font-display); letter-spacing: -.02em; margin: 6px 0 5px; }
+.mispop .mp-big small { font-size: 12px; font-weight: 600; color: #666; }
+.mispop .mp-r { display: flex; justify-content: space-between; gap: 8px; padding: 3px 0; border-top: 1px solid #f0eee9; }
+.mispop .mp-r span { color: #666; }
+.mispop .mp-n { color: #777; font-size: 11px; margin-top: 6px; line-height: 1.3; }
 @media (max-width: 720px) { .mispanel { max-height: 48%; } .mislbl { font-size: 10.5px; padding: 4px 7px; } .mislbl small { display: none; } }
 </style>`);
 
@@ -65,8 +81,8 @@ function misCat(d) {
 /* ingombro come è messo nella stanza: L = larghezza (lungo la parete), P = profondità, H = altezza; valori del catalogo.
    Il catalogo non scrive sempre L e P nello stesso verso (es. girevole 160×160): li abbino al disegno dell'espositore.
    Girevoli: "aperto" = quando giri fuori una piastrella a tavolo, sul lato dove scorre la piastrella (dai disegni del catalogo). */
-function misSize(it) {
-  const d = DISP[it.disp], m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = misCat(d || {});
+function misSize(it, m0) {
+  const d = DISP[it.disp], m = m0 || roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = misCat(d || {});
   let L = m.L, P = m.P, H = m.H || 0;
   if (d && !c.perMod && c.L && c.P) {
     const swap = Math.abs(m.L - c.P) + Math.abs(m.P - c.L) < Math.abs(m.L - c.L) + Math.abs(m.P - c.P);
@@ -82,13 +98,59 @@ function misShort(it) {
   const s = misSize(it);
   return `${misFmt(s.L)} × ${misFmt(s.P)} · h ${misFmt(s.H)}`;
 }
-function misLabel(it) {
-  const d = DISP[it.disp], c = misCat(d || {}), comp = comps[it.comp], s = misSize(it);
+function misLabel(it, m0) {
+  const d = DISP[it.disp], c = misCat(d || {}), comp = comps[it.comp], s = misSize(it, m0);
   let main = `L ${misFmt(s.L)} × P ${misFmt(s.P)} × H ${misFmt(s.H)} cm`;
   if (c.perMod) { const n = cullaMods(d, (comp && comp.slots || []).length || defVariant(d)); main = `${n} modul${n > 1 ? 'i' : 'o'} · ` + main; }
   const open = s.openP ? `aperto: profondità ${misFmt(s.openP)} cm` : s.openL ? `aperto: larghezza ${misFmt(s.openL)} cm` : '';
   return { main, open, name: comp ? comp.name : d ? d.name : '' };
 }
+/* ── pallino "i" negli elenchi della stanza: lo tocchi e vedi larghezza × profondità × altezza ──
+   kind 'item' = un espositore nella stanza (id di room.items), 'comp' = uno del cliente non ancora messo (id del comp) */
+function misDot(kind, id, inl) {
+  return `<span class="misdot${inl ? ' inl' : ''}" role="button" tabindex="0" title="Misure" data-k="${kind}:${id}" onpointerdown="event.stopPropagation()" onclick="misPop(event, this, '${kind}', '${id}')">i</span>`;
+}
+function misPopClose() { const p = document.getElementById('misPop'); if (p) p.remove(); document.querySelectorAll('.misdot.on').forEach(e => e.classList.remove('on')); }
+function misPopHTML(it, m0) {
+  const d = DISP[it.disp], comp = comps[it.comp], name = comp ? comp.name : d.name;
+  const r = (k, v) => `<div class="mp-r"><span>${k}</span><b>${v}</b></div>`;
+  let s, extra = '';
+  if (d.mode === 'box' && comp) {
+    const m = m0 || roomModels[it.id] || roomModel(it), b = boxOf(comp);
+    s = { L: m.L, P: m.P, H: m.H };
+    extra = r('Dentro (la posa)', `${misFmt(b.L)} × ${misFmt(b.P)} × ${misFmt(b.H)}`)
+      + (b.P2 !== b.P || b.P3 !== b.P ? r('Pareti di lato', `sx ${misFmt(b.P2)} · dx ${misFmt(b.P3)}`) : '');
+  } else {
+    s = misSize(it, m0); const c = misCat(d);
+    if (c.perMod) { const n = cullaMods(d, (comp && comp.slots || []).length || defVariant(d)); extra += r('Moduli', n); }
+    if (s.openP) extra += r('Aperto: profondità', misFmt(s.openP) + ' cm');
+    if (s.openL) extra += r('Aperto: larghezza', misFmt(s.openL) + ' cm');
+  }
+  return `<div class="mp-h"><b>${esc(name)}</b><button onclick="misPopClose()" title="Chiudi">×</button></div>
+    <div class="mp-big">${misFmt(s.L)} × ${misFmt(s.P)} × ${misFmt(s.H)} <small>cm</small></div>
+    ${r('Larghezza', misFmt(s.L) + ' cm')}${r('Profondità', misFmt(s.P) + ' cm')}${r('Altezza', misFmt(s.H) + ' cm')}${extra}
+    ${d.mode === 'box' ? '<div class="mp-n">Fuori tutto, con le pareti del box e la fascia bianca sopra.</div>' : d.name !== name ? `<div class="mp-n">${esc(itemLabel(it))}</div>` : ''}`;
+}
+function misPop(ev, el, kind, id) {
+  ev.stopPropagation(); ev.preventDefault();
+  const old = document.getElementById('misPop'), same = old && old.dataset.k === kind + ':' + id;
+  misPopClose(); if (same) return;
+  let it, m0 = null;
+  if (kind === 'item') it = room && room.items.find(i => i.id === id);
+  else { const c = comps[id]; if (c) { it = { id: '', comp: id, disp: c.disp, x: 0, z: 0, rot: 0 }; m0 = roomModel(it); } }
+  if (!it || !DISP[it.disp]) return;
+  const p = document.createElement('div'); p.id = 'misPop'; p.className = 'mispop'; p.dataset.k = kind + ':' + id;
+  p.innerHTML = misPopHTML(it, m0); document.body.appendChild(p); el.classList.add('on');
+  const r = el.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  p.style.left = Math.max(8, Math.min(W - p.offsetWidth - 8, r.left)) + 'px';
+  let top = r.bottom + 6; if (top + p.offsetHeight > H - 8) top = Math.max(8, r.top - 6 - p.offsetHeight);
+  p.style.top = top + 'px';
+}
+document.addEventListener('pointerdown', e => { const p = document.getElementById('misPop'); if (p && !p.contains(e.target) && !(e.target.closest && e.target.closest('.misdot'))) misPopClose(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('misPop')) { misPopClose(); e.stopPropagation(); } }, true);
+document.addEventListener('scroll', e => { const p = document.getElementById('misPop'); if (p && !p.contains(e.target)) misPopClose(); }, true);
+window.addEventListener('hashchange', misPopClose);
+
 /* rettangolo a terra di un gruppo di espositori (con rotazioni qualsiasi) */
 function misBox(items) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity, H = 0, area = 0;
