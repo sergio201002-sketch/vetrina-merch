@@ -759,8 +759,9 @@ function plRestore(s) {
 }
 function plUndoGo() { if (!plUndo.length) { toast('Niente da annullare'); return; } plRedo.push(plSnapshot()); plRestore(plUndo.pop()); }
 function plRedoGo() { if (!plRedo.length) return; plUndo.push(plSnapshot()); plRestore(plRedo.pop()); }
-function plNormalize() {
-  const P = room.plan; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+/* r: un'altra pianta (es. i negozi separati di «Dividi in proposte»): solo lei, senza vista, camminata e disegno in corso */
+function plNormalize(r = room) {
+  const P = r.plan, cur = r === room; let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
   const add = (x, z, hx, hz) => { x0 = Math.min(x0, x - hx); x1 = Math.max(x1, x + hx); z0 = Math.min(z0, z - hz); z1 = Math.max(z1, z + hz); };
   P.walls.forEach(w => { add(w.x1, w.z1, w.t / 2, w.t / 2); add(w.x2, w.z2, w.t / 2, w.t / 2); });
   P.cols.forEach(c => add(c.x, c.z, c.w / 2, (c.round ? c.w : c.d) / 2));
@@ -769,19 +770,19 @@ function plNormalize() {
   const dx = Math.floor(x0), dz = Math.floor(z0);
   if (dx || dz) {
     P.walls.forEach(w => { w.x1 -= dx; w.x2 -= dx; w.z1 -= dz; w.z2 -= dz; });
-    [P.cols, P.stairs, P.texts, room.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
+    [P.cols, P.stairs, P.texts, r.items].forEach(l => l.forEach(o => { o.x -= dx; o.z -= dz; }));
     if (P.bg) { P.bg.x -= dx; P.bg.z -= dz; }
     const lsh = l => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (l[k] != null) l[k] -= dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (l[k] != null) l[k] -= dz; }); };
     const vsh = v => { if (!v.o) lsh(v); };   // viste scelte per la proposta PDF (e il punto che guardano)
     (P.lights || []).forEach(lsh); (P.shots || []).forEach(vsh);
     // le altre proposte dello stesso negozio: espositori, scritte, luci e viste si spostano con i muri
-    (room.props || []).forEach(p => { const d = p.d; if (!d) return; [d.items, d.texts].forEach(l => (l || []).forEach(o => { o.x -= dx; o.z -= dz; })); (d.lights || []).forEach(lsh); (d.shots || []).forEach(vsh); });
-    if (cam.walk) { cam.walk.x -= dx; cam.walk.z -= dz; }
-    const C = PLS.chain; if (C) { C.start.x -= dx; C.start.z -= dz; C.last.x -= dx; C.last.z -= dz; }
-    if (PLS.meas) [PLS.meas.a, PLS.meas.b].forEach(p => { if (p) { p.x -= dx; p.z -= dz; } });
-    if (plV) { plV.ox += dx * plV.s; plV.oy += dz * plV.s; }
+    (r.props || []).forEach(p => { const d = p.d; if (!d) return; [d.items, d.texts].forEach(l => (l || []).forEach(o => { o.x -= dx; o.z -= dz; })); (d.lights || []).forEach(lsh); (d.shots || []).forEach(vsh); });
+    if (cur && cam.walk) { cam.walk.x -= dx; cam.walk.z -= dz; }
+    const C = cur && PLS.chain; if (C) { C.start.x -= dx; C.start.z -= dz; C.last.x -= dx; C.last.z -= dz; }
+    if (cur && PLS.meas) [PLS.meas.a, PLS.meas.b].forEach(p => { if (p) { p.x -= dx; p.z -= dz; } });
+    if (cur && plV) { plV.ox += dx * plV.s; plV.oy += dz * plV.s; }
   }
-  room.w = Math.max(100, Math.ceil(x1 - dx)); room.d = Math.max(100, Math.ceil(z1 - dz));
+  r.w = Math.max(100, Math.ceil(x1 - dx)); r.d = Math.max(100, Math.ceil(z1 - dz));
 }
 function plCommit() { plNormalize(); plStatic = null; saveRoom(); renderRoom(); }
 

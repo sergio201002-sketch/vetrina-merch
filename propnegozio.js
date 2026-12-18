@@ -453,7 +453,7 @@ function plSplitAsk() {
   // dove si agganciano le linee: le facce e il mezzo dei muri lunghi nel verso del taglio
   const sw = room.plan.walls.filter(w => Math.abs(w[G.A1] - w[G.A2]) < 1 && Math.abs(w[G.B1] - w[G.B2]) > G.D * 0.25).map(w => w[G.A1]).sort((a, b) => a - b);
   const snaps = sw.concat(sw.slice(1).map((v, i) => v - sw[i] < 150 && v - sw[i] > 1 ? (v + sw[i]) / 2 : null).filter(v => v != null));   // il mezzo dei muri e il mezzo fra due muri vicini
-  let S = ppSplitCalc(ppSplitAuto()), ref = S.N % 2 ? (S.N - 1) / 2 : 0, view = ref, nudge = {};
+  let S = ppSplitCalc(ppSplitAuto()), ref = S.N % 2 ? (S.N - 1) / 2 : 0, view = ref, nudge = {}, files = false;
   let m = document.getElementById('ppSplit'); if (m) m.remove();
   document.body.insertAdjacentHTML('beforeend', `<div class="modal open" id="ppSplit" style="z-index:280"><div class="mbox" style="max-width:1000px;width:calc(100vw - 24px)">
     <div class="mhead"><h3><svg class="ic"><use href="#i-copy"/></svg> Dividi in proposte · ${esc(room.name)}</h3></div>
@@ -466,29 +466,35 @@ function plSplitAsk() {
     return Math.abs(s - v) < S.L / 140 ? s : Math.round(v);
   };
   const draw = () => {
-    const sh = ppSplitShifts(S, ref, nudge), bad = S.sc.some(s => s >= 100), nd = nudge[view];
+    // negozi separati: ogni parte tiene i suoi muri, niente da spostare
+    const sh = files ? S.parts.map(() => [0, 0]) : ppSplitShifts(S, ref, nudge), bad = S.sc.some(s => s >= 100), nd = nudge[view];
     m.querySelector('#ppSplitIn').innerHTML = `
       <div style="font-size:13px;color:var(--mid)"><b style="color:var(--dark)">Trascina le linee rosse</b> (o tocca la pianta) dove finisce una copia del negozio e comincia l'altra: si agganciano ai muri. Ogni espositore prende il colore della sua proposta.</div>
-      ${ppSplitCutSVG(S, ref)}
+      ${ppSplitCutSVG(S, files ? -1 : ref)}
       ${bad ? '<div style="color:#b0101a;font-size:12.5px;font-weight:700">Una linea passa sopra un espositore: va nella proposta dove c\'è il suo centro.</div>' : ''}
       <div style="display:flex;gap:10px 22px;flex-wrap:wrap">
         <div><div class="sch-t">Parti</div><div class="roomtabs">${[2, 3, 4].map(n => `<button class="${n === S.N ? 'on' : ''}" data-n="${n}">${n}</button>`).join('')}</div></div>
-        <div><div class="sch-t">Muri da tenere (il negozio che resta)</div><div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === ref ? 'on' : ''}" data-r="${k}">Proposta ${k + 1}</button>`).join('')}</div></div></div>
+        <div><div class="sch-t">Come le vuoi</div><div class="roomtabs"><button class="${files ? '' : 'on'}" data-f="0">Proposte nello stesso negozio</button><button class="${files ? 'on' : ''}" data-f="1">Negozi separati</button></div></div>
+        ${files ? '' : `<div><div class="sch-t">Muri da tenere (il negozio che resta)</div><div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === ref ? 'on' : ''}" data-r="${k}">Proposta ${k + 1}</button>`).join('')}</div></div>`}</div>
+      <div style="font-size:12.5px;color:var(--mid)">${files
+        ? `<b style="color:var(--dark)">Negozi separati:</b> «${esc(room.name)}» intero resta com'è. Faccio ${S.N} negozi nuovi, ${S.parts.map((p, k) => `«Proposta ${k + 1} · ${esc(room.name)}»`).join(', ')}: ognuno con i suoi muri, porte, espositori, luci e scatti. Ognuno ha il suo PDF.`
+        : `<b style="color:var(--dark)">Proposte nello stesso negozio:</b> resta un negozio solo con i muri scelti, e in alto nel 3D passi da una proposta all'altra.`}</div>
       <div class="sch-t">Come viene ogni proposta</div>
       <div class="roomtabs">${S.parts.map((p, k) => `<button class="${k === view ? 'on' : ''}" data-v="${k}"><span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${PP_SPLIT_COL[k % 4]};margin-right:5px"></span>Proposta ${k + 1} · ${p.items.filter(it => !isUpper(it)).length} espositori</button>`).join('')}</div>
-      ${ppSplitResSVG(S, ref, sh, view)}
-      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px">Se gli espositori non sono al loro posto, spostali:
+      ${ppSplitResSVG(S, files ? view : ref, sh, view)}
+      <div style="display:${files ? 'none' : 'flex'};gap:6px;align-items:center;flex-wrap:wrap;font-size:12.5px">Se gli espositori non sono al loro posto, spostali:
         ${[['←', -10, 0], ['→', 10, 0], ['↑', 0, -10], ['↓', 0, 10]].map(([t, a, b]) => `<button class="btn" data-nd="${a},${b}" style="padding:5px 11px">${t}</button>`).join('')}
         <span style="color:var(--mid)">10 cm${nd && (nd[0] || nd[1]) ? ` · spostati di ${nd[0]}, ${nd[1]} cm <button class="btn" data-nd="0,0,1" style="padding:3px 8px">Rimetti</button>` : ''}</span></div>
-      <div class="s" style="font-size:12px;color:var(--mid)">Prima di dividere salvo una copia della pianta com'è adesso («${esc(room.name)} · prima di dividere»): con «Torna com'era» si rimette tutto come prima.</div>
-      <button class="btn red" id="ppSplitGo" style="justify-content:center;padding:12px"><svg class="ic"><use href="#i-copy"/></svg> Dividi in ${S.N} proposte</button>
+      ${files ? '' : `<div class="s" style="font-size:12px;color:var(--mid)">Prima di dividere salvo una copia della pianta com'è adesso («${esc(room.name)} · prima di dividere»): con «Torna com'era» si rimette tutto come prima.</div>`}
+      <button class="btn red" id="ppSplitGo" style="justify-content:center;padding:12px"><svg class="ic"><use href="#i-copy"/></svg> ${files ? `Crea ${S.N} negozi separati` : `Dividi in ${S.N} proposte`}</button>
       <button class="btn" id="ppSplitNo">Annulla</button>`;
     m.querySelectorAll('[data-n]').forEach(b => b.onclick = () => { S = ppSplitCalc(+b.dataset.n); ref = S.N % 2 ? (S.N - 1) / 2 : 0; view = ref; nudge = {}; draw(); });
     m.querySelectorAll('[data-r]').forEach(b => b.onclick = () => { ref = +b.dataset.r; view = ref; nudge = {}; draw(); });
+    m.querySelectorAll('[data-f]').forEach(b => b.onclick = () => { files = b.dataset.f === '1'; draw(); });
     m.querySelectorAll('[data-v]').forEach(b => b.onclick = () => { view = +b.dataset.v; draw(); });
     m.querySelectorAll('[data-nd]').forEach(b => b.onclick = () => { const [a, c, z] = b.dataset.nd.split(',').map(Number), o = nudge[view] || [0, 0]; nudge[view] = z ? [0, 0] : [o[0] + a, o[1] + c]; draw(); });
     m.querySelector('#ppSplitNo').onclick = () => m.remove();
-    m.querySelector('#ppSplitGo').onclick = () => { m.remove(); ppSplitDo(S, ref, nudge); };
+    m.querySelector('#ppSplitGo').onclick = () => { m.remove(); if (files) ppSplitFiles(S); else ppSplitDo(S, ref, nudge); };
     // linee da trascinare; un tocco sulla pianta porta lì la linea più vicina
     const svg = m.querySelector('#ppCutSvg');
     const at = ev => { const pt = svg.createSVGPoint(); pt.x = ev.clientX; pt.y = ev.clientY; const q = pt.matrixTransform(svg.getScreenCTM().inverse()); return X ? q.x : q.y; };
@@ -534,6 +540,28 @@ function ppSplitDo(S, ref, nudge = {}) {
   plCommit(); saveScenes(); plPropsRefresh();
   requestAnimationFrame(() => { planFit(true); applyCam(); });
   toast(`Fatto: ${S.N} proposte dello stesso negozio. In alto a sinistra nel 3D passi dall'una all'altra. Se non va, «Torna com'era»`, 6000);
+}
+/* ── negozi separati: il negozio intero resta com'è; ogni parte diventa un negozio nuovo («Proposta 1 · Negozio»…) con i
+   suoi muri (i pezzi tagliati), porte, colonne, scale, espositori, scritte, luci e scatti, riportato all'origine. Stessa
+   altezza, luce e pavimento, piantina sotto; nella sala mostra dopo le stanze che ci sono, se lo era quello intero ── */
+async function ppSplitFiles(S) {
+  const P = room.plan, cl = v => JSON.parse(JSON.stringify(v)), made = [], n0 = room.showroom ? showRooms(room.client).length : 0, t = Date.now();
+  S.parts.forEach((p, k) => {
+    const kept = new Map(p.walls.map(w => [w.id, w]));
+    const doors = P.doors.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
+    const s = cl(room);
+    ['props', 'propCur', 'splitOf', 'order'].forEach(x => { delete s[x]; });
+    Object.assign(s, { id: uid(), name: `Proposta ${k + 1} · ${room.name}`, created: t + k, upd: t + k, items: cl(p.items) });
+    s.items.forEach(it => { it.id = uid(); });
+    Object.assign(s.plan, { walls: p.walls.map(w => { const x = Object.assign({}, w); delete x._ta; return x; }), doors: cl(doors), cols: cl(p.cols), stairs: cl(p.stairs),
+      texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) });
+    if (s.showroom) s.order = n0 + k;
+    plNormalize(s);
+    scenes[s.id] = s; made.push(s);
+  });
+  saveScenes();
+  if (await ask(`Fatto: ${made.length} negozi nuovi, ${made.map(s => `«${s.name}»`).join(', ')}.\n\n«${room.name}» intero è rimasto com'è. Li trovi nella pagina del cliente, ${room.showroom ? 'nella Sala mostra' : 'tra le ambientazioni'}.`, { ok: `Apri la ${made[0].name.split(' · ')[0]}` }))
+    go('#/ambiente/' + made[0].id);
 }
 /* ── tornare a com'era prima di dividere: la copia di sicurezza torna al posto della pianta (stesso nome, sala mostra, ordine) ── */
 function plSplitBak(r = room) {
