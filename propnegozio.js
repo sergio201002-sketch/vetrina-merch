@@ -60,6 +60,7 @@ function plPropHTML() {
     <button class="btn red" onclick="plPropAsk()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-clipboard"/></svg> Proposta PDF</button>
     <div class="btns" style="margin:0"><button class="btn" onclick="plTool('cam')" title="Metti la telecamera sulla pianta e trascina il pallino dove deve guardare: non serve il 3D"><svg class="ic"><use href="#i-camera"/></svg> Scatto sulla pianta</button>
       <button class="btn" onclick="plShotAdd()" title="La vista che c'è adesso nel 3D (anche camminando) diventa una pagina della proposta">Aggiungi questa vista</button></div>
+    <button class="btn" onclick="plTool('dist')" style="width:100%;margin-top:6px" title="Le misure della pagina «Pianta con le distanze»: togli quelle che non vuoi, scegli da dove partono sui box, aggiungi le tue"><svg class="ic"><use href="#i-ruler"/></svg> Scegli le distanze</button>
     ${S.some(s => !s.o) ? `<button class="btn dark" onclick="plCamView()" style="width:100%;margin-top:6px" title="Quello che vedono le telecamere, come nel PDF: gira e fai lo zoom"><svg class="ic"><use href="#i-monitor"/></svg> Visualizza cam</button>` : ''}
     <div class="pp-shots">${S.length ? S.map((s, i) => `<span class="pp-chip"><button onclick="plShotGo(${i})" title="Vai a questa vista">Vista ${i + 1}</button><button onclick="plShotDel(${i})" title="Togli questa vista">✕</button></span>`).join('')
       : `<small>Viste 3D: «Scatto sulla pianta» e clicca dove mettere la telecamera (non serve il 3D), oppure gira nel 3D e premi «Aggiungi questa vista». Senza, il PDF ne fa 5 intorno agli espositori.</small>`}</div>`;
@@ -165,7 +166,7 @@ function plPropRefresh() { const el = document.getElementById('plPropSec'); if (
    room.props = [{ id, name, d }], room.propCur = quella aperta: i suoi dati sono al loro posto (senza d), le altre li tengono in d.
    Copia di una proposta: anche gli espositori e i box sono copie (si cambiano i materiali senza toccare l'altra).
    ════════════════════════════════════════════════════════════ */
-const PP_OWN = ['lights', 'amb', 'texts', 'shots'];
+const PP_OWN = ['lights', 'amb', 'texts', 'shots', 'dist'];
 const plProps = () => room && room.plan && room.props && room.props.length ? room.props : null;
 const ppPropCur = () => { const P = plProps(); return P && P.find(p => p.id === room.propCur); };
 function plPropName() { const P = plProps(), c = ppPropCur(); return P && P.length > 1 && c ? c.name : ''; }   // function: si legge anche da ambiente.js (window)
@@ -222,6 +223,18 @@ function plPropNew(copy) {
   const cur = ppPropCur(), now = ppPropTake(), cl = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
   const d = copy ? { items: ppPropCopyItems(now.items), lights: cl(now.lights), amb: cl(now.amb), texts: cl(now.texts), shots: cl(now.shots) }
     : { items: [], lights: [], amb: cl(now.amb), texts: [], shots: [] };
+  if (copy && now.dist) {   // le distanze scelte valgono anche nella copia (con gli id nuovi degli espositori)
+    const ids = new Map(now.items.map((it, i) => [it.id, d.items[i].id]));
+    const re = k => {   // «idA|idBx» (tra due, in ordine) o «id|w10» (al muro)
+      const [a, b] = k.split('|'); if (b == null) return k;
+      const nb = ids.get(b.slice(0, -1)); if (nb) return [ids.get(a) || a, nb].sort().join('|') + b.slice(-1);
+      return (ids.get(a) || a) + '|' + b;
+    };
+    const D = cl(now.dist);
+    if (D.hide) D.hide = Object.fromEntries(Object.entries(D.hide).map(([k, v]) => [re(k), v]));
+    if (D.ref) D.ref = Object.fromEntries(Object.entries(D.ref).map(([k, r]) => [re(k), Object.fromEntries(Object.entries(r).map(([id, v]) => [ids.get(id) || id, v]))]));
+    d.dist = D;
+  }
   if (copy) saveComps();
   const p = { id: uid(), name: ppPropNextName(), d };
   room.props.push(p); ppPropSwap(p.id); ppPropAfter();
@@ -555,6 +568,7 @@ async function ppSplitFiles(S) {
     s.items.forEach(it => { it.id = uid(); });
     Object.assign(s.plan, { walls: p.walls.map(w => { const x = Object.assign({}, w); delete x._ta; return x; }), doors: cl(doors), cols: cl(p.cols), stairs: cl(p.stairs),
       texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) });
+    delete s.plan.dist;   // le distanze scelte valgono per gli espositori di prima (gli id cambiano)
     if (s.showroom) s.order = n0 + k;
     plNormalize(s);
     scenes[s.id] = s; made.push(s);
@@ -736,36 +750,61 @@ function ppPlanMarks() {
 }
 /* distanze per la pianta con le distanze: da ogni espositore e box (a terra) in ognuna delle 4 direzioni, la cosa più vicina
    davanti alla sua faccia: un altro espositore (la distanza tra i due, una volta sola) o il muro. Accostati (meno di 3 cm) niente.
-   La quota sta sulla linea tra le due facce, a metà del tratto in cui si guardano. Più le misure dei muri della pianta */
-function ppDistMarks() {
-  const mk = ppPlanMarks(), add = (x, z) => mk.pts.push([x, 0, z]) - 1, MIN = 3, seen = new Set(), span = new Set();
-  const B = room.items.filter(it => !isUpper(it)).map(it => { const q = extOf(it); return { id: it.id, x0: it.x - q.hx, x1: it.x + q.hx, z0: it.z - q.hz, z1: it.z + q.hz }; });
-  // dal punto (px, pz) nella direzione (dx, dz): quanto manca alla faccia del muro più vicino
-  const wallAt = (px, pz, dx, dz) => {
-    let best = Infinity;
-    room.plan.walls.forEach(w => {
-      const ex = w.x2 - w.x1, ez = w.z2 - w.z1, den = dx * ez - dz * ex;
-      if (Math.abs(den) < 1e-9) {   // muro nel verso della quota: se ci si va dentro, conta la sua testa
-        const L = Math.hypot(ex, ez) || 1; if (Math.abs((px - w.x1) * ez - (pz - w.z1) * ex) / L > w.t / 2 + 0.5) return;
-        [[w.x1, w.z1], [w.x2, w.z2]].forEach(([x, z]) => { const f = (x - px) * dx + (z - pz) * dz; if (f > -1 && f < best) best = f; });
-        return;
-      }
-      const t = ((w.x1 - px) * ez - (w.z1 - pz) * ex) / den, u = ((w.x1 - px) * dz - (w.z1 - pz) * dx) / den;
-      if (u < -0.001 || u > 1.001) return;
-      const cos = Math.abs(-dx * ez + dz * ex) / (Math.hypot(ex, ez) || 1), f = t - w.t / 2 / Math.max(0.2, cos);
-      if (f > -1 && f < best) best = f;
-    });
-    return best;
+   La quota sta sulla linea tra le due facce, a metà del tratto in cui si guardano. Più le misure dei muri della pianta.
+   Le scelte sono in room.plan.dist (una per proposta): hide { chiave: 1 tolta / 0 messa }, auto false = automatiche spente,
+   ref { chiave: { id del box: 'floor' | 'walls' | 'back' } } da dove parte la misura sul davanti del box, add [{ id, x1, z1, x2, z2 }] le tue */
+const PP_REF = [['floor', 'Pavimento'], ['walls', 'Pareti laterali'], ['back', 'Parete di fondo']];
+// box girato dritto: verso dove guarda il davanti e le facce che si possono scegliere (coordinata su quell'asse)
+function ppBoxFaces(it) {
+  const d = DISP[it.disp], c = comps[it.comp]; if (!d || d.mode !== 'box' || !c) return null;
+  const rot = it.rot || 0; if (Math.abs(rot / 90 - Math.round(rot / 90)) > 0.01) return null;
+  const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), b = boxOf(c), t = BOX_T, back = -m.P / 2, r = rot * Math.PI / 180;
+  const dx = Math.round(Math.sin(r)), dz = Math.round(Math.cos(r)), c0 = dx ? it.x : it.z, sg = dx || dz, at = lz => c0 + sg * lz, f = {};
+  if (boxHas(c, 1)) f.floor = at(back + t + b.P);
+  const wl = boxHas(c, 2), wr = boxHas(c, 3); if (wl || wr) f.walls = at(back + t + Math.max(wl ? b.P2 : 0, wr ? b.P3 : 0));
+  f.back = at(back + t);
+  return { dx, dz, f };
+}
+const ppItemName = it => { const c = comps[it.comp], d = DISP[it.disp]; return (c && c.name) || (d && d.name) || 'Espositore'; };
+// dal punto (px, pz) nella direzione (dx, dz): quanto manca alla faccia del muro più vicino
+function ppWallAt(px, pz, dx, dz) {
+  let best = Infinity;
+  room.plan.walls.forEach(w => {
+    const ex = w.x2 - w.x1, ez = w.z2 - w.z1, den = dx * ez - dz * ex;
+    if (Math.abs(den) < 1e-9) {   // muro nel verso della quota: se ci si va dentro, conta la sua testa
+      const L = Math.hypot(ex, ez) || 1; if (Math.abs((px - w.x1) * ez - (pz - w.z1) * ex) / L > w.t / 2 + 0.5) return;
+      [[w.x1, w.z1], [w.x2, w.z2]].forEach(([x, z]) => { const f = (x - px) * dx + (z - pz) * dz; if (f > -1 && f < best) best = f; });
+      return;
+    }
+    const t = ((w.x1 - px) * ez - (w.z1 - pz) * ex) / den, u = ((w.x1 - px) * dz - (w.z1 - pz) * dx) / den;
+    if (u < -0.001 || u > 1.001) return;
+    const cos = Math.abs(-dx * ez + dz * ex) / (Math.hypot(ex, ez) || 1), f = t - w.t / 2 / Math.max(0.2, cos);
+    if (f > -1 && f < best) best = f;
+  });
+  return best;
+}
+/* tutte le distanze: { k chiave, a, b punti, v cm, off tolta, u tua, ends: [{ id, name, refs (scelte possibili), ref }] } */
+function ppDistList() {
+  const S = room.plan.dist || {}, hide = S.hide || {}, REF = S.ref || {}, MIN = 3, seen = new Set(), span = new Set(), out = [];
+  const isOff = k => k in hide ? !!hide[k] : S.auto === false;
+  const B = room.items.filter(it => !isUpper(it)).map(it => { const q = extOf(it); return { it, id: it.id, x0: it.x - q.hx, x1: it.x + q.hx, z0: it.z - q.hz, z1: it.z + q.hz, bf: ppBoxFaces(it) }; });
+  const outer = (o, dx, dz) => dx > 0 ? o.x1 : dx < 0 ? o.x0 : dz > 0 ? o.z1 : o.z0;
+  // l'estremità sull'espositore o: la faccia verso (dx, dz); sul davanti di un box quella scelta
+  const end = (o, dx, dz, rf) => {
+    const fr = o.bf && o.bf.dx === dx && o.bf.dz === dz ? o.bf : null, refs = fr ? PP_REF.filter(([k]) => fr.f[k] != null).map(([k]) => k) : [];
+    const ref = rf && refs.includes(rf[o.id]) ? rf[o.id] : null, out = outer(o, dx, dz);
+    return { id: o.id, name: ppItemName(o.it), refs, ref, cur: ref || refs.find(k => Math.abs(fr.f[k] - out) < 0.6) || null, c: ref ? fr.f[ref] : out };
   };
   // la stessa misura (stesso tratto sullo stesso asse) una volta sola: espositori in fila contro un muro ne hanno una
-  const dim = (ax, az, bx, bz, v) => {
-    const X = Math.abs(bx - ax) > Math.abs(bz - az), r = q => Math.round(q / 4), k = X ? `x${r(Math.min(ax, bx))},${r(Math.max(ax, bx))}` : `z${r(Math.min(az, bz))},${r(Math.max(az, bz))}`;
-    if (span.has(k)) return; span.add(k);
-    mk.dims.push({ a: add(ax, az), b: add(bx, bz), out: add(ax, az), v: Math.round(v * 10) / 10, gap: 1 });
+  const put = (k, X, m, e1, c2, e2) => {
+    const off = isOff(k), lo = Math.min(e1.c, c2), hi = Math.max(e1.c, c2), sk = (X ? 'x' : 'z') + Math.round(lo / 4) + ',' + Math.round(hi / 4);
+    if (!off) { if (span.has(sk)) return; span.add(sk); }
+    const a = X ? { x: e1.c, z: m } : { x: m, z: e1.c }, b = X ? { x: c2, z: m } : { x: m, z: c2 };
+    out.push({ k, a, b, v: Math.abs(c2 - e1.c), off, ends: [e1].concat(e2 ? [e2] : []) });
   };
   B.forEach(a => {
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
-      const X = dx !== 0, face = X ? (dx > 0 ? a.x1 : a.x0) : (dz > 0 ? a.z1 : a.z0), lo = X ? a.z0 : a.x0, hi = X ? a.z1 : a.x1;
+      const X = dx !== 0, face = outer(a, dx, dz), lo = X ? a.z0 : a.x0, hi = X ? a.z1 : a.x1;
       let near = null, gap = Infinity;
       B.forEach(b => {
         if (b === a) return;
@@ -773,15 +812,23 @@ function ppDistMarks() {
         const g = X ? (dx > 0 ? b.x0 - face : face - b.x1) : (dz > 0 ? b.z0 - face : face - b.z1);
         if (g >= -1 && g < gap) { gap = g; near = { b, m: (Math.max(lo, blo) + Math.min(hi, bhi)) / 2 }; }
       });
-      const c = (lo + hi) / 2, wd = X ? wallAt(face, c, dx, 0) : wallAt(c, face, 0, dz);
+      const c = (lo + hi) / 2, wd = X ? ppWallAt(face, c, dx, 0) : ppWallAt(c, face, 0, dz);
       if (near && gap <= wd) {
-        const key = [a.id, near.b.id].sort().join('|') + (X ? 'x' : 'z'); if (gap < MIN || seen.has(key)) return; seen.add(key);
-        if (X) dim(face, near.m, face + dx * gap, near.m, gap); else dim(near.m, face, near.m, face + dz * gap, gap);
+        const k = [a.id, near.b.id].sort().join('|') + (X ? 'x' : 'z'); if (gap < MIN || seen.has(k)) return; seen.add(k);
+        const e1 = end(a, dx, dz, REF[k]), e2 = end(near.b, -dx, -dz, REF[k]);
+        put(k, X, near.m, e1, e2.c, e2);
       } else if (wd >= MIN && wd < 3000) {
-        if (X) dim(face, c, face + dx * wd, c, wd); else dim(c, face, c, face + dz * wd, wd);
+        const k = `${a.id}|w${dx}${dz}`, e1 = end(a, dx, dz, REF[k]);
+        put(k, X, c, e1, (X ? dx : dz) * ((X ? ppWallAt(e1.c, c, dx, 0) : ppWallAt(c, e1.c, 0, dz))) + e1.c, null);
       }
     });
   });
+  (S.add || []).forEach(d => { const k = 'u:' + d.id; out.push({ k, u: true, a: { x: d.x1, z: d.z1 }, b: { x: d.x2, z: d.z2 }, v: Math.hypot(d.x2 - d.x1, d.z2 - d.z1), off: !!hide[k], ends: [] }); });
+  return out;
+}
+function ppDistMarks() {
+  const mk = ppPlanMarks(), add = (x, z) => mk.pts.push([x, 0, z]) - 1;
+  ppDistList().forEach(d => { if (!d.off && d.v >= 0.5) mk.dims.push({ a: add(d.a.x, d.a.z), b: add(d.b.x, d.b.z), out: add(d.a.x, d.a.z), v: Math.round(d.v * 10) / 10, gap: 1 }); });
   return mk;
 }
 /* box della proposta sintetica: due per pagina, il render con i numeri e sotto il nome e i prodotti */
@@ -928,21 +975,28 @@ function ppDim(D, A, B, out, off, txt) {
 }
 /* distanza dentro la pianta (tra due espositori, o dall'espositore al muro): la linea tra le due facce con le stanghette;
    la scritta lungo la linea, o se non ci sta di fianco su fondo bianco */
-function ppGap(D, A, B, txt) {
+function ppGap(D, A, B, txt, placed = []) {
   const { pdf } = D, L = Math.hypot(B[0] - A[0], B[1] - A[1]); if (L < 0.6) return;
   let ux = (B[0] - A[0]) / L, uy = (B[1] - A[1]) / L; if (ux < -0.01 || (Math.abs(ux) <= 0.01 && uy > 0)) { ux = -ux; uy = -uy; }
-  const nx = uy, ny = -ux, mx = (A[0] + B[0]) / 2, my = (A[1] + B[1]) / 2;
+  const nx = uy, ny = -ux;
   D.red(0.22); pdf.line(A[0], A[1], B[0], B[1]);
   [A, B].forEach(p => pdf.line(p[0] - nx * 1.1, p[1] - ny * 1.1, p[0] + nx * 1.1, p[1] + ny * 1.1));
-  D.font(7.5); const tw = pdf.getTextWidth(txt), capH = 7.5 * 0.3528 * 0.72;
-  pdf.setFillColor(255, 255, 255);
-  if (tw + 2.5 <= L) {   // lungo la linea, su un fondino bianco (se un'altra quota ci passa sopra si legge lo stesso)
-    const sx = mx - ux * tw / 2 + nx * 1.1, sy = my - uy * tw / 2 + ny * 1.1, xs = [sx, sx + ux * tw, sx + nx * capH, sx + ux * tw + nx * capH], ys = [sy, sy + uy * tw, sy + ny * capH, sy + uy * tw + ny * capH];
-    const x0 = Math.min(...xs), y0 = Math.min(...ys); pdf.rect(x0 - 0.5, y0 - 0.5, Math.max(...xs) - x0 + 1, Math.max(...ys) - y0 + 1, 'F');
-    pdf.text(txt, sx, sy, { angle: Math.atan2(-uy, ux) * 180 / Math.PI }); return;
-  }
-  const hor = Math.abs(ux) > 0.7, x = hor ? mx - tw / 2 : mx + 1.8, y = hor ? my - 2 : my + capH / 2;
-  pdf.rect(x - 0.7, y - capH - 0.7, tw + 1.4, capH + 1.4, 'F'); pdf.text(txt, x, y);
+  D.font(7.5); const tw = pdf.getTextWidth(txt), capH = 7.5 * 0.3528 * 0.72, along = tw + 2.5 <= L;
+  // dove va la scritta col punto t della linea (0,5 = a metà): punto di partenza e riquadro
+  const at = t => {
+    const mx = A[0] + (B[0] - A[0]) * t, my = A[1] + (B[1] - A[1]) * t;
+    if (along) {   // lungo la linea
+      const sx = mx - ux * tw / 2 + nx * 1.1, sy = my - uy * tw / 2 + ny * 1.1, xs = [sx, sx + ux * tw, sx + nx * capH, sx + ux * tw + nx * capH], ys = [sy, sy + uy * tw, sy + ny * capH, sy + uy * tw + ny * capH];
+      const x0 = Math.min(...xs), y0 = Math.min(...ys); return { sx, sy, r: [x0 - 0.5, y0 - 0.5, Math.max(...xs) - x0 + 1, Math.max(...ys) - y0 + 1] };
+    }
+    const hor = Math.abs(ux) > 0.7, x = hor ? mx - tw / 2 : mx + 1.8, y = hor ? my - 2 : my + capH / 2;   // corta: di fianco
+    return { sx: x, sy: y, r: [x - 0.7, y - capH - 0.7, tw + 1.4, capH + 1.4] };
+  };
+  const hit = r => placed.some(q => r[0] < q[0] + q[2] && q[0] < r[0] + r[2] && r[1] < q[1] + q[3] && q[1] < r[1] + r[3]);
+  const ts = along ? [0.5, 0.35, 0.65, 0.22, 0.78] : [0.5], p = ts.map(at).find(c => !hit(c.r)) || at(0.5);
+  placed.push(p.r);
+  pdf.setFillColor(255, 255, 255); pdf.rect(...p.r, 'F');   // su un fondino bianco: se un'altra quota ci passa sopra si legge lo stesso
+  if (along) pdf.text(txt, p.sx, p.sy, { angle: Math.atan2(-uy, ux) * 180 / Math.PI }); else pdf.text(txt, p.sx, p.sy);
 }
 /* scritta della pianta (es. "parete da costruire"): riquadro azzurro come nei progetti */
 function ppNote(D, x, y, txt) {
@@ -956,7 +1010,8 @@ function ppPagePlan(D, s, title, ceil) {
   D.head(title);
   const g = ppImg(D, s, ...PP_PLAN), mk = s.marks || {}, P = i => [g.dx + s.pts[i][0] * g.dw, g.dy + s.pts[i][1] * g.dh];
   const dir = (a, o) => { const L = Math.hypot(o[0] - a[0], o[1] - a[1]) || 1; return [(o[0] - a[0]) / L, (o[1] - a[1]) / L]; };
-  (mk.dims || []).forEach(d => { const a = P(d.a); if (d.gap) ppGap(D, a, P(d.b), D.cm(d.v)); else ppDim(D, a, P(d.b), dir(a, P(d.out)), 7, D.cm(d.v)); });
+  const placed = [];   // scritte delle distanze già messe: una non va sopra l'altra
+  (mk.dims || []).forEach(d => { const a = P(d.a); if (d.gap) ppGap(D, a, P(d.b), D.cm(d.v), placed); else ppDim(D, a, P(d.b), dir(a, P(d.out)), 7, D.cm(d.v)); });
   (mk.open || []).forEach(d => { const a = P(d.a); ppDim(D, a, P(d.b), dir(a, P(d.out)), 6, 'APERTO ' + D.cm(d.v)); });
   (mk.notes || []).forEach(n => ppNote(D, ...P(n.i), n.s));
   if (ceil) { D.ink(); D.font(9.5, true); pdf.text(['ALTEZZA', 'SOFFITTO'], 352, 46); D.font(9.5); pdf.text('H ' + D.cm(room.h), 352, 54.6); }
