@@ -31,6 +31,11 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 .pl-dcard .s { margin: 6px 0 3px; color: var(--mid); font-size: 12px; }
 .pl-dcard .btns { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
 .pl-dcard .btn { padding: 5px 9px; font-size: 12px; }
+.pl-dcard h4 .w { font-weight: 500; font-size: 12px; color: var(--mid); }
+.pl-dcard .r { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 5px; }
+.pl-dcard .r .l { color: var(--mid); font-size: 12px; margin-right: 2px; }
+.pl-dcard input { padding: 4px 6px; font-size: 13px; }
+.pl-dcard.below { position: static; width: auto; max-height: none; margin: 8px 10px 12px; order: 1; flex-shrink: 0; }
 .pl-hint { position: absolute; left: 8px; right: 8px; bottom: 6px; z-index: 3; font-size: 11.5px; color: #55524b; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; pointer-events: none; }
 .pl-hint > span { background: rgba(255,255,255,.9); padding: 3px 8px; border-radius: 8px; }
 .pl-hint .pl-len { pointer-events: auto; display: inline-flex; gap: 3px; align-items: center; background: var(--dark); color: #fff; padding: 3px 4px 3px 9px; border-radius: 9px; font-weight: 700; }
@@ -692,12 +697,15 @@ function plAlign(mode) {
   toast({ c: 'Centro su centro', x: 'Allineati in verticale', z: 'Allineati in orizzontale', mid: 'In mezzo tra 1 e 2' }[mode]);
 }
 /* nel pannello di un elemento: collegarlo ad altri, o scollegarlo */
+// da un espositore scelto: «Distanza da…» (poi tocchi l'altra cosa e scrivi i cm)
+function plDistFrom(id) { plTool('dist'); PLS.dfrom = id; plStatic = null; planDraw(); plSideRefresh(); plHintSync(); }
 function plLinkRow(r) {
   if (!r || !PL_LINKABLE.includes(r.k)) return '';
   const o = plObj(r); if (!o) return '';
   const n = o.grp ? plGroupOf(r).length - 1 : 0;
   return `<div class="btns"><button class="btn" onclick="plLinkStart('${r.k}', '${r.id}')" title="Collegalo ad altri elementi per spostarli insieme, o mettili precisi tra loro"><svg class="ic"><use href="#i-link"/></svg> ${n ? 'Collega o allinea' : 'Collega ad altri'}</button>${n ? `<button class="btn" onclick="plUnlink([{ k: '${r.k}', id: '${r.id}' }])">Scollega</button>` : ''}</div>
-    ${n ? `<div class="s" style="margin-top:0">Collegato con ${n} element${n > 1 ? 'i' : 'o'} (contorno blu): trascinandolo si spostano insieme.</div>` : ''}`;
+    ${n ? `<div class="s" style="margin-top:0">Collegato con ${n} element${n > 1 ? 'i' : 'o'} (contorno blu): trascinandolo si spostano insieme.</div>` : ''}`
+    + (r.k === 'item' && !isUpper(o) ? `<div class="btns"><button class="btn" onclick="plDistFrom('${r.id}')" title="Mettilo alla distanza che vuoi da un altro box, da un espositore o dal muro"><svg class="ic"><use href="#i-ruler"/></svg> Distanza da…</button></div>` : '');
 }
 /* riquadro in basso nella pianta, mentre si collega */
 function plLinkSync(box) {
@@ -1064,11 +1072,12 @@ function plHintSync() {
   if (PLS.chain) s = PLS.tool === 'part' ? 'Clicca il punto dopo, oppure scrivi la lunghezza · Esc o doppio clic per finire'
     : 'Clicca il punto dopo, oppure scrivi la lunghezza · chiudi sul primo punto · Esc o doppio clic per finire';
   if (PLS.tool === 'dist' && PLS.dm) s = 'Clicca il secondo punto (si aggancia a box, espositori e muri) · Esc per annullare';
+  if (PLS.tool === 'dist' && PLS.dfrom) s = 'Tocca l\'altra cosa: un box, un espositore o un muro · Esc per annullare';
   if (PLS.tool === 'meas' && PLS.meas && PLS.meas.b) s = `Distanza ${plFmt(Math.hypot(PLS.meas.b.x - PLS.meas.a.x, PLS.meas.b.z - PLS.meas.a.z))} cm · clicca per misurare di nuovo`;
   t.textContent = s; if (lb) lb.hidden = !PLS.chain;
 }
 function plTool(t) {
-  PLS.tool = t; PLS.chain = null; PLS.meas = null; PLS.led = null; PLS.dm = null; PLS.dsel = null; if (t !== 'link') PLS.multi = [];
+  PLS.tool = t; PLS.chain = null; PLS.meas = null; PLS.led = null; PLS.dm = null; PLS.dsel = null; PLS.dfrom = null; PLS.dtmp = null; if (t !== 'link') PLS.multi = [];
   if (window.innerWidth < 720 && t !== 'sel') toast(PL_HINT[t]);   // sul telefono la riga dei suggerimenti è nascosta
   if (t !== 'sel') { PLS.sel = null; if (roomSel) { plHintSync(); selectItem(null); return; } }
   plStatic = null; planDraw(); plHintSync(); plSideRefresh();
@@ -1096,7 +1105,11 @@ function planDraw(dyn) {
   const svg = box.querySelector('#plSvg'), W = box.clientWidth, H = box.clientHeight; if (!W || !H) return;
   if (!plV) planFit(true);
   if (roomSel && PLS.sel) PLS.sel = null;
-  if (!dyn || plStatic == null) { plStatic = plStaticSVG(W, H); PLS.dl = PLS.tool === 'dist' && window.ppDistList ? ppDistList() : null; PLS.dg = null; }
+  if (!dyn || plStatic == null) {
+    plStatic = plStaticSVG(W, H); PLS.dl = PLS.tool === 'dist' && window.ppDistList ? ppDistList() : null; PLS.dg = null;
+    // la distanza scelta con «Distanza da…» che non è tra quelle del PDF: si vede finché la tieni scelta
+    if (PLS.dl && PLS.dtmp && !PLS.dl.some(d => d.k === PLS.dtmp)) { const d = ppDistOf(ppDistCtx(), PLS.dtmp); if (d) { d.tmp = true; d.off = true; PLS.dl.push(d); } }
+  }
   svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = plStatic + plOverlaySVG();
   planS = plV.s;                                      // per le misure degli espositori (misure.js)
@@ -1243,6 +1256,8 @@ function plOverlaySVG() {
   }
   if (C) g += `<circle cx="${C.start.x}" cy="${C.start.z}" r="${5 * px}" fill="#fff" stroke="#c0102a" stroke-width="2" ${plNS}/>`;
   if (PLS.tool === 'dist') {
+    const fi = PLS.dfrom && room.items.find(i => i.id === PLS.dfrom);
+    if (fi) { const q = extOf(fi); g += `<rect x="${fi.x - q.hx}" y="${fi.z - q.hz}" width="${q.hx * 2}" height="${q.hz * 2}" fill="rgba(31,111,209,.12)" stroke="#1f6fd1" stroke-width="2.5" ${plNS}/>`; }
     g += plDistSVG(px);
     if (PLS.dm) {
       const a = PLS.dm, b = PLS.cur && plDistSnap(PLS.cur, a, PLS.shift);
@@ -1603,13 +1618,22 @@ function plSideRefresh() {
 /* ── Distanze del PDF (strumento «Distanze»): le misure della pagina «Pianta con le distanze» (ppDistList in propnegozio.js).
    Clic su una misura = la scegli (pannello: nel PDF sì/no, da dove parte sul box); clic altrove = due punti per una misura tua ── */
 function plDistSVG(px) {
-  let g = '';
+  let g = ''; const placed = [];
   const lab = (x, z, t, col) => `<text x="${x}" y="${z}" font-size="${11 * px}" text-anchor="middle" dominant-baseline="central" fill="${col}" font-weight="800" stroke="#fff" stroke-width="${4 * px}" paint-order="stroke">${t}</text>`;
   (PLS.dl || []).forEach(d => {
     const sel = d.k === PLS.dsel, col = sel ? '#1f6fd1' : d.off ? '#9d9d9d' : '#c0102a', L = Math.hypot(d.b.x - d.a.x, d.b.z - d.a.z) || 1;
     const nx = -(d.b.z - d.a.z) / L * 5 * px, nz = (d.b.x - d.a.x) / L * 5 * px, H = Math.abs(d.b.x - d.a.x) >= Math.abs(d.b.z - d.a.z);
     g += `<path d="M${d.a.x} ${d.a.z}L${d.b.x} ${d.b.z}M${d.a.x - nx} ${d.a.z - nz}L${d.a.x + nx} ${d.a.z + nz}M${d.b.x - nx} ${d.b.z - nz}L${d.b.x + nx} ${d.b.z + nz}" stroke="${col}" stroke-width="${sel ? 3 : 1.6}"${d.off ? ' stroke-dasharray="5 4"' : ''} fill="none" ${plNS}/>`;
-    g += lab((d.a.x + d.b.x) / 2, (d.a.z + d.b.z) / 2 - (H ? 8 * px : 0), plFmt(d.v), col);
+    (d.ext || []).forEach(([p, q]) => { g += `<path d="M${p.x} ${p.z}L${q.x} ${q.z}" stroke="${col}" stroke-width="1" stroke-dasharray="3 3" fill="none" ${plNS}/>`; });
+    // la scritta lungo la linea dove non ne copre un'altra
+    const t = plFmt(d.v), w = (t.length * 7 + 6) * px, h = 14 * px, oz = H ? 8 * px : 0;
+    let at = null;
+    for (const f of [0.5, 0.35, 0.65, 0.22, 0.78]) {
+      const x = d.a.x + (d.b.x - d.a.x) * f, z = d.a.z + (d.b.z - d.a.z) * f - oz, r = [x - w / 2, z - h / 2, x + w / 2, z + h / 2];
+      if (!at) at = { x, z, r };
+      if (!placed.some(q => r[0] < q[2] && r[2] > q[0] && r[1] < q[3] && r[3] > q[1])) { at = { x, z, r }; break; }
+    }
+    placed.push(at.r); g += lab(at.x, at.z, t, col);
   });
   return g;
 }
@@ -1654,17 +1678,32 @@ function plDistClick(p, e) {
     (S.add || (S.add = [])).push({ id, x1: plR1(a.x), z1: plR1(a.z), x2: plR1(b.x), z2: plR1(b.z) });
     PLS.dsel = 'u:' + id; plDistSave(); return;
   }
+  // «Distanza da…»: la seconda cosa (espositore o muro); si sposta la prima
+  const inIt = () => room.items.filter(it => !isUpper(it)).find(it => { const q = extOf(it); return Math.abs(p.x - it.x) <= q.hx && Math.abs(p.z - it.z) <= q.hz; });
+  if (PLS.dfrom) {
+    const a = room.items.find(i => i.id === PLS.dfrom), b = inIt(); let k = null;
+    if (b && b.id !== PLS.dfrom) k = ppDistKey(PLS.dfrom, b.id);
+    else if (!b) { const nw = plNearWall(p, 12); if (nw && a) { const w = nw.w, ex = w.x2 - w.x1, ez = w.z2 - w.z1;
+      k = Math.abs(ex) < Math.abs(ez) ? `${a.id}|w${Math.sign(nw.s.x - a.x) || 1}0` : `${a.id}|w0${Math.sign(nw.s.z - a.z) || 1}`; } }
+    if (!k) { toast('Tocca un box, un espositore o un muro'); return; }
+    PLS.dmov = PLS.dfrom; PLS.dfrom = null; PLS.dsel = k; PLS.dtmp = k; plStatic = null; planDraw(); plSideRefresh(); plHintSync();
+    if (!(PLS.dl || []).some(d => d.k === k)) { PLS.dsel = PLS.dtmp = null; plSideRefresh(); toast('Da qui non trovo la distanza: prova dall\'altra parte'); }
+    return;
+  }
   const tol = 9 / plV.s; let best = null;
   (PLS.dl || []).forEach(d => { const s = plSeg(p.x, p.z, d.a.x, d.a.z, d.b.x, d.b.z); if (s.d < tol && (!best || s.d < best.d)) best = { k: d.k, d: s.d }; });
-  if (best) { PLS.dsel = best.k; planDraw(true); plSideRefresh(); return; }   // le scelte nella scheda sopra la pianta
-  if (PLS.dsel) { PLS.dsel = null; planDraw(true); plSideRefresh(); return; }
-  PLS.dm = plDistSnap(p); planDraw(true); plHintSync();
+  if (best) { if (PLS.dtmp && best.k !== PLS.dtmp) PLS.dtmp = null; PLS.dsel = best.k; plStatic = null; planDraw(); plSideRefresh(); return; }   // le scelte nella scheda sopra la pianta
+  if (PLS.dsel) { plDistClose(); return; }
+  const it = inIt(), q = plDistSnap(p);
+  if (it && q.kind === 'grid') { PLS.dfrom = it.id; planDraw(true); plSideRefresh(); plHintSync(); return; }   // dentro un espositore: da lui all'altra cosa
+  PLS.dm = q; planDraw(true); plHintSync();
 }
 function plDistSave() { saveRoom(); plStatic = null; planDraw(); plSideRefresh(); plHintSync(); }
 function plDistSet(f, v, id) {
   const d = (PLS.dl || []).find(x => x.k === PLS.dsel); if (!d) return;
   plPush(); const S = room.plan.dist || (room.plan.dist = {});
-  if (f === 'off') (S.hide || (S.hide = {}))[d.k] = v ? 1 : 0;
+  if (f === 'off' && d.tmp) { if (!v) { (S.pairs || (S.pairs = [])).push(d.k); if (S.hide) delete S.hide[d.k]; PLS.dtmp = null; } }
+  else if (f === 'off') (S.hide || (S.hide = {}))[d.k] = v ? 1 : 0;
   else if (f === 'ref') { const R = S.ref || (S.ref = {}), r = R[d.k] || (R[d.k] = {}); if (v) r[id] = v; else delete r[id]; if (!Object.keys(r).length) delete R[d.k]; }
   plDistSave();
 }
@@ -1672,7 +1711,10 @@ function plDistSet(f, v, id) {
 function plDistDel() {
   const k = PLS.dsel; if (!k) return; const S = room.plan.dist || (room.plan.dist = {});
   plPush();
+  const d = (PLS.dl || []).find(x => x.k === k);
   if (k.startsWith('u:')) { S.add = (S.add || []).filter(d => 'u:' + d.id !== k); if (S.hide) delete S.hide[k]; PLS.dsel = null; }
+  else if (d && d.p) { S.pairs = (S.pairs || []).filter(x => x !== k); if (S.hide) delete S.hide[k]; PLS.dsel = null; }
+  else if (d && d.tmp) { plUndo.pop(); PLS.dsel = PLS.dtmp = null; plStatic = null; planDraw(); plSideRefresh(); return; }
   else (S.hide || (S.hide = {}))[k] = 1;
   plDistSave();
 }
@@ -1684,12 +1726,35 @@ function plDistAll(on) {
 // la scheda della misura scelta, dentro la pianta
 function plDistCard() {
   const P = document.getElementById('roomPlan'); if (!P) return;
-  let c = P.querySelector('#plDistCard');
-  if (PLS.tool !== 'dist' || !PLS.dsel || !(PLS.dl || []).some(x => x.k === PLS.dsel)) { if (c) c.remove(); return; }
-  if (!c) { c = document.createElement('div'); c.id = 'plDistCard'; c.className = 'pl-dcard'; P.appendChild(c); ['pointerdown', 'wheel'].forEach(t => c.addEventListener(t, e => e.stopPropagation())); }
+  let c = document.getElementById('plDistCard');
+  if (PLS.tool !== 'dist' || !PLS.dfrom && (!PLS.dsel || !(PLS.dl || []).some(x => x.k === PLS.dsel))) { if (c) c.remove(); return; }
+  if (!c) { c = document.createElement('div'); c.id = 'plDistCard'; c.className = 'pl-dcard'; ['pointerdown', 'wheel'].forEach(t => c.addEventListener(t, e => e.stopPropagation())); }
+  // sul telefono la pianta è bassa: la scheda va subito sotto (se no copre i box che sposti); sul computer sopra la pianta
+  const M = innerWidth <= 720 && P.closest('.room-main');
+  if (M) { if (c.previousElementSibling !== M) M.after(c); c.classList.add('below'); } else { if (c.parentNode !== P) P.appendChild(c); c.classList.remove('below'); }
   c.innerHTML = plDistSide();
 }
+function plDistClose() { PLS.dsel = null; PLS.dtmp = null; plStatic = null; planDraw(); plSideRefresh(); }
+/* sposta uno dei due (o l'espositore dal muro) perché la distanza diventi quella scritta: lungo la linea della misura,
+   con quelli collegati a lui e quelli sopra */
+function plDistMove() {
+  const d = (PLS.dl || []).find(x => x.k === PLS.dsel), inp = document.getElementById('plDistV'); if (!d || !inp || !d.ends.length) return;
+  const v = parseFloat(String(inp.value).replace(',', '.')); if (!(v >= 0)) { toast('Scrivi la distanza in cm'); return; }
+  const mi = d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0, it = room.items.find(i => i.id === d.ends[mi].id); if (!it) return;
+  const o = d.ends.length > 1 && room.items.find(i => i.id === d.ends[1 - mi].id);
+  if (o && it.grp && it.grp === o.grp) { toast('Sono collegati: si spostano insieme. Scollegali per cambiare la distanza', 5000); return; }
+  const delta = v - d.v, sg = mi === 0 ? -1 : 1; if (Math.abs(delta) < 0.05) return;
+  plPush(); plMoveGrab(plGrab(plGroupOf({ k: 'item', id: it.id })), d.dir[0] * delta * sg, d.dir[1] * delta * sg);
+  PLS.dmov = it.id; if (!d.p && !d.u) PLS.dtmp = d.k;   // resta scelta anche se dopo non è più tra quelle automatiche
+  settleStacks(); plCommit(); plStatic = null; planDraw(); plSideRefresh();
+  toast(`${d.ends[mi].name} spostato: ora ${plFmt(v)} cm`);
+}
 function plDistSide(help) {
+  if (!help && PLS.dfrom) {
+    const it = room.items.find(i => i.id === PLS.dfrom);
+    return `<h4>${esc(it ? ppItemName(it) : '')}: distanza da…</h4><div class="s">Tocca nella pianta l'altra cosa: un box, un espositore o un muro. Poi scrivi quanti cm vuoi e si sposta.</div>
+      <div class="btns"><button class="btn" onclick="PLS.dfrom = null; planDraw(true); plSideRefresh(); plHintSync()">Annulla</button></div>`;
+  }
   const all = PLS.dl || [], d = !help && PLS.dsel && all.find(x => x.k === PLS.dsel);
   if (!d) {
     const on = all.filter(x => !x.off).length, mine = all.filter(x => x.u).length;
@@ -1697,20 +1762,27 @@ function plDistSide(help) {
       <p>In <b style="color:#c0102a">rosso</b> le misure della pagina «Pianta con le distanze», in <b style="color:#8a8a8a">grigio tratteggiato</b> quelle che hai tolto.</p>
       <p><b>Clicca una misura</b> per toglierla o rimetterla. Se tocca il davanti di un box scegli da dove parte: dal pavimento, dalle pareti laterali o dalla parete di fondo.</p>
       <p><b>Per aggiungerne una tua</b> clicca due punti: si aggancia agli spigoli e ai bordi di box, espositori e muri e va dritta (Maiusc = storta).</p>
+      <p><b>Per mettere un box alla distanza che vuoi</b> tocca la misura (o tocca il box e poi l'altra cosa: un box, un espositore o un muro), scrivi i cm e premi Sposta.</p>
       <p style="color:var(--dark)">${on} nel PDF${mine ? ` · ${mine} tue` : ''}</p></div>
       <div class="s">Misure automatiche</div><div class="btns"><button class="btn" onclick="plDistAll(1)">Tutte</button><button class="btn" onclick="plDistAll(0)">Nessuna</button></div>
       <div class="btns"><button class="btn dark" onclick="plTool('sel')"><svg class="ic"><use href="#i-check"/></svg> Fatto</button></div>`;
   }
   const what = d.u ? 'Misura tua' : d.ends.length > 1 ? `Da ${esc(d.ends[0].name)} a ${esc(d.ends[1].name)}` : `Da ${esc(d.ends[0].name)} al muro`;
-  let h = `<h4>${plFmt(d.v)} cm</h4><div class="s">${what}</div>
-    <div class="s">Nel PDF</div><div class="btns"><button class="btn ${d.off ? '' : 'dark'}" onclick="plDistSet('off', 0)">Sì</button><button class="btn ${d.off ? 'dark' : ''}" onclick="plDistSet('off', 1)">No</button></div>`;
+  // compatta: sul telefono la scheda sta sopra la pianta e deve lasciare vedere il box che si sposta
+  const row = (lab, body) => `<div class="r"><span class="l">${lab}</span>${body}</div>`, bt = (on, js, t) => `<button class="btn ${on ? 'dark' : ''}" onclick="${js}">${t}</button>`;
+  let h = `<h4>${plFmt(d.v)} cm <span class="w">${what}</span></h4>`;
+  if (d.ends.length) {   // la distanza che vuoi: si sposta uno dei due
+    const mi = d.ends.length > 1 && d.ends[1].id === PLS.dmov ? 1 : 0;
+    h += row('La voglio di', `<input type="number" id="plDistV" value="${plR1(d.v)}" min="0" step="1" style="width:76px" onkeydown="if (event.key === 'Enter') plDistMove()"> cm
+      <button class="btn dark" onclick="plDistMove()"><svg class="ic"><use href="#i-move"/></svg> Sposta</button>`);
+    h += row('Si sposta', d.ends.length > 1 ? d.ends.map((e, i) => bt(i === mi, `PLS.dmov = '${e.id}'; plSideRefresh()`, esc(e.name))).join('') : `<span>${esc(d.ends[0].name)} (il muro resta)</span>`);
+  }
+  h += row('Nel PDF', bt(!d.off, "plDistSet('off', 0)", 'Sì') + bt(d.off, "plDistSet('off', 1)", 'No'));
   d.ends.forEach(e => {
     if (!e.refs.length) return;
-    h += `<div class="s">${esc(e.name)}: la misura parte da</div><div class="btns">${PP_REF.filter(([k]) => e.refs.includes(k)).map(([k, l]) =>
-      `<button class="btn ${e.cur === k ? 'dark' : ''}" onclick="plDistSet('ref', '${k}', '${e.id}')">${l}</button>`).join('')}</div>`;
+    h += row(`${esc(e.name)} parte da`, PP_REF.filter(([k]) => e.refs.includes(k)).map(([k, l]) => bt(e.cur === k, `plDistSet('ref', '${k}', '${e.id}')`, l)).join(''));
   });
-  if (d.u) h += `<div class="btns"><button class="btn" onclick="plDistDel()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button></div>`;
-  return h + `<div class="btns"><button class="btn" onclick="PLS.dsel = null; planDraw(true); plSideRefresh()">Chiudi</button></div>`;
+  return h + `<div class="r" style="margin-top:6px">${d.u || d.p ? `<button class="btn" onclick="plDistDel()"><svg class="ic"><use href="#i-trash"/></svg> Elimina</button>` : ''}<button class="btn" onclick="plDistClose()">Chiudi</button></div>`;
 }
 function plWallDoor(kind) { const w = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id); if (w) plAddDoor(null, kind, w); }
 
@@ -1937,7 +2009,8 @@ window.addEventListener('keydown', e => {
   if (ctrl && k === 'y') { plRedoGo(); stop(); return; }
   if (e.key === 'Escape') {
     if (PLS.chain) plEndChain(); else if (PLS.led) { PLS.led = null; planDraw(true); } else if (PLS.meas) { PLS.meas = null; planDraw(true); plHintSync(); }
-    else if (PLS.dm) { PLS.dm = null; planDraw(true); plHintSync(); } else if (PLS.dsel) { PLS.dsel = null; planDraw(true); plSideRefresh(); }
+    else if (PLS.dm) { PLS.dm = null; planDraw(true); plHintSync(); } else if (PLS.dfrom) { PLS.dfrom = null; planDraw(true); plSideRefresh(); plHintSync(); }
+    else if (PLS.dsel) { plDistClose(); }
     else if (PLS.tool !== 'sel') plTool('sel'); else if (PLS.sel) { PLS.sel = null; plStatic = null; planDraw(); plSideRefresh(); }
     else return;
     stop(); return;

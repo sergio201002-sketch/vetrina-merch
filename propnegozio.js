@@ -233,6 +233,7 @@ function plPropNew(copy) {
     const D = cl(now.dist);
     if (D.hide) D.hide = Object.fromEntries(Object.entries(D.hide).map(([k, v]) => [re(k), v]));
     if (D.ref) D.ref = Object.fromEntries(Object.entries(D.ref).map(([k, r]) => [re(k), Object.fromEntries(Object.entries(r).map(([id, v]) => [ids.get(id) || id, v]))]));
+    if (D.pairs) D.pairs = D.pairs.map(re);
     d.dist = D;
   }
   if (copy) saveComps();
@@ -783,28 +784,56 @@ function ppWallAt(px, pz, dx, dz) {
   });
   return best;
 }
-/* tutte le distanze: { k chiave, a, b punti, v cm, off tolta, u tua, ends: [{ id, name, refs (scelte possibili), ref }] } */
+/* tutte le distanze: { k chiave, X sull'asse x, dir verso (da ends[0] a ends[1] o al muro), a, b punti, v cm,
+   off tolta, u tua (due punti), p scelta da te tra due cose, ends: [{ id, name, refs (scelte possibili), ref, cur }] } */
+// gli espositori a terra col loro ingombro (e i box con le facce del davanti) e le scelte della proposta
+function ppDistCtx() {
+  const S = room.plan.dist || {}, B = room.items.filter(it => !isUpper(it)).map(it => { const q = extOf(it); return { it, id: it.id, x0: it.x - q.hx, x1: it.x + q.hx, z0: it.z - q.hz, z1: it.z + q.hz, bf: ppBoxFaces(it) }; });
+  return { S, B, by: new Map(B.map(o => [o.id, o])), REF: S.ref || {}, hide: S.hide || {} };
+}
+const ppOuter = (o, dx, dz) => dx > 0 ? o.x1 : dx < 0 ? o.x0 : dz > 0 ? o.z1 : o.z0;
+// l'estremità sull'espositore o: la faccia verso (dx, dz); sul davanti di un box quella scelta
+function ppDistEnd(o, dx, dz, rf) {
+  const fr = o.bf && o.bf.dx === dx && o.bf.dz === dz ? o.bf : null, refs = fr ? PP_REF.filter(([k]) => fr.f[k] != null).map(([k]) => k) : [];
+  const ref = rf && refs.includes(rf[o.id]) ? rf[o.id] : null, out = ppOuter(o, dx, dz);
+  return { id: o.id, name: ppItemName(o.it), refs, ref, cur: ref || refs.find(k => Math.abs(fr.f[k] - out) < 0.6) || null, c: ref ? fr.f[ref] : out };
+}
+/* la distanza di una chiave: tra due espositori «idA|idBx» (id in ordine, x o z l'asse) o dall'espositore al muro «id|w10»
+   (verso +x; w-10 -x, w01 +z, w0-1 -z). m: dove passa la linea di traverso (se no a metà del tratto che hanno in comune) */
+function ppDistOf(C, k, m) {
+  const [ia, r] = k.split('|'), A = C.by.get(ia); if (r == null || !A) return null;
+  const rf = C.REF[k];
+  if (r[0] === 'w' && !C.by.has(r.slice(0, -1))) {
+    const q = r.slice(1).match(/^(-?\d)(-?\d)$/); if (!q) return null;
+    const dx = +q[1], dz = +q[2], X = dx !== 0, e1 = ppDistEnd(A, dx, dz, rf), c = m != null ? m : X ? (A.z0 + A.z1) / 2 : (A.x0 + A.x1) / 2;
+    const wd = X ? ppWallAt(e1.c, c, dx, 0) : ppWallAt(c, e1.c, 0, dz); if (!(wd < 3000)) return null;
+    const c2 = e1.c + (X ? dx : dz) * wd;
+    return { k, X, dir: [dx, dz], a: X ? { x: e1.c, z: c } : { x: c, z: e1.c }, b: X ? { x: c2, z: c } : { x: c, z: c2 }, v: wd, ends: [e1] };
+  }
+  const Bo = C.by.get(r.slice(0, -1)), X = r.slice(-1) === 'x'; if (!Bo) return null;
+  const s = Math.sign(X ? Bo.x0 + Bo.x1 - A.x0 - A.x1 : Bo.z0 + Bo.z1 - A.z0 - A.z1) || 1, dx = X ? s : 0, dz = X ? 0 : s;
+  const e1 = ppDistEnd(A, dx, dz, rf), e2 = ppDistEnd(Bo, -dx, -dz, rf);
+  const lo = Math.max(X ? A.z0 : A.x0, X ? Bo.z0 : Bo.x0), hi = Math.min(X ? A.z1 : A.x1, X ? Bo.z1 : Bo.x1);
+  const mm = m != null ? m : (lo + hi) / 2;   // non sono uno di fronte all'altro: a metà dello spazio tra i due
+  // linee di richiamo (tratteggiate) dove la misura non tocca l'espositore
+  const ext = [];
+  [[A, e1], [Bo, e2]].forEach(([o, e]) => { const l = X ? o.z0 : o.x0, h = X ? o.z1 : o.x1, c = Math.max(l, Math.min(h, mm));
+    if (Math.abs(c - mm) > 0.5) ext.push(X ? [{ x: e.c, z: c }, { x: e.c, z: mm }] : [{ x: c, z: e.c }, { x: mm, z: e.c }]); });
+  return { k, X, dir: [dx, dz], a: X ? { x: e1.c, z: mm } : { x: mm, z: e1.c }, b: X ? { x: e2.c, z: mm } : { x: mm, z: e2.c }, v: (e2.c - e1.c) * s, ends: [e1, e2], ext };
+}
+// la chiave tra due espositori: l'asse dove sono più staccati (uno accanto all'altro → x, uno davanti all'altro → z)
+function ppDistKey(ia, ib) {
+  const C = ppDistCtx(), A = C.by.get(ia), B = C.by.get(ib); if (!A || !B) return null;
+  const gx = Math.max(B.x0 - A.x1, A.x0 - B.x1), gz = Math.max(B.z0 - A.z1, A.z0 - B.z1);
+  const X = gx > -1 || gz > -1 ? gx >= gz : Math.abs(B.x0 + B.x1 - A.x0 - A.x1) >= Math.abs(B.z0 + B.z1 - A.z0 - A.z1);
+  return [ia, ib].sort().join('|') + (X ? 'x' : 'z');
+}
 function ppDistList() {
-  const S = room.plan.dist || {}, hide = S.hide || {}, REF = S.ref || {}, MIN = 3, seen = new Set(), span = new Set(), out = [];
+  const C = ppDistCtx(), { S, B, hide } = C, MIN = 3, seen = new Set(), span = new Set(), keys = [], out = [];
   const isOff = k => k in hide ? !!hide[k] : S.auto === false;
-  const B = room.items.filter(it => !isUpper(it)).map(it => { const q = extOf(it); return { it, id: it.id, x0: it.x - q.hx, x1: it.x + q.hx, z0: it.z - q.hz, z1: it.z + q.hz, bf: ppBoxFaces(it) }; });
-  const outer = (o, dx, dz) => dx > 0 ? o.x1 : dx < 0 ? o.x0 : dz > 0 ? o.z1 : o.z0;
-  // l'estremità sull'espositore o: la faccia verso (dx, dz); sul davanti di un box quella scelta
-  const end = (o, dx, dz, rf) => {
-    const fr = o.bf && o.bf.dx === dx && o.bf.dz === dz ? o.bf : null, refs = fr ? PP_REF.filter(([k]) => fr.f[k] != null).map(([k]) => k) : [];
-    const ref = rf && refs.includes(rf[o.id]) ? rf[o.id] : null, out = outer(o, dx, dz);
-    return { id: o.id, name: ppItemName(o.it), refs, ref, cur: ref || refs.find(k => Math.abs(fr.f[k] - out) < 0.6) || null, c: ref ? fr.f[ref] : out };
-  };
-  // la stessa misura (stesso tratto sullo stesso asse) una volta sola: espositori in fila contro un muro ne hanno una
-  const put = (k, X, m, e1, c2, e2) => {
-    const off = isOff(k), lo = Math.min(e1.c, c2), hi = Math.max(e1.c, c2), sk = (X ? 'x' : 'z') + Math.round(lo / 4) + ',' + Math.round(hi / 4);
-    if (!off) { if (span.has(sk)) return; span.add(sk); }
-    const a = X ? { x: e1.c, z: m } : { x: m, z: e1.c }, b = X ? { x: c2, z: m } : { x: m, z: c2 };
-    out.push({ k, a, b, v: Math.abs(c2 - e1.c), off, ends: [e1].concat(e2 ? [e2] : []) });
-  };
   B.forEach(a => {
     [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz]) => {
-      const X = dx !== 0, face = outer(a, dx, dz), lo = X ? a.z0 : a.x0, hi = X ? a.z1 : a.x1;
+      const X = dx !== 0, face = ppOuter(a, dx, dz), lo = X ? a.z0 : a.x0, hi = X ? a.z1 : a.x1;
       let near = null, gap = Infinity;
       B.forEach(b => {
         if (b === a) return;
@@ -815,20 +844,28 @@ function ppDistList() {
       const c = (lo + hi) / 2, wd = X ? ppWallAt(face, c, dx, 0) : ppWallAt(c, face, 0, dz);
       if (near && gap <= wd) {
         const k = [a.id, near.b.id].sort().join('|') + (X ? 'x' : 'z'); if (gap < MIN || seen.has(k)) return; seen.add(k);
-        const e1 = end(a, dx, dz, REF[k]), e2 = end(near.b, -dx, -dz, REF[k]);
-        put(k, X, near.m, e1, e2.c, e2);
-      } else if (wd >= MIN && wd < 3000) {
-        const k = `${a.id}|w${dx}${dz}`, e1 = end(a, dx, dz, REF[k]);
-        put(k, X, c, e1, (X ? dx : dz) * ((X ? ppWallAt(e1.c, c, dx, 0) : ppWallAt(c, e1.c, 0, dz))) + e1.c, null);
-      }
+        keys.push([k, near.m]);
+      } else if (wd >= MIN && wd < 3000) keys.push([`${a.id}|w${dx}${dz}`, c]);
     });
   });
+  // la stessa misura (stesso tratto sullo stesso asse) una volta sola: espositori in fila contro un muro ne hanno una
+  keys.forEach(([k, m]) => {
+    const d = ppDistOf(C, k, m); if (!d) return; d.off = isOff(k);
+    const c1 = d.X ? d.a.x : d.a.z, c2 = d.X ? d.b.x : d.b.z, sk = (d.X ? 'x' : 'z') + Math.round(Math.min(c1, c2) / 4) + ',' + Math.round(Math.max(c1, c2) / 4);
+    if (!d.off) { if (span.has(sk)) return; span.add(sk); }
+    out.push(d);
+  });
+  // quelle scelte da te tra due cose (anche se non sono vicine)
+  (S.pairs || []).forEach(k => { if (out.some(d => d.k === k)) return; const d = ppDistOf(C, k); if (!d) return; d.p = true; d.off = !!hide[k]; out.push(d); });
   (S.add || []).forEach(d => { const k = 'u:' + d.id; out.push({ k, u: true, a: { x: d.x1, z: d.z1 }, b: { x: d.x2, z: d.z2 }, v: Math.hypot(d.x2 - d.x1, d.z2 - d.z1), off: !!hide[k], ends: [] }); });
   return out;
 }
 function ppDistMarks() {
   const mk = ppPlanMarks(), add = (x, z) => mk.pts.push([x, 0, z]) - 1;
-  ppDistList().forEach(d => { if (!d.off && d.v >= 0.5) mk.dims.push({ a: add(d.a.x, d.a.z), b: add(d.b.x, d.b.z), out: add(d.a.x, d.a.z), v: Math.round(d.v * 10) / 10, gap: 1 }); });
+  mk.ext = [];
+  ppDistList().forEach(d => { if (d.off || d.v < 0.5) return;
+    mk.dims.push({ a: add(d.a.x, d.a.z), b: add(d.b.x, d.b.z), out: add(d.a.x, d.a.z), v: Math.round(d.v * 10) / 10, gap: 1 });
+    (d.ext || []).forEach(([p, q]) => mk.ext.push([add(p.x, p.z), add(q.x, q.z)])); });
   return mk;
 }
 /* box della proposta sintetica: due per pagina, il render con i numeri e sotto il nome e i prodotti */
@@ -1011,6 +1048,7 @@ function ppPagePlan(D, s, title, ceil) {
   const g = ppImg(D, s, ...PP_PLAN), mk = s.marks || {}, P = i => [g.dx + s.pts[i][0] * g.dw, g.dy + s.pts[i][1] * g.dh];
   const dir = (a, o) => { const L = Math.hypot(o[0] - a[0], o[1] - a[1]) || 1; return [(o[0] - a[0]) / L, (o[1] - a[1]) / L]; };
   const placed = [];   // scritte delle distanze già messe: una non va sopra l'altra
+  if ((mk.ext || []).length) { D.red(0.15); pdf.setLineDashPattern([1, 0.7], 0); mk.ext.forEach(([a, b]) => { const p = P(a), q = P(b); pdf.line(p[0], p[1], q[0], q[1]); }); pdf.setLineDashPattern([], 0); }
   (mk.dims || []).forEach(d => { const a = P(d.a); if (d.gap) ppGap(D, a, P(d.b), D.cm(d.v), placed); else ppDim(D, a, P(d.b), dir(a, P(d.out)), 7, D.cm(d.v)); });
   (mk.open || []).forEach(d => { const a = P(d.a); ppDim(D, a, P(d.b), dir(a, P(d.out)), 6, 'APERTO ' + D.cm(d.v)); });
   (mk.notes || []).forEach(n => ppNote(D, ...P(n.i), n.s));
