@@ -93,6 +93,7 @@ const RoomGL = {
       if (this.scene) this.scene.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) [].concat(o.material).forEach(m => m.dispose()); });
       Object.values(this.texCache).forEach(t => t.dispose());
       Object.values(this.ambEnvs || {}).forEach(t => t && t.dispose && t.dispose());
+      if (this.ceilUff) { this.ceilUff.map.dispose(); this.ceilUff.glow.dispose(); this.ceilUff = null; }
       if (this.rt) this.rt.dispose();
       if (this.rdr) { this.rdr.dispose(); this.rdr.forceContextLoss(); }
     } catch (e) { console.warn(e); }
@@ -142,7 +143,7 @@ const RoomGL = {
     if (real) this.ambMats(A);
     // pavimento lucido: quanto riflette, quanto di fronte (di sbieco di più), sfocatura di base; poi come un pavimento vero:
     // nitido dove l'espositore tocca terra, più sfocato (cm di sfocatura per cm di altezza) e più debole salendo (cm)
-    const RF = real && { res: [1, 0.2, 0.3, 0.04, 260], gre: [1, 0.15, 0.6, 0.055, 200], rov: [0.7, 0.07, 1.5, 0.09, 110], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f];
+    const RF = real && { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.7, 0.07, 1.5, 0.09, 110], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f];
     this.reflOn = !!RF && (!RGL_PHONE || hd); this.flat = []; this.floors = []; this.aoSig = null;
     if (real) {
       this.rglU();
@@ -205,7 +206,7 @@ const RoomGL = {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
           const pm = powderMaps(T); metal = true;
-          mat.color = new T.Color(real ? 0x1b1b1e : 0x232327).convertSRGBToLinear(); mat.roughness = real ? 0.5 : 0.88; mat.metalness = 0; mat.envMapIntensity = real ? 0.9 : 0.12;
+          mat.color = new T.Color(real ? 0x38383c : 0x232327).convertSRGBToLinear(); mat.roughness = real ? 0.6 : 0.88; mat.metalness = 0; mat.envMapIntensity = real ? 1.2 : 0.12;   // realistica: nero verniciato a polvere, grigio scurissimo come nelle foto vere
           mat.normalMap = pm.normal; mat.normalScale = new T.Vector2(real ? 0.16 : 0.45, real ? 0.16 : 0.45); mat.roughnessMap = pm.rough;   // realistica: la grana fine, appena visibile nei riflessi
         }
         if (ccol.a < 1) { mat.transparent = true; mat.opacity = ccol.a; }
@@ -241,9 +242,20 @@ const RoomGL = {
     this.lights = null;
     if (real) {   // il soffitto: da dentro (camminata, tour) e nel riflesso del pavimento; dall'alto il negozio resta aperto
       const H = room.h || 300, Wt = this.AM.wall, cg = new T.PlaneGeometry(room.w, room.d), uv = cg.attributes.uv, wc = new T.Color((AMB_WALLS[A.w] || AMB_WALLS.bia)[1]);
-      for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * room.w / Wt.rep, uv.getY(i) * room.d / Wt.rep);
-      const cm = new T.MeshStandardMaterial({ map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.5, 0.5), roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.27,
-        emissive: wc.clone().convertSRGBToLinear().multiplyScalar(A.l === 'cal' ? 0.03 : 0.1) });
+      let cm;
+      if (A.l === 'uff') {   // luce Ufficio: controsoffitto a quadrotti con i pannelli LED accesi
+        const ck = room.w + 'x' + room.d;   // uno solo, rifatto se cambia la misura del negozio
+        if (!this.ceilUff || this.ceilUff.k !== ck) {
+          if (this.ceilUff) { this.ceilUff.map.dispose(); this.ceilUff.glow.dispose(); }
+          this.ceilUff = Object.assign(ambCeilUff(room.w, room.d, null, Math.min(8, this.rdr.capabilities.getMaxAnisotropy()), RGL_PHONE ? 1024 : 1600), { k: ck });
+        }
+        const cu = this.ceilUff;
+        cm = new T.MeshStandardMaterial({ map: cu.map, roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.2, emissive: new T.Color(0xffffff), emissiveMap: cu.glow, emissiveIntensity: 3.2 });
+      } else {
+        for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * room.w / Wt.rep, uv.getY(i) * room.d / Wt.rep);
+        cm = new T.MeshStandardMaterial({ map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.5, 0.5), roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.27,
+          emissive: wc.clone().convertSRGBToLinear().multiplyScalar(A.l === 'cal' ? 0.03 : 0.22) });
+      }
       const ce = this.ceil = new T.Mesh(cg, cm); ce.matrixAutoUpdate = false; ce.visible = false; ce.receiveShadow = false;
       ce.matrix.fromArray(new DOMMatrix().translate(room.w / 2, -H, room.d / 2).rotate(90, 0, 0).toFloat32Array());
       this.view.add(ce);
@@ -381,7 +393,7 @@ const RoomGL = {
     });
     const cv = mk(), x = cv.getContext('2d'), OFF = cw + 500;
     x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch);
-    for (const [sg, a] of [[34, 0.5], [8, 0.5]]) { x.shadowColor = `rgba(0,0,0,${a})`; x.shadowBlur = 2 * sg * k; x.shadowOffsetX = OFF; x.shadowOffsetY = 0; x.drawImage(mask, -OFF, 0); }
+    for (const [sg, a] of [[34, 0.45], [9, 0.5], [3, 0.4]]) { x.shadowColor = `rgba(0,0,0,${a})`; x.shadowBlur = 2 * sg * k; x.shadowOffsetX = OFF; x.shadowOffsetY = 0; x.drawImage(mask, -OFF, 0); }
     const data = new Uint8Array(x.getImageData(0, 0, cw, ch).data.buffer);
     mask.width = mask.height = cv.width = cv.height = 0;
     const t = new T.DataTexture(data, cw, ch, T.RGBAFormat); t.magFilter = t.minFilter = T.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;   // riga 0 = z0: v = (z - z0) / D

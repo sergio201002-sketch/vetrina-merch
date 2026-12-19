@@ -80,14 +80,24 @@ function ctFloorCanvas(k) {
     for (let k = 0; k < 30; k++) { x.beginPath(); x.arc(Math.random() * W, Math.random() * H, 40 + Math.random() * 90, Math.random() * 6, Math.random() * 6 + 1); x.stroke(); }
     ctNoise(x, W, H, 14);
   });
-  if (k === 'gre') return ctCanvas(512, 512, (x, W, H) => {   // gres chiaro 60×60, fughe sottili
+  if (k === 'gre') return ctCanvas(1024, 1024, (x, W, H) => {   // gres effetto pietra chiaro 60×60: velature larghe e venature leggere, fughe sottili
     const t = W / 2;
     for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
-      const v = (Math.random() - 0.5) * 8; x.fillStyle = `rgb(${Math.round(214 + v)},${Math.round(210 + v)},${Math.round(203 + v)})`; x.fillRect(i * t, j * t, t, t);
-      x.save(); x.beginPath(); x.rect(i * t, j * t, t, t); x.clip(); ctClouds(x, W, H, 14, 20, 80, ['#cbc7bf', '#e2dfd9'], 0.25); x.restore();
+      const v = (Math.random() - 0.5) * 7, X = i * t, Y = j * t;
+      x.save(); x.beginPath(); x.rect(X, Y, t, t); x.clip();
+      x.fillStyle = `rgb(${Math.round(201 + v)},${Math.round(199 + v)},${Math.round(195 + v)})`; x.fillRect(X, Y, t, t);
+      x.translate(X, Y); ctClouds(x, t, t, 10, 120, 320, ['#bdbab4', '#d6d4cf'], 0.09);
+      for (let g = 0; g < 7; g++) {   // venature: linee lunghe e morbide, quasi invisibili
+        let px = Math.random() * t, py = Math.random() * t; const ang = Math.random() * 6.28, len = 150 + Math.random() * 400;
+        x.strokeStyle = Math.random() < 0.6 ? 'rgba(150,146,140,.10)' : 'rgba(238,236,232,.16)'; x.lineWidth = 1 + Math.random() * 3; x.beginPath(); x.moveTo(px, py);
+        for (let s = 0; s < len; s += 12) { const a = ang + Math.sin(s / 60 + g) * 0.5; px += Math.cos(a) * 12; py += Math.sin(a) * 12; x.lineTo(px, py); }
+        x.stroke();
+      }
+      x.restore();
     }
-    ctNoise(x, W, H, 7);
-    x.fillStyle = '#a9a59d'; for (let i = 0; i < 2; i++) { x.fillRect(i * t, 0, 1.6, H); x.fillRect(0, i * t, W, 1.6); }
+    ctDots(x, W, H, 9000, 0.3, 1, ['rgba(0,0,0,.05)', 'rgba(255,255,255,.07)']);
+    ctNoise(x, W, H, 5);
+    x.fillStyle = '#b3b0a9'; for (let i = 0; i < 2; i++) { x.fillRect(i * t, 0, 2.2, H); x.fillRect(0, i * t, W, 2.2); }
   });
   return ctCanvas(512, 512, (x, W, H) => {
     x.fillStyle = '#d3d0ca'; x.fillRect(0, 0, W, H);
@@ -128,6 +138,35 @@ function ambPair(cv, strength, store, aniso) { const n = ambTex(ctNormalCanvas(c
 function ambFloor(k, store, aniso) {
   const p = ambPair(ctFloorCanvas(k), k === 'rov' ? 2.5 : k === 'cem' ? 2.2 : k === 'gre' ? 1.6 : 1.2, store, aniso);
   return Object.assign(p, { rep: AMB_FLOOR_REP[k] || 300, ns: k === 'rov' ? 0.7 : 0.4, r: k === 'res' ? 0.22 : k === 'rov' ? 0.5 : k === 'gre' ? 0.32 : 0.6, env: k === 'res' || k === 'gre' ? 0.55 : 0.35 });
+}
+/* controsoffitto a quadrotti 60×60 con i pannelli LED (luce Ufficio), come nei negozi: un disegno solo per tutto il soffitto.
+   map = colore; glow = quanto si accende (pannelli pieni, quadrotti appena: prendono la luce che sale dal pavimento) */
+function ambCeilUff(W, D, store, aniso, max = 2048) {
+  const k = Math.min(1.6, max / Math.max(W, D)), cw = Math.max(2, Math.round(W * k)), ch = Math.max(2, Math.round(D * k));
+  const ox = ((W / 2) % 60 + 60) % 60, oz = ((D / 2) % 60 + 60) % 60;   // quadrotti centrati nel negozio
+  const nx = Math.max(1, Math.round(W / 240)), nz = Math.max(1, Math.round(D / 240)), cells = [];
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {   // un pannello ogni 4 quadrotti circa, sulla griglia
+    const cx = W * (i + 0.5) / nx, cz = D * (j + 0.5) / nz;
+    cells.push([ox + Math.floor((cx - ox) / 60) * 60, oz + Math.floor((cz - oz) / 60) * 60]);
+  }
+  const grid = (x, line, w) => {
+    x.fillStyle = line;
+    for (let gx = ox; gx <= W; gx += 60) x.fillRect((gx - w / 2) * k, 0, w * k, ch);
+    for (let gz = oz; gz <= D; gz += 60) x.fillRect(0, (gz - w / 2) * k, cw, w * k);
+  };
+  const map = ctCanvas(cw, ch, (x) => {
+    x.fillStyle = '#eeedea'; x.fillRect(0, 0, cw, ch);
+    ctDots(x, cw, ch, Math.round(cw * ch / 30), 0.3, 1, ['rgba(0,0,0,.06)', 'rgba(255,255,255,.08)']);   // la fibra dei quadrotti
+    ctNoise(x, cw, ch, 6);
+    grid(x, '#cfcdc8', 2.4);
+    cells.forEach(([a, b]) => { x.fillStyle = '#dcdcda'; x.fillRect(a * k, b * k, 60 * k, 60 * k); x.fillStyle = '#ffffff'; x.fillRect((a + 1.8) * k, (b + 1.8) * k, 56.4 * k, 56.4 * k); });
+  });
+  const glow = ctCanvas(cw, ch, (x) => {
+    x.fillStyle = 'rgb(40,40,40)'; x.fillRect(0, 0, cw, ch);
+    grid(x, 'rgb(26,26,26)', 2.4);
+    cells.forEach(([a, b]) => { x.fillStyle = '#ffffff'; x.fillRect((a + 1.8) * k, (b + 1.8) * k, 56.4 * k, 56.4 * k); });
+  });
+  return { map: ambTex(map, false, false, store, aniso), glow: ambTex(glow, false, true, store, aniso) };
 }
 function ambWall(k, store, aniso) { return Object.assign(ambPair(ctPlasterCanvas((AMB_WALLS[k] || AMB_WALLS.bia)[1], false), 2.2, store, aniso), { rep: 150, env: 0.27 }); }
 
