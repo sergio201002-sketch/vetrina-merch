@@ -260,11 +260,16 @@ function ambLights(T3, key, b) {
 /* riflessi, come nelle foto di prodotto: una stanza scura con pochi pannelli di luce netti (finestre, pannelli a soffitto,
    faretti). Sui lucidi e sui lappati si vede il riflesso preciso delle luci e il colore della piastrella resta il suo
    (una stanza chiara nei riflessi stende un velo bianco su tutto, soprattutto sui colori scuri) */
-function ambEnv(T3, rdr, key, wk, fk) {
-  const env = new T3.Scene(), dk = key === 'cal', wc = new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).multiplyScalar(dk ? 0.04 : 0.1);
+/* lit = la stanza com'è davvero (pareti e soffitto chiari, pavimento a metà): per il metallo nero, che vive dei riflessi
+   della sala (le facce in alto e di lato si schiariscono, gli spigoli prendono luce: si vede il volume) */
+function ambEnv(T3, rdr, key, wk, fk, lit) {
+  const env = new T3.Scene(), dk = key === 'cal', wc = new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).convertSRGBToLinear().multiplyScalar(lit ? (dk ? 0.1 : 0.62) : dk ? 0.04 : 0.1);
+  if (!lit) wc.copy(new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).multiplyScalar(dk ? 0.04 : 0.1));
   env.add(new T3.Mesh(new T3.BoxGeometry(20, 8, 20), new T3.MeshBasicMaterial({ color: wc, side: T3.BackSide })));
-  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76').multiplyScalar(dk ? 0.05 : 0.12);
+  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76');
+  if (lit) fc.convertSRGBToLinear().multiplyScalar(dk ? 0.12 : 0.75); else fc.multiplyScalar(dk ? 0.05 : 0.12);
   const fl = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: fc })); fl.rotation.x = -Math.PI / 2; fl.position.y = -3.9; env.add(fl);
+  if (lit) { const ce = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: new T3.Color(1, 1, 1).multiplyScalar(dk ? 0.08 : 0.8) })); ce.rotation.x = Math.PI / 2; ce.position.y = 3.98; env.add(ce); }
   const lamp = c => new T3.MeshBasicMaterial({ color: c, side: T3.DoubleSide });
   const put = (m, x, y, z, ry, rx) => { m.position.set(x, y, z); if (ry) m.rotation.y = ry; if (rx) m.rotation.x = rx; env.add(m); return m; };
   // (niente finestre qui: nei riflessi verrebbero sfocate, un alone; il riflesso netto delle finestre lo fanno i pannelli di luce)

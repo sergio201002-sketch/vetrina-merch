@@ -205,8 +205,8 @@ const RoomGL = {
       } else {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
-          const pm = powderMaps(T); metal = true;
-          mat.color = new T.Color(real ? 0x38383c : 0x232327).convertSRGBToLinear(); mat.roughness = real ? 0.6 : 0.88; mat.metalness = 0; mat.envMapIntensity = real ? 1.2 : 0.12;   // realistica: nero verniciato a polvere, grigio scurissimo come nelle foto vere
+          const pm = powderMaps(T); metal = true; mat.userData.metal = true;
+          mat.color = new T.Color(real ? 0x2e2e31 : 0x232327).convertSRGBToLinear(); mat.roughness = real ? 0.5 : 0.88; mat.metalness = 0; mat.envMapIntensity = real ? 1 : 0.12;   // realistica: nero verniciato a polvere; i riflessi della sala chiara (envMap a parte, realLights) gli danno il volume
           mat.normalMap = pm.normal; mat.normalScale = new T.Vector2(real ? 0.16 : 0.45, real ? 0.16 : 0.45); mat.roughnessMap = pm.rough;   // realistica: la grana fine, appena visibile nei riflessi
         }
         if (ccol.a < 1) { mat.transparent = true; mat.opacity = ccol.a; }
@@ -226,7 +226,7 @@ const RoomGL = {
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
       if (real) {
-        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && !glassEl && w * h > 1500;   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
+        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && !glassEl && w * h > (metal ? 150 : 1500);   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
         if (lampEl) this.glow(mesh, w, h, ccol);
         if (!fin && !floor && !plaster && !metal && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
         if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : rglShO;
@@ -500,6 +500,9 @@ const RoomGL = {
     const ek = A.l + '|' + A.w + '|' + A.f; this.ambEnvs = this.ambEnvs || {};
     if (!this.ambEnvs[ek]) this.ambEnvs[ek] = ambEnv(T, this.rdr, A.l, A.w, A.f);
     this.scene.environment = this.ambEnvs[ek];
+    const mk = 'm|' + ek;   // il metallo nero: la sala chiara nei riflessi
+    if (!this.ambEnvs[mk]) this.ambEnvs[mk] = ambEnv(T, this.rdr, A.l, A.w, A.f, true);
+    this.meshes.forEach(m => { const t = m.material; if (t && t.userData && t.userData.metal) t.envMap = this.ambEnvs[mk]; });
   },
   /* le luci stanno nel negozio (y in su, cm): sullo schermo dove lo mette la vista di adesso, grandi in proporzione */
   placeLights() {
@@ -689,10 +692,10 @@ function rglPatch(s, k) {
     .replace('#include <common>', '#include <common>\nuniform vec2 uSz; varying vec2 vE; varying vec3 vEX; varying vec3 vEY;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
-  float R = min(0.6, 0.3 * min(uSz.x, uSz.y));
+  float R = min(0.45, 0.3 * min(uSz.x, uSz.y));
   float dl = vE.x * uSz.x, dr = (1.0 - vE.x) * uSz.x, dt = (1.0 - vE.y) * uSz.y, db = vE.y * uSz.y;
   vec3 b = vEX * ((1.0 - smoothstep(0.0, R, dr)) - (1.0 - smoothstep(0.0, R, dl))) + vEY * ((1.0 - smoothstep(0.0, R, db)) - (1.0 - smoothstep(0.0, R, dt)));
-  normal = normalize(normal + b * 1.4);
+  normal = normalize(normal + b * 0.85);
 }`);
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', `#include <common>
