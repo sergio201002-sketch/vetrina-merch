@@ -168,6 +168,7 @@ const RoomGL = {
       // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono); nella pianta realistica
       // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
       const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp'), glassEl = real && cs.backgroundColor === RGL_GLASS;
+      const logoEl = el.classList.contains('plogo');   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
       const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
         : glassEl ? new T.MeshBasicMaterial({ map: this.sky(A.l), side: T.DoubleSide, toneMapped: false })
         : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
@@ -197,11 +198,13 @@ const RoomGL = {
         this.tex(url, rx, ry, photo.cover, w, h).then(t => {
           if (!t) return;
           mat.map = t;
+          if (logoEl) { mesh.customDepthMaterial = new T.MeshDepthMaterial({ depthPacking: T.RGBADepthPacking, map: t, alphaTest: 0.4 }); mesh.customDistanceMaterial = new T.MeshDistanceMaterial({ map: t, alphaTest: 0.4 }); }   // l'ombra delle lettere, non del riquadro
           if (fin && fin.n >= 1.5) { const nm = this.nrmOf(t); if (nm) { mat.normalMap = nm; mat.normalScale = new T.Vector2(fin.n, fin.n); } }   // strutturato: il rilievo dalla foto
           mat.needsUpdate = true; this.poke();
         });
         if (isRetro && ccol) { const c2 = ccol.c.clone(); c2.lerp(new T.Color(1, 1, 1), 0.45); mat.color = c2; }
         if (!face) { mat.roughness = 0.45; mat.envMapIntensity = 0.22; }
+        if (logoEl) mat.alphaTest = 0.4;
       } else {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
@@ -226,7 +229,7 @@ const RoomGL = {
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
       if (real) {
-        mesh.receiveShadow = true; mesh.castShadow = shadows && !face && !floor && !glassEl && w * h > (metal ? 150 : 1500);   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
+        mesh.receiveShadow = true; mesh.castShadow = shadows && (logoEl || (!face && !floor && !glassEl && w * h > (metal ? 150 : 1500)));   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
         if (lampEl) this.glow(mesh, w, h, ccol);
         if (!fin && !floor && !plaster && !metal && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
         if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : rglShO;

@@ -538,7 +538,8 @@ function ppSplitDo(S, ref, nudge = {}) {
   delete b.showroom; delete b.order; delete b.props; delete b.propCur; b.splitOf = room.id; b.items.forEach(it => { it.id = uid(); });
   scenes[b.id] = b;
   const kept = new Map(R.walls.map(w => [w.id, w]));
-  const doors = P.doors.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
+  const onW = l => l.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
+  const doors = onW(P.doors), pics = onW(P.pics || []);   // porte, finestre e quadri dei muri che restano
   const mv = ([dx, dz]) => o => { ['x', 'x1', 'x2', 'tx'].forEach(k => { if (o[k] != null) o[k] += dx; }); ['z', 'z1', 'z2', 'tz'].forEach(k => { if (o[k] != null) o[k] += dz; }); };
   const props = S.parts.map((p, k) => {
     const f = mv(sh[k]), d = { items: cl(p.items), texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) };
@@ -547,7 +548,7 @@ function ppSplitDo(S, ref, nudge = {}) {
     return { id: uid(), name: 'Proposta ' + (k + 1), d };
   });
   P.walls = R.walls.map(w => { const x = Object.assign({}, w); delete x._ta; return x; });
-  P.doors = doors; P.cols = cl(R.cols); P.stairs = cl(R.stairs);
+  P.doors = doors; P.pics = pics; P.cols = cl(R.cols); P.stairs = cl(R.stairs);
   room.props = props; room.propCur = props[ref].id; ppPropPut(props[ref].d); delete props[ref].d;
   roomModels = {}; plInfo = null; plStatic = null; plUndo = []; plRedo = []; plLastWalk = null; cam.walk = null; cam.focus = null;
   Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1, px: 0, pz: 0 });
@@ -562,12 +563,13 @@ async function ppSplitFiles(S) {
   const P = room.plan, cl = v => JSON.parse(JSON.stringify(v)), made = [], n0 = room.showroom ? showRooms(room.client).length : 0, t = Date.now();
   S.parts.forEach((p, k) => {
     const kept = new Map(p.walls.map(w => [w.id, w]));
-    const doors = P.doors.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
+    const onW = l => l.map(d => { const w = kept.get(d.wall); if (!w) return null; const c = d.c - (w._ta || 0), len = Math.hypot(w.x2 - w.x1, w.z2 - w.z1); return c > 0 && c < len ? Object.assign({}, d, { c }) : null; }).filter(Boolean);
+    const doors = onW(P.doors), pics = onW(P.pics || []);
     const s = cl(room);
     ['props', 'propCur', 'splitOf', 'order'].forEach(x => { delete s[x]; });
     Object.assign(s, { id: uid(), name: `Proposta ${k + 1} · ${room.name}`, created: t + k, upd: t + k, items: cl(p.items) });
     s.items.forEach(it => { it.id = uid(); });
-    Object.assign(s.plan, { walls: p.walls.map(w => { const x = Object.assign({}, w); delete x._ta; return x; }), doors: cl(doors), cols: cl(p.cols), stairs: cl(p.stairs),
+    Object.assign(s.plan, { walls: p.walls.map(w => { const x = Object.assign({}, w); delete x._ta; return x; }), doors: cl(doors), pics: cl(pics), cols: cl(p.cols), stairs: cl(p.stairs),
       texts: cl(p.texts), lights: cl(p.lights), shots: cl(p.shots) });
     delete s.plan.dist;   // le distanze scelte valgono per gli espositori di prima (gli id cambiano)
     if (s.showroom) s.order = n0 + k;

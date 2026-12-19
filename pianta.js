@@ -6,7 +6,9 @@
    Dati in room.plan: { walls: [{ id, x1, z1, x2, z2, t, h }], cols: [{ id, x, z, w, d, round, h }],
      stairs: [{ id, x, z, w, l, n, h, rot }], doors: [{ id, wall, c, w, h, kind: 'door' | 'win', sill, flip }],
      texts: [{ id, x, z, s, size }], lights: [{ id, k: 'spot' (x, z, tx, tz, ty: dove punta) | 'led' (x1, z1, x2, z2),
-     t: cal / neu / fre, p: potenza 0-2, a: fascio str / lar, h: altezza }] }  (c = centro della porta, in cm dall'inizio del muro).
+     t: cal / neu / fre, p: potenza 0-2, a: fascio str / lar, h: altezza }],
+     pics: [{ id, wall, c, side: 1 | -1 (faccia del muro), y: da terra (bordo basso), w, h, ik (foto caricata) | logo (PL_LOGOS), ar: h / w della foto,
+     free: proporzioni libere, fr: cornice '' | 'k' nera | 'w' bianca }] }  (c = centro della porta o del quadro, in cm dall'inizio del muro).
    Stesse coordinate della stanza: x verso destra, z verso il basso della pianta, 1 = 1 cm. Dopo ogni modifica
    tutto si sposta perché la pianta parta da 0, 0, e room.w × room.d è l'ingombro (pavimento e vista 3D).
    ════════════════════════════════════════════════════════════ */
@@ -77,7 +79,7 @@ details.plq summary { cursor: pointer; font-weight: 700; color: var(--dark); mar
 const PL_EYE = 160;          // occhi a 1,60 m da terra nella camminata
 const PL_LOW = 14;           // muri "tagliati": restano alti 14 cm, come in una sezione
 const PL_C = { face: '#ebe9e3', jamb: '#dcd9d1', top: '#a8a49b', low: '#9a968c', glass: 'rgba(150,190,215,.30)', frame: '#3a3b3f', handle: '#c9ccd0', tread: '#dcd8cf', riser: '#ebe8e1', sside: '#cdc8bd', col: '#eceae5' };
-const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights', shot: 'shots' };
+const PL_KEY = { wall: 'walls', col: 'cols', stair: 'stairs', door: 'doors', text: 'texts', light: 'lights', shot: 'shots', pic: 'pics' };
 // viste della pianta: più dall'alto delle stanze normali (un negozio intero è largo e basso)
 const PLAN_VIEWS = { front: { yaw: 0, tilt: 30 }, persp: { yaw: -30, tilt: 34 }, persp2: { yaw: 30, tilt: 34 }, top: { yaw: 0, tilt: 85 } };
 let plV = null;               // vista della pianta: s = px per cm, ox / oy = dove sta lo 0, 0 sullo schermo
@@ -118,8 +120,8 @@ function plEndsAt(x, z) {
   return out;
 }
 const plSetEnd = (o, e, x, z) => { if (e === 'a') { o.x1 = x; o.z1 = z; } else { o.x2 = x; o.z2 = z; } };
-/* porte e finestre restano dove sono quando si spostano gli spigoli dei muri: prima se ne prende il punto, poi si rimette */
-function plDoorAbs() { return room.plan.doors.map(d => { const w = plW(d.wall); if (!w) return null; const g = plG(w); return { d, x: w.x1 + g.ux * d.c, z: w.z1 + g.uz * d.c }; }).filter(Boolean); }
+/* porte, finestre e quadri restano dove sono quando si spostano gli spigoli dei muri: prima se ne prende il punto, poi si rimette */
+function plDoorAbs() { return [...room.plan.doors, ...(room.plan.pics || [])].map(d => { const w = plW(d.wall); if (!w) return null; const g = plG(w); return { d, x: w.x1 + g.ux * d.c, z: w.z1 + g.uz * d.c }; }).filter(Boolean); }
 function plDoorFix(abs) { abs.forEach(({ d, x, z }) => { const w = plW(d.wall); if (!w) return; const g = plG(w); d.c = plR1(Math.max(d.w / 2, Math.min(g.L - d.w / 2, (x - w.x1) * g.ux + (z - w.z1) * g.uz))); }); }
 
 /* Incroci: in un angolo un muro si allunga fino alla faccia esterna dell'altro e l'altro si ferma sulla sua faccia
@@ -279,6 +281,7 @@ function plWall3D(w, i, J) {
     full += plFace(dw, dh, PL_C.glass, plT3(a, -dh, 0)) + fr(0, 0, f, dh) + fr(dw - f, 0, f, dh) + fr(0, dh - f, dw, f) + fr(0, 0, dw, 4) + (two ? fr(dw / 2 - f / 2, 0, f, dh) : '');
     (two ? [dw / 2 - 16, dw / 2 + 13.5] : [dw - 18]).forEach(x => { full += fr(x, dh * 0.5 - 55, 2.5, 110, PL_C.handle, 4); });
   });
+  plPicsOf(w).forEach(q => { full += plPic3D(w, q); });   // quadri e loghi: stanno col muro intero (col muro tagliato basso non si vedono)
   const tf = `transform:translate3d(${w.x1}px,0px,${w.z1}px) ${rot}`;
   return `<div class="pwall" data-wall="pw${i}" style="${tf}">${full}</div><div class="pwall" data-wall="pl${i}" style="${tf};visibility:hidden">${low}</div>`;
 }
@@ -308,6 +311,132 @@ function plStair3D(s) {
   }
   h += plFace(w, H, PL_C.sside, plT3(-w / 2, -H, -s.l / 2));
   return `<div class="pwall" style="transform:translate3d(${s.x}px,0px,${s.z}px) rotateY(${s.rot || 0}deg)">${h}</div>`;
+}
+/* ── quadri e loghi sui muri (room.plan.pics): attaccati a un muro come le porte, su una delle sue due facce ──
+   Quadro: la foto caricata (chiave 'QUADRO|' + id, con le altre foto: IMG, IndexedDB e copia online), un pannello spesso 2,5 cm
+   con la cornice se c'è. Logo: in rilievo 1,2 cm dal muro, solo la scritta (il trasparente del PNG resta muro) e la sua ombra */
+const PL_LOGOS = { emil: ['Emilgroup', 'img/prop_logo.png', 584 / 2400], emark: ['Simbolo Emilgroup', 'img/prop_mark.png', 384 / 394],
+  emilceramica: ['Emilceramica', 'loghi/emilceramica.png', 348 / 900], ergon: ['Ergon', 'loghi/ergon.png', 231 / 900],
+  provenza: ['Provenza', 'loghi/provenza.png', 61 / 872], viva: ['Viva', 'loghi/viva.png', 166 / 210] };
+const plPicsOf = w => (room.plan.pics || []).filter(q => q.wall === w.id);
+const plIsLogo = q => !!(q.logo || q.png);
+/* dentro al suo muro: non più largo, non oltre le estremità né sopra l'altezza del muro */
+function plPicFit(q) {
+  const w = plW(q.wall); if (!w) return;
+  const L = plG(w).L, H = plWH(w);
+  if (q.w > L) { q.w = plR1(L); if (q.ar && (plIsLogo(q) || !q.free)) q.h = plR1(q.w * q.ar); }
+  if (q.h > H) { q.h = plR1(H); if (q.ar && (plIsLogo(q) || !q.free)) q.w = plR1(q.h / q.ar); }
+  q.c = plR1(Math.max(q.w / 2, Math.min(L - q.w / 2, q.c))); q.y = plR1(Math.max(0, Math.min(H - q.h, q.y)));
+}
+function plPicUrl(q) { return q.logo ? (PL_LOGOS[q.logo] || PL_LOGOS.emil)[1] : q.ik && IMG[q.ik] ? IMG[q.ik] : null; }
+/* la faccia del muro dalla parte del punto (lato 1 = verso la normale del muro); senza punto quella dentro al negozio */
+function plWallSide(w, p) {
+  const g = plG(w);
+  if (p) return ((p.x - w.x1) * g.nx + (p.z - w.z1) * g.nz) >= 0 ? 1 : -1;
+  const n = plInfo && plInfo.nin[w.id]; return n && n[0] * g.nx + n[1] * g.nz < 0 ? -1 : 1;
+}
+function plPic3D(w, q) {
+  const s = q.side < 0 ? -1 : 1, t = w.t / 2, logo = plIsLogo(q), dd = logo ? 1.2 : 2.5, u = plPicUrl(q), top = q.y + q.h;
+  const zf = s * (t + dd), z0 = s > 0 ? t + dd : -t, xa = q.c - q.w / 2, xb = q.c + q.w / 2;
+  // davanti: dall'altra faccia del muro girato di 180° (la foto non si legge allo specchio)
+  const front = (x, y, ww, hh, bg, cls, dz = 0) => `<div class="bx ${cls}" style="width:${ww.toFixed(1)}px;height:${hh.toFixed(1)}px;background:${bg};transform:${plT3(s > 0 ? x : x + ww, -y, zf + s * dz, s > 0 ? '' : 'rotateY(180deg)')}"></div>`;
+  const bg = u ? `url('${u}') center / ${logo ? '100% 100%' : 'cover'} no-repeat` : '#d9d6cf';
+  let h = front(xa, top, q.w, q.h, bg, logo ? 'plogo' : 'ppic');
+  if (logo) return h;
+  const ec = q.fr === 'k' ? '#2a2a2e' : q.fr === 'w' ? '#f3f2ee' : '#e6e4df', fw = Math.min(4, q.w / 8, q.h / 8);
+  // spessore del pannello (sopra, sotto, ai lati) e cornice davanti
+  h += plFace(q.w, dd, ec, plT3(xa, -top, z0, 'rotateX(-90deg)')) + plFace(q.w, dd, ec, plT3(xa, -q.y, z0, 'rotateX(-90deg)'))
+    + plFace(dd, q.h, ec, plT3(xa, -top, z0, 'rotateY(90deg)')) + plFace(dd, q.h, ec, plT3(xb, -top, z0, 'rotateY(90deg)'));
+  if (q.fr === 'k' || q.fr === 'w') h += front(xa, top, q.w, fw, ec, 'pfr', 0.2) + front(xa, q.y + fw, q.w, fw, ec, 'pfr', 0.2)
+    + front(xa, top - fw, fw, q.h - 2 * fw, ec, 'pfr', 0.2) + front(xb - fw, top - fw, fw, q.h - 2 * fw, ec, 'pfr', 0.2);
+  return h;
+}
+/* nella pianta: una riga spessa sulla faccia del muro (blu i quadri, arancione i loghi, rossa quello scelto) */
+function plPicSVG(w, g, q, px) {
+  const s = q.side < 0 ? -1 : 1, o = s * (w.t / 2 + 3.5 * px), a = Math.max(0, q.c - q.w / 2), b = Math.min(g.L, q.c + q.w / 2);
+  const sel = PLS.sel && PLS.sel.k === 'pic' && PLS.sel.id === q.id, col = sel ? '#c0102a' : plIsLogo(q) ? '#e8890c' : '#1f6fd1';
+  const P = (sx, oo) => plPt([w.x1 + g.ux * sx + g.nx * oo, w.z1 + g.uz * sx + g.nz * oo]);
+  return `<path d="M${P(a, o)}L${P(b, o)}" stroke="${col}" stroke-width="${sel ? 7 : 5}" ${plNS}/>`;
+}
+/* nuovo quadro o logo sul muro, nel punto p (o al centro del muro scelto) */
+function plPicNew(w, p, o) {
+  const g = plG(w), wd = Math.min(o.w, Math.max(20, g.L - 10)), c = p ? plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2).t * g.L : g.L / 2;
+  return Object.assign({ id: uid(), wall: w.id, side: plWallSide(w, p), c: plR5(Math.max(wd / 2, Math.min(g.L - wd / 2, c))), w: wd }, o, { w: wd });
+}
+function plPicFile(png, cb) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = png ? 'image/png,image/*' : 'image/*';
+  inp.onchange = () => { if (inp.files[0]) cb(inp.files[0]); };
+  inp.click();
+}
+/* la foto (o il logo PNG col trasparente) ridotta e messa con le altre foto: sempre una chiave nuova (un quadro duplicato
+   tiene la sua); quella di prima si toglie se non la usa più nessuno */
+async function plPicStore(file, png) {
+  const bmp = await createImageBitmap(file), k = Math.min(1, (png ? 1200 : 1600) / Math.max(bmp.width, bmp.height)), cv = document.createElement('canvas');
+  cv.width = Math.max(1, Math.round(bmp.width * k)); cv.height = Math.max(1, Math.round(bmp.height * k));
+  cv.getContext('2d').drawImage(bmp, 0, 0, cv.width, cv.height); if (bmp.close) bmp.close();
+  const blob = await new Promise(r => cv.toBlob(r, png ? 'image/png' : 'image/jpeg', 0.86)), ik = 'QUADRO|' + uid(), ar = cv.height / cv.width;
+  cv.width = cv.height = 0;
+  try { await idbPut(ik, { blob, name: file.name, upd: Date.now() }); } catch (e) {}
+  IMG[ik] = URL.createObjectURL(blob);
+  if (typeof uploadPhotoToDisk === 'function') uploadPhotoToDisk(ik, blob);   // copia online (PC e telefono)
+  return { ik, ar };
+}
+const plPicBlobs = {};   // foto dei quadri tolti, per Annulla
+async function plPicForget(ik) {
+  if (!ik || !ik.startsWith('QUADRO|') || Object.values(scenes).some(s => s.plan && (s.plan.pics || []).some(q => q.ik === ik))) return;
+  try { if (IMG[ik]) plPicBlobs[ik] = await (await fetch(IMG[ik])).blob(); } catch (e) {}
+  try { await idbDel(ik); } catch (e) {}
+  if (typeof deletePhotoFromDisk === 'function') deletePhotoFromDisk(ik);
+}
+function plPicsForget(before) { const now = new Set((room.plan.pics || []).map(q => q.ik)); before.forEach(q => { if (q.ik && !now.has(q.ik)) plPicForget(q.ik); }); }
+/* dopo Annulla / Rifai: le foto dei quadri tornati si rimettono (sul telefono e online) */
+async function plPicRevive() {
+  for (const q of room.plan.pics || []) {
+    const b = q.ik && plPicBlobs[q.ik]; if (!b) continue;
+    delete plPicBlobs[q.ik];
+    try { await idbPut(q.ik, { blob: b, name: 'quadro', upd: Date.now() }); } catch (e) {}
+    if (typeof uploadPhotoToDisk === 'function') uploadPhotoToDisk(q.ik, b);
+  }
+}
+async function plAddPic(p, kind, wall) {
+  const best = wall ? { w: wall } : plNearWall(p, 16);
+  if (!best) { toast('Clicca sopra un muro, dalla parte dove va appeso'); return; }
+  const w = best.w;
+  if (kind === 'logo') {
+    plPush(); const q = plPicNew(w, p, { logo: 'emil', ar: PL_LOGOS.emil[2], w: 100, y: 200 }); q.h = plR1(q.w * q.ar); plPicFit(q);
+    room.plan.pics = room.plan.pics || []; room.plan.pics.push(q);
+    PLS.sel = { k: 'pic', id: q.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+    toast('Logo Emilgroup sul muro: a sinistra scegli un altro marchio o carica il tuo');
+    return;
+  }
+  plPicFile(false, async f => {
+    toast('Carico la foto del quadro…');
+    let r; try { r = await plPicStore(f, false); } catch (e) { toast('Non riesco a leggere la foto: ' + e.message); return; }
+    const W0 = r.ar > 1.2 ? 70 : 100;
+    plPush(); const q = plPicNew(plW(w.id) || w, p, { ik: r.ik, ar: r.ar, w: W0, h: plR1(W0 * r.ar), fr: '' });
+    q.y = plR5(Math.max(20, 160 - q.h / 2)); plPicFit(q);        // centro a 1,60 m da terra
+    room.plan.pics = room.plan.pics || []; room.plan.pics.push(q);
+    PLS.sel = { k: 'pic', id: q.id }; PLS.tool = 'sel'; plCommit(); plHintSync();
+  });
+}
+/* logo scelto tra quelli dei marchi, o il proprio (PNG col fondo trasparente) */
+function plPicLogo(key) {
+  const s = PLS.sel, q = s && s.k === 'pic' && plEl('pic', s.id); if (!q) return;
+  const set = (o) => { plPush(); const old = q.ik; delete q.ik; delete q.png; delete q.logo; Object.assign(q, o); q.h = plR1(q.w * q.ar); plPicFit(q); plCommit(); plSideRefresh(); if (old && old !== q.ik) plPicForget(old); };
+  if (key !== 'own') { set({ logo: key, ar: PL_LOGOS[key][2] }); return; }
+  plPicFile(true, async f => {
+    let r; try { r = await plPicStore(f, true); } catch (e) { toast('Non riesco a leggere il file: ' + e.message); return; }
+    set({ ik: r.ik, ar: r.ar, png: true });
+    toast('Logo caricato. Se ha il fondo trasparente (PNG) sul muro resta solo la scritta');
+  });
+}
+function plPicPhoto() {
+  const s = PLS.sel, q = s && s.k === 'pic' && plEl('pic', s.id); if (!q) return;
+  plPicFile(false, async f => {
+    let r; try { r = await plPicStore(f, false); } catch (e) { toast('Non riesco a leggere la foto: ' + e.message); return; }
+    plPush(); const old = q.ik; q.ik = r.ik; q.ar = r.ar; if (!q.free) q.h = plR1(q.w * q.ar);
+    plPicFit(q); plCommit(); plSideRefresh(); if (old) plPicForget(old);
+  });
 }
 function planScene3D() {
   plInfo = plTopology();
@@ -800,7 +929,8 @@ function planFreeSpot(L, P) {
 function plSnapshot() { return JSON.stringify({ plan: room.plan, items: room.items.map(it => [it.id, it.x, it.z, it.rot || 0, it.grp || '']), props: room.props || null }); }   // props: le altre proposte (si spostano con i muri)
 function plPush() { plUndo.push(plSnapshot()); if (plUndo.length > 80) plUndo.shift(); plRedo = []; }
 function plRestore(s) {
-  const o = JSON.parse(s); room.plan = o.plan;
+  const o = JSON.parse(s), pics0 = room.plan.pics || []; room.plan = o.plan;
+  plPicsForget(pics0); plPicRevive();   // quadri tolti o tornati: le loro foto
   if (o.props && room.props) { const nm = new Map(room.props.map(p => [p.id, p.name])); room.props = o.props; room.props.forEach(p => { if (nm.has(p.id)) p.name = nm.get(p.id); }); }
   o.items.forEach(([id, x, z, r, g]) => { const it = room.items.find(i => i.id === id); if (it) { it.x = x; it.z = z; it.rot = r; if (g) it.grp = g; else delete it.grp; delete roomModels[it.id]; } });
   PLS.sel = null; PLS.chain = null; plCommit();
@@ -855,10 +985,11 @@ function planNew(cid, showroom) {
 async function plQuickRect() {
   const W = +document.getElementById('plqW').value, D = +document.getElementById('plqD').value, t = +document.getElementById('plqT').value || 30;
   if (!(W >= 100 && D >= 100)) { toast('Scrivi larghezza e profondità interne (almeno 100 cm)'); return; }
-  if (room.plan.walls.length && !await ask('Sostituire i muri disegnati con la stanza rettangolare?\n\nPorte e finestre dei muri vecchi si tolgono; colonne, scale ed espositori restano.', { ok: 'Sostituisci' })) return;
+  if (room.plan.walls.length && !await ask('Sostituire i muri disegnati con la stanza rettangolare?\n\nPorte, finestre e quadri dei muri vecchi si tolgono; colonne, scale ed espositori restano.', { ok: 'Sostituisci' })) return;
   plPush();
-  room.plan.walls = plRectWalls(W, D, Math.max(5, t)); room.plan.doors = [];
-  PLS.sel = null; plCommit(); planFit();
+  const pics0 = room.plan.pics || [];
+  room.plan.walls = plRectWalls(W, D, Math.max(5, t)); room.plan.doors = []; room.plan.pics = [];
+  PLS.sel = null; plCommit(); planFit(); plPicsForget(pics0);
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -878,14 +1009,17 @@ const PL_GLY = {
   spot: '<circle cx="8" cy="6" r="3" fill="currentColor"/><path d="M5 10l-2 4M8 10v4.5M11 10l2 4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   led: '<rect x="1" y="6.5" width="14" height="3" rx="1.5" fill="currentColor"/><path d="M3 11.5v2M6 11.5v2M10 11.5v2M13 11.5v2" stroke="currentColor" stroke-width="1.2"/>',
   cam: '<rect x="1.5" y="5" width="10" height="8" rx="1.5" fill="currentColor"/><path d="M11.5 8l3.5-2v6l-3.5-2z" fill="currentColor"/>',
+  pic: '<rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 11.5l3.2-3.8 2.3 2.6 1.6-1.7 2 2.9z" fill="currentColor"/><circle cx="10.8" cy="5.6" r="1.3" fill="currentColor"/>',
+  logo: '<circle cx="5.5" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.2 6h2.6M4.2 8h2.2M4.2 10h2.6M4.2 6v4M10.5 6h4M10.5 8h3M10.5 10h4" stroke="currentColor" stroke-width="1.3" fill="none"/>',
   link: '<path d="M6.6 9.4a2.9 2.9 0 0 0 4.1 0l2.5-2.5a2.9 2.9 0 0 0-4.1-4.1L8 3.9M9.4 6.6a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['pic', 'Quadro'], ['logo', 'Logo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
   part: 'Parete (10 cm): clicca il primo punto, poi gli altri (anche sopra un muro, si attacca da sola)',
   col: 'Colonna: clicca dove metterla', stair: 'Scala: clicca dove metterla (poi misure e giro a sinistra)',
+  pic: 'Quadro: clicca sul muro dalla parte dove va appeso, poi scegli la foto', logo: 'Logo: clicca sul muro dalla parte dove va (poi scegli il marchio o carica il tuo)',
   door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
   spot: 'Faretto: clicca dove metterlo (poi colore della luce, potenza, fascio, e se puntarlo su un box)',
   led: 'Striscia LED: clicca dove comincia e dove finisce (sul soffitto)',
@@ -901,7 +1035,7 @@ function planOpen() {
   if (fresh) { plUndo = []; plRedo = []; plRoomId = room.id; plLastWalk = null; Object.assign(cam, PLAN_VIEWS.persp, { zoom: 1 }); }
   Object.assign(PLS, { tool: 'sel', sel: null, chain: null, cur: null, meas: null, drag: null, pinch: null, hoverNode: null, multi: [] }); PLS.ptrs.clear();
   plV = null; plStatic = null; plInfo = null;
-  ['walls', 'cols', 'stairs', 'doors', 'texts', 'lights'].forEach(k => { room.plan[k] = room.plan[k] || []; });
+  ['walls', 'cols', 'stairs', 'doors', 'texts', 'lights', 'pics'].forEach(k => { room.plan[k] = room.plan[k] || []; });
   if (window.ppPropFix) ppPropFix();               // più proposte dello stesso negozio (propnegozio.js)
   room.items.forEach(it => { it.free = true; });
   v.classList.add('planroom'); v.classList.toggle('pl-big', ui.planLay === 1); v.classList.toggle('pl-3d', ui.planLay === 2);
@@ -1051,9 +1185,10 @@ function plBgSet(f, v) {
   if (f === 'hide') plBgRefresh();
 }
 async function plBgRetrace() {
-  if (room.plan.walls.length && !await ask('Togliere i muri disegnati per ricalcarli sopra la piantina?\n\nPorte e finestre si tolgono con i muri; colonne, scale, scritte ed espositori restano. Puoi sempre annullare (Ctrl+Z).', { ok: 'Togli i muri' })) return;
-  plPush(); room.plan.walls = []; room.plan.doors = []; PLS.sel = null;
-  plCommit(); planFit(); plTool('wall');
+  if (room.plan.walls.length && !await ask('Togliere i muri disegnati per ricalcarli sopra la piantina?\n\nPorte, finestre e quadri si tolgono con i muri; colonne, scale, scritte ed espositori restano. Puoi sempre annullare (Ctrl+Z).', { ok: 'Togli i muri' })) return;
+  const pics0 = room.plan.pics || [];
+  plPush(); room.plan.walls = []; room.plan.doors = []; room.plan.pics = []; PLS.sel = null;
+  plCommit(); planFit(); plTool('wall'); plPicsForget(pics0);
   toast('Ricalca i muri sopra la piantina: clicca gli spigoli uno dopo l\'altro e chiudi sul primo', 6000);
 }
 async function plBgDel() {
@@ -1185,6 +1320,7 @@ function plStaticSVG(W, H) {
     const pt = (a, o) => plPt([w.x1 + gg.ux * a + gg.nx * o, w.z1 + gg.uz * a + gg.nz * o]);
     plPieces(w, J).forEach(p => { if (!p.glass && !p.op && p.y0 < 0.5) g += `<polygon points="${pt(p.a, -w.t / 2)} ${pt(p.b, -w.t / 2)} ${pt(p.b, w.t / 2)} ${pt(p.a, w.t / 2)}" fill="${col}"/>`; });
     plDoorsOf(w).forEach(d => { g += plDoorSVG(w, gg, d); });
+    plPicsOf(w).forEach(q => { g += plPicSVG(w, gg, q, px); });
   });
   // colonne
   P.cols.forEach(c => {
@@ -1485,13 +1621,19 @@ async function plAddText(p) {
 function plDelete() {
   const s = PLS.sel; if (!s || !plEl(s.k, s.id)) return;
   plPush(); const P = room.plan;
-  if (s.k === 'wall') { P.walls = P.walls.filter(w => w.id !== s.id); P.doors = P.doors.filter(d => d.wall !== s.id); }
+  const pics0 = P.pics || [];
+  if (s.k === 'wall') { P.walls = P.walls.filter(w => w.id !== s.id); P.doors = P.doors.filter(d => d.wall !== s.id); P.pics = pics0.filter(q => q.wall !== s.id); }
   else P[PL_KEY[s.k]] = P[PL_KEY[s.k]].filter(x => x.id !== s.id);
-  PLS.sel = null; plCommit();
+  PLS.sel = null; plCommit(); plPicsForget(pics0);
   if (s.k === 'shot' && window.plPropRefresh) plPropRefresh();
 }
 function plDup() {
-  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text', 'light'].includes(s.k)) return;
+  const s = PLS.sel, el = s && plEl(s.k, s.id); if (!el || !['col', 'stair', 'text', 'light', 'pic'].includes(s.k)) return;
+  if (s.k === 'pic') {
+    const w = plW(el.wall), L = w ? plG(w).L : 0, r = el.c + el.w + 10, l = el.c - el.w - 10;
+    const c = r + el.w / 2 <= L ? r : l - el.w / 2 >= 0 ? l : null; if (c == null) { toast('Sul muro non c\'è posto per un altro uguale'); return; }
+    plPush(); const q = Object.assign({}, el, { id: uid(), c }); room.plan.pics.push(q); PLS.sel = { k: 'pic', id: q.id }; plCommit(); return;
+  }
   plPush();
   const x = s.k === 'light' ? Object.assign({}, el, el.k === 'led' ? { id: uid(), z1: el.z1 + 80, z2: el.z2 + 80 } : { id: uid(), x: el.x + 100, tx: el.tx != null ? el.tx + 100 : undefined })
     : Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 });
@@ -1504,7 +1646,7 @@ function plSplit() {
   const mx = plR1((w.x1 + w.x2) / 2), mz = plR1((w.z1 + w.z2) / 2), L1 = Math.hypot(mx - w.x1, mz - w.z1);
   const w2 = Object.assign({}, w, { id: uid(), x1: mx, z1: mz }); w.x2 = mx; w.z2 = mz;
   room.plan.walls.push(w2);
-  room.plan.doors.forEach(d => { if (d.wall === w.id && d.c > L1) { d.wall = w2.id; d.c -= L1; } });
+  [...room.plan.doors, ...(room.plan.pics || [])].forEach(d => { if (d.wall === w.id && d.c > L1) { d.wall = w2.id; d.c -= L1; } });
   plCommit(); toast('Muro diviso in due: trascina lo spigolo nel mezzo per piegarlo');
 }
 /* lunghezza nuova: si sposta l'estremo finale; i muri attaccati di traverso si spostano interi (la stanza si allunga) */
@@ -1534,6 +1676,7 @@ function plSet(f, v) {
     if (f === 't' && num && n >= 2) plWallT(el, Math.min(200, n));
     plDoorFix(abs.filter(o => o.d.wall !== el.id || f !== 'len'));
     if (f === 'h') { if (num && n > 5 && Math.abs(n - room.h) > 0.5) el.h = Math.min(1000, n); else delete el.h; }
+    (room.plan.pics || []).forEach(plPicFit);   // i quadri restano dentro ai muri
   } else if (s.k === 'door') {
     const w = plW(el.wall), g = plG(w), J = plJoints()[w.id];
     if (f === 'kind') { el.kind = v; if (v === 'win') { el.sill = el.sill || 90; el.h = Math.min(el.h, 150); } else { el.sill = 0; el.h = Math.max(el.h, 210); } }
@@ -1544,6 +1687,19 @@ function plSet(f, v) {
     if (f === 'db' && num) el.c = g.L - J.b.o / 2 - n - el.w / 2;
     if (f === 'flip') el.flip = ((el.flip || 0) + 1) % 4;
     el.c = plR1(Math.max(el.w / 2, Math.min(g.L - el.w / 2, el.c)));
+  } else if (s.k === 'pic') {
+    const w = plW(el.wall), g = plG(w), J = plJoints()[w.id], lock = plIsLogo(el) || !el.free, ar = el.ar || el.h / el.w;
+    if (f === 'w' && num && n >= 5) { el.w = Math.min(g.L, n); if (lock) el.h = plR1(el.w * ar); }
+    if (f === 'h' && num && n >= 5) { el.h = n; if (lock) el.w = plR1(Math.min(g.L, n / ar)); if (lock) el.h = plR1(el.w * ar); }
+    if (f === 'y' && num && n >= 0) el.y = n;
+    if (f === 'yc' && num) el.y = plR1(Math.max(0, n - el.h / 2));
+    if (f === 'da' && num) el.c = n + J.a.o / 2 + el.w / 2;
+    if (f === 'db' && num) el.c = g.L - J.b.o / 2 - n - el.w / 2;
+    if (f === 'mid') el.c = (J.a.o / 2 + g.L - J.b.o / 2) / 2;
+    if (f === 'side') el.side = el.side < 0 ? 1 : -1;
+    if (f === 'fr') el.fr = v;
+    if (f === 'free') { el.free = !el.free; if (!el.free && el.ar) el.h = plR1(el.w * el.ar); }
+    plPicFit(el);
   } else if (s.k === 'col') {
     if (f === 'round') el.round = v === true || v === 'true';
     if ((f === 'w' || f === 'd') && num && n >= 5) el[f] = n;
@@ -1619,7 +1775,9 @@ function plSideRefresh() {
       ${inp('Altezza', 'h', plWH(el))}
       <div class="s">Asse ${plFmt(g.L)} cm · ${plFmt(((Math.atan2(-g.uz, g.ux) * 180 / Math.PI) + 360) % 360)}°${ds ? ` · ${ds} tra porte e finestre` : ''}. Più basso dei muri = muretto (grigio chiaro nella pianta).</div>
       <div class="btns"><button class="btn" onclick="plWallDoor('door')">+ Porta</button><button class="btn" onclick="plWallDoor('win')">+ Finestra</button>
-        <button class="btn" onclick="plSplit()" title="Due muri con uno spigolo nel mezzo: trascinandolo il muro si piega">Dividi in due</button></div>${tail(false)}`;
+        <button class="btn" onclick="plWallPic('pic')" title="Un quadro con la tua foto, sulla faccia del muro dentro al negozio">+ Quadro</button><button class="btn" onclick="plWallPic('logo')">+ Logo</button>
+        <button class="btn" onclick="plSplit()" title="Due muri con uno spigolo nel mezzo: trascinandolo il muro si piega">Dividi in due</button></div>
+      ${plPicsOf(el).length ? `<div class="s">Sul muro</div><div class="btns">${plPicsOf(el).sort((a, b) => a.c - b.c).map(q => `<button class="btn" onclick="plPick('pic', '${q.id}')">${plIsLogo(q) ? 'Logo' + (q.logo ? ' ' + esc(PL_LOGOS[q.logo][0]) : '') : 'Quadro ' + plFmt(q.w) + '×' + plFmt(q.h)}</button>`).join('')}</div>` : ''}${tail(false)}`;
   } else if (s.k === 'door') {
     const w = plW(el.wall), g = plG(w), J = plJoints()[w.id], win = el.kind === 'win';
     h = `<h4>${win ? 'Finestra / vetrina' : 'Porta'} selezionata</h4>
@@ -1627,6 +1785,19 @@ function plSideRefresh() {
       ${inp('Larghezza', 'w', el.w)}${inp('Altezza', 'h', el.h)}${win ? inp('Da terra', 'sill', el.sill || 0) : ''}
       ${inp('Distanza da un lato', 'da', el.c - el.w / 2 - J.a.o / 2)}${inp('dall\'altro lato', 'db', g.L - J.b.o / 2 - el.c - el.w / 2)}
       ${win ? '<div class="s">Da terra 0 = vetrina fino al pavimento.</div>' : `<div class="btns"><button class="btn" onclick="plSet('flip')">Gira l'apertura</button></div>`}${tail(false)}`;
+  } else if (s.k === 'pic') {
+    const w = plW(el.wall), g = plG(w), J = plJoints()[w.id], logo = plIsLogo(el), u = plPicUrl(el), seg = (f, opts, cur) => `<div class="btns">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'dark' : ''}" onclick="plSet('${f}', '${v}')">${l}</button>`).join('')}</div>`;
+    h = `<h4>${logo ? 'Logo' : 'Quadro'} sul muro</h4>
+      ${u ? `<div style="height:74px;margin:2px 0 8px;border-radius:8px;border:1px solid var(--border);background:${logo ? '#efede8' : '#fff'} url('${u}') center / contain no-repeat"></div>` : `<div class="s">La foto non c'è su questo dispositivo: caricala di nuovo.</div>`}
+      ${logo ? `<div class="btns">${Object.entries(PL_LOGOS).map(([k, o]) => `<button class="btn ${el.logo === k ? 'dark' : ''}" onclick="plPicLogo('${k}')">${o[0]}</button>`).join('')}<button class="btn ${el.png ? 'dark' : ''}" onclick="plPicLogo('own')" title="Un PNG col fondo trasparente: sul muro resta solo la scritta">Carica il tuo</button></div>`
+        : `<div class="btns"><button class="btn" onclick="plPicPhoto()"><svg class="ic"><use href="#i-upload"/></svg> Cambia foto</button></div>
+        <div class="s">Cornice</div>${seg('fr', [['', 'Nessuna'], ['k', 'Nera'], ['w', 'Bianca']], el.fr || '')}`}
+      ${inp('Larghezza', 'w', el.w)}${inp('Altezza', 'h', el.h)}
+      ${logo ? '' : `<div class="btns"><button class="btn ${!el.free ? 'dark' : ''}" onclick="${el.free ? `plSet('free')` : ''}">Proporzioni della foto</button><button class="btn ${el.free ? 'dark' : ''}" onclick="${el.free ? '' : `plSet('free')`}" title="Misure libere: la foto si taglia per riempire il quadro">Libere</button></div>`}
+      ${inp('Da terra (sotto)', 'y', el.y)}${inp('Centro da terra', 'yc', el.y + el.h / 2)}
+      ${inp('Distanza da un lato', 'da', el.c - el.w / 2 - J.a.o / 2)}${inp('dall\'altro lato', 'db', g.L - J.b.o / 2 - el.c - el.w / 2)}
+      <div class="btns"><button class="btn" onclick="plSet('mid')">Al centro del muro</button><button class="btn" onclick="plSet('side')" title="Sull'altra faccia del muro">Gira dall'altra parte</button></div>
+      <div class="s">Trascinalo nella pianta per spostarlo sul muro; vicino a un altro muro ci passa. Si vede nel 3D, nel tour e nelle foto della proposta PDF.</div>${tail(true)}`;
   } else if (s.k === 'col') {
     h = `<h4>Colonna selezionata</h4>
       <div class="btns"><button class="btn ${!el.round ? 'dark' : ''}" onclick="plSet('round', false)">Quadrata</button><button class="btn ${el.round ? 'dark' : ''}" onclick="plSet('round', true)">Tonda</button></div>
@@ -2006,6 +2177,8 @@ function plDispSide() {
   return h + `<div class="r" style="margin-top:6px">${nOff ? bt(false, "plDispSet('mid', '*')", 'Centra tutti', 'Tutti in asse col centro') : ''}${bt(true, 'plDispClose()', 'Fatto')}</div>`;
 }
 function plWallDoor(kind) { const w = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id); if (w) plAddDoor(null, kind, w); }
+function plWallPic(kind) { const w = PLS.sel && PLS.sel.k === 'wall' && plW(PLS.sel.id); if (w) plAddPic(null, kind, w); }
+function plPick(k, id) { if (!plEl(k, id)) return; PLS.sel = { k, id }; plStatic = null; planDraw(); plSideRefresh(); }
 
 /* ── mouse e dita sulla pianta ── */
 function plToW(e) { const r = e.currentTarget.getBoundingClientRect ? e.currentTarget.getBoundingClientRect() : document.getElementById('plSvg').getBoundingClientRect(); return { x: (e.clientX - r.left - plV.ox) / plV.s, z: (e.clientY - r.top - plV.oy) / plV.s }; }
@@ -2025,6 +2198,10 @@ function plHit(p) {
     if (l.k === 'led' ? plSeg(p.x, p.z, l.x1, l.z1, l.x2, l.z2).d < tol * 1.2 : Math.hypot(p.x - l.x, p.z - l.z) < Math.max(10, 9 / plV.s) + tol) return { k: 'light', id: l.id };
   }
   for (const w of P.walls) { if (Math.hypot(p.x - w.x1, p.z - w.z1) < tol) return { k: 'node', x: w.x1, z: w.z1 }; if (Math.hypot(p.x - w.x2, p.z - w.z2) < tol) return { k: 'node', x: w.x2, z: w.z2 }; }
+  for (const q of P.pics || []) {   // quadri: dalla loro parte del muro, poco fuori dalla faccia
+    const w = plW(q.wall); if (!w) continue; const g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2), o = ((p.x - w.x1) * g.nx + (p.z - w.z1) * g.nz) * (q.side < 0 ? -1 : 1);
+    if (o > w.t / 2 - tol / 2 && o < w.t / 2 + 8 / plV.s && Math.abs(s.t * g.L - q.c) < q.w / 2) return { k: 'pic', id: q.id };
+  }
   for (const d of P.doors) { const w = plW(d.wall); if (!w) continue; const g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); if (s.d < w.t / 2 + tol && Math.abs(s.t * g.L - d.c) < d.w / 2) return { k: 'door', id: d.id }; }
   for (const it of room.items.slice().sort((a, b) => elevY(b) - elevY(a))) { const m = roomModels[it.id]; if (!m) continue; const l = plLocal(it, p.x, p.z); if (Math.abs(l.x) <= m.L / 2 + 2 && Math.abs(l.z) <= m.P / 2 + 2) return { k: 'item', id: it.id }; }
   for (const c of P.cols) if (c.round ? Math.hypot(p.x - c.x, p.z - c.z) < c.w / 2 + tol : Math.abs(p.x - c.x) < c.w / 2 + tol && Math.abs(p.z - c.z) < c.d / 2 + tol) return { k: 'col', id: c.id };
@@ -2066,6 +2243,7 @@ function plDragStart(D) {
     const w = plW(h.id); PLS.sel = { k: 'wall', id: w.id }; D.w = w;
     D.ends = [...plEndsAt(w.x1, w.z1), ...plEndsAt(w.x2, w.z2)].map(E => ({ o: E.o, e: E.e, x: E.e === 'a' ? E.o.x1 : E.o.x2, z: E.e === 'a' ? E.o.z1 : E.o.z2 }));
   } else if (h.k === 'door') { PLS.sel = { k: 'door', id: h.id }; D.d = plEl('door', h.id); }
+  else if (h.k === 'pic') { PLS.sel = { k: 'pic', id: h.id }; D.q = plEl('pic', h.id); }
   else { const el = plEl(h.k, h.id); PLS.sel = { k: h.k, id: h.id }; D.el = el; D.o = Object.assign({}, el); }
   if (roomSel) { roomSel = null; renderRoomSide(); }
   plSideRefresh();
@@ -2095,6 +2273,11 @@ function plDragMove(D, p, e) {
       D.ends.forEach(E => plSetEnd(E.o, E.e, plR1(E.x + mx), plR1(E.z + mz))); plDoorFix(D.abs); break;
     }
     case 'door': { const w = plW(D.d.wall), g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2); D.d.c = Math.max(D.d.w / 2, Math.min(g.L - D.d.w / 2, plR5(s.t * g.L))); break; }
+    case 'pic': {   // scorre sul suo muro; portato vicino a un altro muro (o all'altra faccia) ci passa
+      const q = D.q, nw = plNearWall(p, 22), w = nw && plG(nw.w).L >= Math.min(q.w, 40) ? nw.w : plW(q.wall), g = plG(w), s = plSeg(p.x, p.z, w.x1, w.z1, w.x2, w.z2);
+      if (w.id !== q.wall) { q.wall = w.id; q.w = Math.min(q.w, g.L); if (q.ar && !q.free) q.h = plR1(q.w * q.ar); }
+      if (nw) { const o = (p.x - w.x1) * g.nx + (p.z - w.z1) * g.nz; if (Math.abs(o) > w.t / 2 - 1) q.side = o >= 0 ? 1 : -1; }
+      q.c = Math.max(q.w / 2, Math.min(g.L - q.w / 2, plR5(s.t * g.L))); plPicFit(q); break; }
     case 'light': { const L = D.el, o = D.o;
       if (L.k === 'led') { L.x1 = plR5(o.x1 + dx); L.z1 = plR5(o.z1 + dz); L.x2 = L.x1 + (o.x2 - o.x1); L.z2 = L.z1 + (o.z2 - o.z1); }
       else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); }
@@ -2132,6 +2315,7 @@ function plClick(p, hit, e) {
     case 'col': plAddCol(p); return;
     case 'stair': plAddStair(p); return;
     case 'door': case 'win': plAddDoor(p, PLS.tool); return;
+    case 'pic': case 'logo': plAddPic(p, PLS.tool); return;
     case 'text': plAddText(p); return;
     case 'meas': {
       const q = plSnap(p, PLS.meas && !PLS.meas.b ? PLS.meas.a : null, { shift: e.shiftKey, noSeg: true });
@@ -2240,11 +2424,11 @@ window.addEventListener('keydown', e => {
   if (PLS.chain && /^[0-9]$/.test(e.key)) { const i = document.getElementById('plLen'); if (i) { i.focus(); i.value = e.key; stop(); } return; }
   if (PLS.tool === 'dist' && PLS.dsel && (e.key === 'Delete' || e.key === 'Backspace')) { plDistDel(); stop(); return; }
   if (PLS.sel && (e.key === 'Delete' || e.key === 'Backspace')) { plDelete(); stop(); return; }
-  if (PLS.sel && e.key.startsWith('Arrow') && ['col', 'stair', 'text', 'door'].includes(PLS.sel.k)) {
+  if (PLS.sel && e.key.startsWith('Arrow') && ['col', 'stair', 'text', 'door', 'pic'].includes(PLS.sel.k)) {
     const el = plEl(PLS.sel.k, PLS.sel.id); if (!el) return;
     const st = e.shiftKey ? 50 : 5, dx = { ArrowLeft: -st, ArrowRight: st }[e.key] || 0, dz = { ArrowUp: -st, ArrowDown: st }[e.key] || 0;
     plPush();
-    if (PLS.sel.k === 'door') { const g = plG(plW(el.wall)); el.c = Math.max(el.w / 2, Math.min(g.L - el.w / 2, el.c + (dx || dz))); }
+    if (PLS.sel.k === 'door' || PLS.sel.k === 'pic') { const g = plG(plW(el.wall)); el.c = Math.max(el.w / 2, Math.min(g.L - el.w / 2, el.c + (dx || dz))); }
     else { el.x += dx; el.z += dz; }
     plCommit(); stop(); return;
   }

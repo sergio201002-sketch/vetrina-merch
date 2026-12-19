@@ -995,7 +995,7 @@ async function loadImages() {
   try { if (typeof diskPhotos === 'function') Object.entries(await within(diskPhotos(), 8000, {})).forEach(([k, url]) => { IMG[k] = encodeURI(url); }); } catch (e) {}
   folderImages();
   // foto caricate dal browser: se ne misura solo la forma, una alla volta (le altre sono già in FOTO_WH)
-  for (const k of Object.keys(IMG)) if (!dimOf(k) && !k.startsWith('PAN|')) await orient(k);   // i pannelli sinottici: niente
+  for (const k of Object.keys(IMG)) if (!dimOf(k) && !/^(PAN|QUADRO)\|/.test(k)) await orient(k);   // i pannelli sinottici e i quadri sui muri della pianta: niente
   updateImgCount();
 }
 /* Forma delle foto (verticale/orizzontale): se la foto è orizzontale e la piastrella verticale (o viceversa)
