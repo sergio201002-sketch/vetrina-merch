@@ -1138,7 +1138,7 @@ function plTileHTML(A, w) {
       <div style="font-size:12.5px;line-height:1.3"><b>${esc(s.s)}</b> ${esc(s.c)}<br><span style="color:var(--mid)">${esc(fmt(s.z))} · ${esc(s.f[0] || '')}</span></div></div>
       ${sq ? '' : seg('o', w === 'w' ? [['h', 'Orizzontale', 'Il lato lungo in orizzontale'], ['v', 'Verticale', 'Il lato lungo in verticale']] : [['h', 'Lato lungo ↔', 'Il lato lungo lungo la larghezza del negozio'], ['v', 'Lato lungo ↕', 'Il lato lungo lungo la profondità del negozio']], t.o === 'v' ? 'v' : 'h')}
       ${s.cont ? '' : seg('off', POSA_OFF.map(([v, l, tip]) => [v, l, tip]), +t.off || 0)}
-      <div class="s" style="margin-top:6px">${m ? `Posata con le grafiche vere del prodotto (${m.f.length} ${m.f.length > 1 ? 'facce diverse' : 'faccia'}), girate come fa il posatore.` : 'Per questo colore non ci sono i minimali: la foto del campione, girata pezzo per pezzo.'} Si vede nel 3D realistico, nel tour e nelle foto della proposta.</div>`;
+      <div class="s" style="margin-top:6px">${m && m.d ? `${m.f.length} facce diverse tagliate dalla foto del formato grande (in attesa dei minimali veri), girate come fa il posatore.` : m ? `Posata con le grafiche vere del prodotto (${m.f.length} ${m.f.length > 1 ? 'facce diverse' : 'faccia'}), girate come fa il posatore.` : 'Per questo colore non ci sono i minimali: la foto del campione, girata pezzo per pezzo.'} Si vede nel 3D realistico, nel tour e nelle foto della proposta.</div>`;
   }
   if (plTileQ != null && plTileFor === w) h += `<div style="margin-top:8px"><input id="plTileQ" value="${esc(plTileQ)}" placeholder="Cerca serie, colore, formato o codice…" oninput="plTileQ=this.value; plTileList()" style="width:100%;box-sizing:border-box">
       <div id="plTileRes" style="max-height:300px;overflow:auto;margin-top:6px">${plTileListHTML()}</div><div class="btns"><button class="btn" onclick="plTilePick(null)">Chiudi</button></div></div>`;
@@ -1149,12 +1149,13 @@ function plTileListHTML() {
   let L = expandFin(SAMPLES).filter(s => !s.toz && !s.sp && parseSize(s.z));
   if (q.length) L = L.filter(s => { const t = normTxt([s.b, s.s, s.c, fmt(s.z), s.z, (s.k || []).join(' '), s.f[0]].join(' ')); return q.every(w => t.includes(w)); });
   else L = L.filter(s => minimaliOf(s));   // senza ricerca: quelli con le grafiche vere
-  L.sort((a, b) => (minimaliOf(b) ? 1 : 0) - (minimaliOf(a) ? 1 : 0));
+  const rk = s => { const m = minimaliOf(s); return m ? (m.d ? 1 : 2) : 0; };   // prima i minimali veri, poi le facce ricavate
+  L.sort((a, b) => rk(b) - rk(a));
   const n = L.length; L = L.slice(0, 60);
   if (!n) return `<div class="s">${q.length ? 'Nessun prodotto trovato' : 'Scrivi la serie o il colore'}</div>`;
   return L.map(s => `<button class="btn" data-k="${esc(s.key)}" onclick="plTileSet(plTileFor, 'k', this.dataset.k)" style="display:flex;width:100%;gap:8px;align-items:center;text-align:left;margin:0 0 4px;padding:5px 8px">
     <span style="flex:none;width:30px;height:30px;border-radius:5px;background-size:cover;background-position:center;${swatchStyle(s)}"></span>
-    <span style="font-size:12px;line-height:1.25;font-weight:600"><b>${esc(s.s)}</b> ${esc(s.c)}<br><span style="color:var(--mid);font-weight:500">${esc(fmt(s.z))} · ${esc(s.f[0] || '')}${minimaliOf(s) ? ' · <b style="color:#1f7a3a">grafiche vere</b>' : ''}</span></span></button>`).join('')
+    <span style="font-size:12px;line-height:1.25;font-weight:600"><b>${esc(s.s)}</b> ${esc(s.c)}<br><span style="color:var(--mid);font-weight:500">${esc(fmt(s.z))} · ${esc(s.f[0] || '')}${rk(s) === 2 ? ' · <b style="color:#1f7a3a">grafiche vere</b>' : rk(s) === 1 ? ' · <b style="color:#8a6d1f">più facce</b>' : ''}</span></span></button>`).join('')
     + (n > 60 ? `<div class="s">Altri ${n - 60}: scrivi di più</div>` : '');
 }
 function plTileList() { const el = document.getElementById('plTileRes'); if (el) el.innerHTML = plTileListHTML(); }

@@ -10,6 +10,7 @@ Ogni codice si abbina al campione che ha quel codice (data.js, CAMPIONI[].k): il
 minimali.js: window.MINIMALI = { "<marca|serie|colore|formato>": { "f": [foto...], "wh": [l, h] } }
   e window.MINIMALI_COD = { "<codice>": {...} } per i codici che non sono nel catalogo (es. le Novita')
 Gli zip non si scompattano: le foto si leggono da dentro. I .7z si saltano (scompattali prima in uno zip).
+In attesa dei minimali veri:  python -I build_minimali.py --foto "SERIE,SERIE,..."  (facce ricavate dalla foto grande, vedi dalle_foto)
 """
 import io, json, os, re, sys, zipfile
 from PIL import Image
@@ -100,5 +101,102 @@ def main(src):
     print('codici non nel catalogo (per le Novita\'):', len(oldc))
 
 
+
+def fmt_cm(z):
+    m = re.match(r'\s*(\d+(?:[.,]\d+)?)\s*[xX]\s*(\d+(?:[.,]\d+)?)', z or '')
+    return (float(m.group(1).replace(',', '.')), float(m.group(2).replace(',', '.'))) if m else None
+
+
+def dalle_foto(serie):
+    """Facce ricavate dalla foto grande del colore (in attesa dei minimali veri): dalla foto di un formato grande
+    (es. 60x120, 120x278) si tagliano piu' pezzi del formato piccolo (es. 30x60, 60x60), alla scala giusta e con la
+    venatura nello stesso verso. Solo se la foto e' proprio la piastrella intera (proporzioni giuste) e ci stanno almeno
+    2 pezzi; al massimo 8. Nel file: "d": 1 (ricavate). I minimali veri, quando arrivano, le sostituiscono."""
+    s = open(os.path.join(HERE, 'data.js'), encoding='utf-8').read()
+    g = lambda n: json.loads(re.search(r'^window\.%s\s*=\s*(.*?);?\s*$' % n, s, re.M).group(1))
+    C, F, FZ = g('CAMPIONI'), g('FOTO'), g('FOTO_Z')
+    cod = {}
+    for c in C:
+        for k in c.get('k') or []:
+            cod.setdefault(k.upper(), c['z'])
+    p = os.path.join(HERE, 'minimali.js')
+    t = open(p, encoding='utf-8').read()
+    old = json.loads(re.search(r'^window\.MINIMALI\s*=\s*(\{.*\});\s*$', t, re.M).group(1))
+    oldc = json.loads(re.search(r'^window\.MINIMALI_COD\s*=\s*(\{.*\});\s*$', t, re.M).group(1))
+    serie = {x.strip().upper() for x in serie}
+    fatti = 0
+    for c in C:
+        if c['s'].upper() not in serie:
+            continue
+        key = '|'.join([c['b'], c['s'], c['c'], c['z']])
+        if key in old and not old[key].get('d'):
+            continue                                   # ha i minimali veri
+        z = fmt_cm(c['z'])
+        if not z:
+            continue
+        ik = '|'.join([c['b'], c['s'], c['c']])
+        cand = [(F.get(ik), None)] + [(v, kz.split('|')[3]) for kz, v in FZ.items() if kz.rsplit('|', 1)[0] == ik]
+        best = None
+        for path, zz in cand:
+            if not path or not os.path.exists(os.path.join(HERE, path)):
+                continue
+            name = os.path.basename(path)
+            m = re.search(r'_(\d+(?:[.,]\d+)?[xX]\d+(?:[.,]\d+)?)(?:_|\.|$)', name)
+            pf = fmt_cm(m.group(1)) if m else fmt_cm(zz) if zz else None
+            if not pf:
+                m = re.match(r'([A-Z0-9]{4})_', name.upper())
+                pf = fmt_cm(cod.get(m.group(1), '')) if m else None
+            if not pf:
+                continue
+            with Image.open(os.path.join(HERE, path)) as im:
+                W, H = im.size
+            L, S = max(pf), min(pf)
+            if abs((max(W, H) / min(W, H)) - L / S) > 0.06 * L / S:
+                continue                               # non e' la piastrella intera (ambiente, composizione...)
+            if best is None or L * S > best[1] * best[2]:
+                best = (path, L, S, W, H)
+        if not best:
+            continue
+        path, L, S, W, H = best
+        l, sh = max(z), min(z)
+        nl, ns = int(L // l + 1e-6), int(S // sh + 1e-6)
+        if nl * ns < 2:
+            continue
+        pxcm = max(W, H) / L
+        land = W >= H                                  # il lato lungo della foto in orizzontale
+        cw, ch = (l * pxcm, sh * pxcm) if land else (sh * pxcm, l * pxcm)
+        nx, ny = (nl, ns) if land else (ns, nl)
+        ox, oy = (W - nx * cw) / 2, (H - ny * ch) / 2
+        cells = [(i, j) for j in range(ny) for i in range(nx)]
+        if len(cells) > 8:
+            cells = [cells[round(q * (len(cells) - 1) / 7)] for q in range(8)]
+        code = re.sub(r'[^A-Z0-9]', '', ((c.get('k') or [''])[0]).upper()) or ('%08x' % (hash(key) & 0xffffffff))
+        fs, wh = [], None
+        with Image.open(os.path.join(HERE, path)) as im:
+            im = im.convert('RGB')
+            for n, (i, j) in enumerate(cells, 1):
+                box = (round(ox + i * cw), round(oy + j * ch), round(ox + (i + 1) * cw), round(oy + (j + 1) * ch))
+                cr = im.crop(box)
+                r = min(1.0, LATO / max(cr.size))
+                if r < 1:
+                    cr = cr.resize((round(cr.size[0] * r), round(cr.size[1] * r)), Image.LANCZOS)
+                name = 'F_%s_%d.webp' % (code, n)
+                cr.save(os.path.join(OUT, name), 'WEBP', quality=QUAL, method=6)
+                fs.append('minimali/' + name)
+                wh = wh or list(cr.size)
+        old[key] = {'f': fs, 'wh': wh, 'd': 1}
+        fatti += 1
+        print('%-28s %-9s %d facce da %s' % (c['s'] + ' ' + c['c'], c['z'], len(fs), os.path.basename(path)))
+    with open(p, 'w', encoding='utf-8', newline='\n') as f:
+        f.write('/* minimali dei prodotti (build_minimali.py): le grafiche vere, piu\' facce per formato e colore; "d": 1 = facce ricavate dalla foto grande */\n')
+        f.write('window.MINIMALI = ' + json.dumps(old, ensure_ascii=False, separators=(',', ':')) + ';\n')
+        f.write('window.MINIMALI_COD = ' + json.dumps(oldc, ensure_ascii=False, separators=(',', ':')) + ';\n')
+    print('formati con le facce ricavate dalla foto:', fatti)
+
+
 if __name__ == '__main__':
-    main(sys.argv[1])
+    if sys.argv[1] == '--foto':                        # python -I build_minimali.py --foto "MAPIERRE,PIGMENTO,..."
+        os.makedirs(OUT, exist_ok=True)
+        dalle_foto(sys.argv[2].split(','))
+    else:
+        main(sys.argv[1])
