@@ -338,7 +338,8 @@ async function ctBuild(c, el) {
       if (list) {
         const g = lay.cont ? 0 : BOX_GAP / 2;
         list.ps.forEach(q => {
-          const mat = face || std({ color: new T3.Color(rgb(placeholderRGB(s), (ps.hash(q.k, q.r) % 15) - 7)), roughness: fin.r, side: T3.FrontSide });
+          // coi minimali (q.u) la faccia del pezzo
+          const mat = (q.u ? photo(q.u, fin) : face) || std({ color: new T3.Color(rgb(placeholderRGB(s), (ps.hash(q.k, q.r) % 15) - 7)), roughness: fin.r, side: T3.FrontSide });
           place(q.w - 2 * g, q.h - 2 * g, q.x + q.w / 2, q.y + q.h / 2, ctPieceUV(q, lay, list.turn, g), mat);
         });
       } else {

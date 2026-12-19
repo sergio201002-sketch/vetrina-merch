@@ -250,10 +250,14 @@ function plFloorRects(poly) {
    ════════════════════════════════════════════════════════════ */
 const plFace = (w, h, bg, tf, extra = '') => `<div class="bx pwf" style="width:${w.toFixed(1)}px;height:${h.toFixed(1)}px;background:${bg};transform:${tf}${extra}"></div>`;
 const plT3 = (x, y, z, r) => `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,${z.toFixed(1)}px)${r ? ' ' + r : ''}`;
-/* parallelepipedo lungo il muro: da a a b, da y0 a y1 (cm da terra), spesso t centrato; ea / eb = senza testa (attaccato) */
-function plBox(a, b, y0, y1, t, ea, eb, top) {
+/* parallelepipedo lungo il muro: da a a b, da y0 a y1 (cm da terra), spesso t centrato; ea / eb = senza testa (attaccato).
+   tile = le facce (1 = +z, -1 = -z) dentro al negozio: classe ptile e background-position = dove sta la faccia sul muro
+   (x dall'inizio del muro, y da 1000 cm da terra in giù), per il rivestimento con la mattonella (roomgl.js) */
+function plBox(a, b, y0, y1, t, ea, eb, top, tile) {
   const L = b - a, H = y1 - y0; if (L < 0.2 || H < 0.2) return '';
-  let h = plFace(L, H, PL_C.face, plT3(a, -y1, t / 2)) + plFace(L, H, PL_C.face, plT3(a, -y1, -t / 2)) + plFace(L, t, top, plT3(a, -y1, t / 2, 'rotateX(-90deg)'));
+  const fc = sd => { const f = plFace(L, H, PL_C.face, plT3(a, -y1, sd * t / 2), tile && tile.includes(sd) ? `;background-position:${(-a).toFixed(1)}px ${(y1 - 1000).toFixed(1)}px` : '');
+    return tile && tile.includes(sd) ? f.replace('class="bx pwf"', 'class="bx pwf ptile"') : f; };
+  let h = fc(1) + fc(-1) + plFace(L, t, top, plT3(a, -y1, t / 2, 'rotateX(-90deg)'));
   if (y0 > 0.5) h += plFace(L, t, PL_C.jamb, plT3(a, -y0, t / 2, 'rotateX(-90deg)'));
   if (!ea) h += plFace(t, H, PL_C.jamb, plT3(a, -y1, t / 2, 'rotateY(90deg)'));
   if (!eb) h += plFace(t, H, PL_C.jamb, plT3(b, -y1, t / 2, 'rotateY(90deg)'));
@@ -263,14 +267,15 @@ function plBox(a, b, y0, y1, t, ea, eb, top) {
 function plWall3D(w, i, J) {
   const g = plG(w), rot = `rotateY(${(Math.atan2(-g.uz, g.ux) * 180 / Math.PI).toFixed(3)}deg)`;
   let full = '', low = '';
+  const tile = plInfo && plInfo.perim.has(w.id) ? [plWallSide(w)] : [1, -1];   // rivestimento: dentro al negozio (le pareti interne da tutti e due i lati)
   plPieces(w, J).forEach(p => {
     if (p.glass) {
       const gw = p.b - p.a, gh = p.y1 - p.y0, f = 5, fr = (x, y, w, h) => [1, -1].map(s => plFace(w, h, PL_C.frame, plT3(p.a + x, -(p.y0 + y + h), s * 0.8))).join('');
       full += plFace(gw, gh, PL_C.glass, plT3(p.a, -p.y1, 0)) + fr(0, 0, f, gh) + fr(gw - f, 0, f, gh) + fr(0, 0, gw, f) + fr(0, gh - f, gw, f) + (gw > 160 ? fr(gw / 2 - f / 2, 0, f, gh) : '');
       return;
     }
-    full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top);
-    if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low);
+    full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top, tile);
+    if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low, tile);
   });
   // porta d'ingresso (muri del perimetro): a vetri col telaio, a due ante se è larga, maniglioni in acciaio; le porte interne restano aperte
   if (plInfo && plInfo.perim.has(w.id)) plDoorsOf(w).forEach(d => {
@@ -1013,7 +1018,7 @@ const PL_GLY = {
   logo: '<circle cx="5.5" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.2 6h2.6M4.2 8h2.2M4.2 10h2.6M4.2 6v4M10.5 6h4M10.5 8h3M10.5 10h4" stroke="currentColor" stroke-width="1.3" fill="none"/>',
   link: '<path d="M6.6 9.4a2.9 2.9 0 0 0 4.1 0l2.5-2.5a2.9 2.9 0 0 0-4.1-4.1L8 3.9M9.4 6.6a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['pic', 'Quadro'], ['logo', 'Logo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['logo', 'Logo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
@@ -1112,11 +1117,62 @@ function plAmbHTML() {
   const row = (k, lab, opts) => `<div class="s" style="margin:8px 0 4px">${lab}</div><div class="btns" style="margin:0">${Object.entries(opts).map(([v, n]) => `<button class="btn ${A[k] === v ? 'dark' : ''}" onclick="plAmbSet('${k}','${v}')" ${off ? 'disabled' : ''}>${Array.isArray(n) ? n[0] : n.name || n}</button>`).join('')}</div>`;
   return `<h4>Luce e pavimento del 3D</h4>
     <div class="btns"><button class="btn ${!off ? 'dark' : ''}" onclick="plAmbSet('off', false)">Realistico</button><button class="btn ${off ? 'dark' : ''}" onclick="plAmbSet('off', true)" title="Il 3D di prima: più leggero, foto senza luci">Semplice</button></div>
-    ${row('l', 'Luce', AMB_LIGHTS)}${row('f', 'Pavimento del negozio', AMB_FLOORS)}${row('w', 'Pareti', AMB_WALLS)}
+    ${row('l', 'Luce', AMB_LIGHTS)}${row('f', 'Pavimento del negozio', AMB_FLOORS).replace(/<\/div>$/, `<button class="btn ${A.f === 'pt' ? 'dark' : ''}" onclick="plTilePick('f')" ${off ? 'disabled' : ''} title="Un prodotto del catalogo posato sul pavimento del negozio">Mattonella…</button></div>`)}
+    ${!off ? plTileHTML(A, 'f') : ''}${row('w', 'Pareti', AMB_WALLS).replace(/<\/div>$/, `<button class="btn ${A.w === 'pt' ? 'dark' : ''}" onclick="plTilePick('w')" ${off ? 'disabled' : ''} title="Le pareti del negozio rivestite con un prodotto del catalogo, dal pavimento al soffitto">Mattonella…</button></div>`)}
+    ${!off ? plTileHTML(A, 'w') : ''}
     <div class="s" style="margin:10px 0 4px">Luci del negozio${(room.plan.lights || []).length ? ` · ${room.plan.lights.length}` : ''}</div>
     <div class="btns" style="margin:0"><button class="btn" onclick="plTool('spot')">+ Faretto</button><button class="btn" onclick="plTool('led')">+ Striscia LED</button>
       <button class="btn" onclick="plSpotsOnItems()" title="Un faretto davanti a ogni box ed espositore, puntato su di lui">Faretti su ogni box</button></div>
     <div class="s" style="margin-top:8px">${ui.roomGL === false ? 'Accendi il 3D veloce (bottone 3D in alto) per vedere luci e materiali.' : 'Le vetrine e le finestre della pianta fanno entrare la luce; i prodotti lucidi e lappati riflettono, quelli opachi no.'}</div>`;
+}
+/* ── pavimento e pareti del negozio con una mattonella del catalogo (luce3d.js ambTileFloor):
+   amb.f = 'pt' + amb.ft = { k, o, off } (pavimento), amb.w = 'pt' + amb.wt (pareti, dentro al negozio, da terra al soffitto) ── */
+let plTileQ = null, plTileFor = 'f';   // ricerca e per cosa (pavimento / pareti), mentre si sceglie (null = lista chiusa)
+const plTileKey = w => w === 'w' ? 'wt' : 'ft';
+function plTileHTML(A, w) {
+  const t = A[plTileKey(w)] || {}, s = A[w] === 'pt' && SAMPLE[t.k];
+  let h = '';
+  if (s) {
+    const sz = parseSize(s.z), sq = sz && Math.abs(sz[0] - sz[1]) < 0.5, m = minimaliOf(s), seg = (k, opts, cur) => `<div class="btns" style="margin:4px 0 0">${opts.map(([v, l, tip]) => `<button class="btn ${String(cur) === String(v) ? 'dark' : ''}" title="${tip || ''}" onclick="plTileSet('${w}', '${k}', '${v}')">${l}</button>`).join('')}</div>`;
+    h += `<div style="display:flex;gap:8px;align-items:center;margin:8px 0 2px"><span style="flex:none;width:38px;height:38px;border-radius:6px;background-size:cover;background-position:center;${swatchStyle(s)}"></span>
+      <div style="font-size:12.5px;line-height:1.3"><b>${esc(s.s)}</b> ${esc(s.c)}<br><span style="color:var(--mid)">${esc(fmt(s.z))} · ${esc(s.f[0] || '')}</span></div></div>
+      ${sq ? '' : seg('o', w === 'w' ? [['h', 'Orizzontale', 'Il lato lungo in orizzontale'], ['v', 'Verticale', 'Il lato lungo in verticale']] : [['h', 'Lato lungo ↔', 'Il lato lungo lungo la larghezza del negozio'], ['v', 'Lato lungo ↕', 'Il lato lungo lungo la profondità del negozio']], t.o === 'v' ? 'v' : 'h')}
+      ${s.cont ? '' : seg('off', POSA_OFF.map(([v, l, tip]) => [v, l, tip]), +t.off || 0)}
+      <div class="s" style="margin-top:6px">${m ? `Posata con le grafiche vere del prodotto (${m.f.length} ${m.f.length > 1 ? 'facce diverse' : 'faccia'}), girate come fa il posatore.` : 'Per questo colore non ci sono i minimali: la foto del campione, girata pezzo per pezzo.'} Si vede nel 3D realistico, nel tour e nelle foto della proposta.</div>`;
+  }
+  if (plTileQ != null && plTileFor === w) h += `<div style="margin-top:8px"><input id="plTileQ" value="${esc(plTileQ)}" placeholder="Cerca serie, colore, formato o codice…" oninput="plTileQ=this.value; plTileList()" style="width:100%;box-sizing:border-box">
+      <div id="plTileRes" style="max-height:300px;overflow:auto;margin-top:6px">${plTileListHTML()}</div><div class="btns"><button class="btn" onclick="plTilePick(null)">Chiudi</button></div></div>`;
+  return h;
+}
+function plTileListHTML() {
+  const q = normTxt(plTileQ || '').split(/\s+/).filter(Boolean);
+  let L = expandFin(SAMPLES).filter(s => !s.toz && !s.sp && parseSize(s.z));
+  if (q.length) L = L.filter(s => { const t = normTxt([s.b, s.s, s.c, fmt(s.z), s.z, (s.k || []).join(' '), s.f[0]].join(' ')); return q.every(w => t.includes(w)); });
+  else L = L.filter(s => minimaliOf(s));   // senza ricerca: quelli con le grafiche vere
+  L.sort((a, b) => (minimaliOf(b) ? 1 : 0) - (minimaliOf(a) ? 1 : 0));
+  const n = L.length; L = L.slice(0, 60);
+  if (!n) return `<div class="s">${q.length ? 'Nessun prodotto trovato' : 'Scrivi la serie o il colore'}</div>`;
+  return L.map(s => `<button class="btn" data-k="${esc(s.key)}" onclick="plTileSet(plTileFor, 'k', this.dataset.k)" style="display:flex;width:100%;gap:8px;align-items:center;text-align:left;margin:0 0 4px;padding:5px 8px">
+    <span style="flex:none;width:30px;height:30px;border-radius:5px;background-size:cover;background-position:center;${swatchStyle(s)}"></span>
+    <span style="font-size:12px;line-height:1.25;font-weight:600"><b>${esc(s.s)}</b> ${esc(s.c)}<br><span style="color:var(--mid);font-weight:500">${esc(fmt(s.z))} · ${esc(s.f[0] || '')}${minimaliOf(s) ? ' · <b style="color:#1f7a3a">grafiche vere</b>' : ''}</span></span></button>`).join('')
+    + (n > 60 ? `<div class="s">Altri ${n - 60}: scrivi di più</div>` : '');
+}
+function plTileList() { const el = document.getElementById('plTileRes'); if (el) el.innerHTML = plTileListHTML(); }
+/* w = 'f' pavimento / 'w' pareti: apre la scelta (se c'era già una mattonella, prima torna quella); null = chiude */
+function plTilePick(w) {
+  if (w) { if (plTileFor !== w) plTileQ = null; plTileFor = w; plTileQ = plTileQ || ''; } else plTileQ = null;
+  const A = room.plan.amb || {}, t = w && A[plTileKey(w)];
+  if (w && A[w] !== 'pt' && t && SAMPLE[t.k]) { plAmbSet(w, 'pt'); return; }
+  const el = document.getElementById('plAmbSec'); if (el) el.innerHTML = plAmbHTML();
+  const i = document.getElementById('plTileQ'); if (i) try { i.focus({ preventScroll: true }); } catch (e) {}
+}
+function plTileSet(w, k, v) {
+  const A = Object.assign({}, AMB_DEF, room.plan.amb || {}), K = plTileKey(w), t = Object.assign({}, A[K] || {});
+  if (k === 'k') { t.k = v; plTileQ = null; } else if (k === 'off') t.off = +v; else t[k] = v;
+  room.plan.amb = Object.assign(A, { [w]: 'pt', [K]: t });
+  saveRoom(); renderRoom();
+  const el = document.getElementById('plAmbSec'); if (el) el.innerHTML = plAmbHTML();
+  if (ui.roomGL === false) toast('La mattonella si vede col 3D veloce acceso (bottone 3D in alto)');
 }
 function plAmbSet(k, v) {
   room.plan.amb = Object.assign({}, AMB_DEF, room.plan.amb || {}, { [k]: v });
@@ -1775,7 +1831,7 @@ function plSideRefresh() {
       ${inp('Altezza', 'h', plWH(el))}
       <div class="s">Asse ${plFmt(g.L)} cm · ${plFmt(((Math.atan2(-g.uz, g.ux) * 180 / Math.PI) + 360) % 360)}°${ds ? ` · ${ds} tra porte e finestre` : ''}. Più basso dei muri = muretto (grigio chiaro nella pianta).</div>
       <div class="btns"><button class="btn" onclick="plWallDoor('door')">+ Porta</button><button class="btn" onclick="plWallDoor('win')">+ Finestra</button>
-        <button class="btn" onclick="plWallPic('pic')" title="Un quadro con la tua foto, sulla faccia del muro dentro al negozio">+ Quadro</button><button class="btn" onclick="plWallPic('logo')">+ Logo</button>
+        <button class="btn" onclick="plWallPic('logo')" title="Il logo sulla faccia del muro dentro al negozio">+ Logo</button>
         <button class="btn" onclick="plSplit()" title="Due muri con uno spigolo nel mezzo: trascinandolo il muro si piega">Dividi in due</button></div>
       ${plPicsOf(el).length ? `<div class="s">Sul muro</div><div class="btns">${plPicsOf(el).sort((a, b) => a.c - b.c).map(q => `<button class="btn" onclick="plPick('pic', '${q.id}')">${plIsLogo(q) ? 'Logo' + (q.logo ? ' ' + esc(PL_LOGOS[q.logo][0]) : '') : 'Quadro ' + plFmt(q.w) + '×' + plFmt(q.h)}</button>`).join('')}</div>` : ''}${tail(false)}`;
   } else if (s.k === 'door') {

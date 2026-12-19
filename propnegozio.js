@@ -1174,6 +1174,12 @@ function ppProdData(N) {
     const n = N.get(base.get(o.id) || o.id), nm = d.mode === 'box' ? ppBoxName(c) : c.name;
     c.slots.forEach(k => { const sm = k && SAMPLE[k]; if (!sm) return; let e = by.get(k); if (!e) by.set(k, e = { k, s: sm, n: new Set(), names: new Set() }); if (n) e.n.add(n); e.names.add(nm); });
   });
+  // pavimento e pareti del negozio con una mattonella (Luce e pavimento del 3D)
+  const A = room.plan.amb || {};
+  [['f', 'ft', 'Pavimento del negozio'], ['w', 'wt', 'Pareti del negozio']].forEach(([w, K, nm]) => {
+    const k = !A.off && A[w] === 'pt' && A[K] && A[K].k, sm = k && SAMPLE[k]; if (!sm) return;
+    let e = by.get(k); if (!e) by.set(k, e = { k, s: sm, n: new Set(), names: new Set() }); e.names.add(nm);
+  });
   const G = new Map();
   by.forEach(e => { const t = glTitle(e.s.s); if (!G.has(t)) G.set(t, { t, b: e.s.b, list: [] }); G.get(t).list.push(e); });
   return [...G.values()].sort((a, b) => a.t.localeCompare(b.t, 'it')).map(g => { g.list.sort((a, b) => String(a.s.c).localeCompare(String(b.s.c), 'it')); return g; });

@@ -475,7 +475,19 @@ function posaGrout(s, cont) { const t = backTint(s); return t ? `rgb(${cont ? t 
    col: sfalsate le colonne in altezza invece delle file di lato (pezzi in verticale: si sfalsa lungo il lato lungo).
    null se i pezzi sono più di max (formati piccolissimi).
    posaPieceList: i pezzi con la grafica di ognuno (p.v, una di BOX_VAR) e se la foto va girata di 90° (turn); posaPiecesHTML li disegna */
+/* minimali (minimali.js): le grafiche vere del prodotto, più facce diverse per lo stesso formato e colore. Coi minimali ogni
+   pezzo della posa prende una faccia (mai la stessa del pezzo accanto e di quello sotto) girata solo come la gira il posatore:
+   dritta o capovolta (i quadrati anche di 90°), mai specchiata. { f: foto, wh: [l, h] in pixel } o null */
+function minimaliOf(s) {
+  const M = window.MINIMALI; if (!M || !s || s.toz) return null;
+  const k = [s.key, s.base, s.pkey].find(x => x && M[x]); if (k) return M[k];
+  const C = window.MINIMALI_COD || {}, c = (s.k || []).find(x => C[String(x).toUpperCase()]);   // per codice: anche le Novità
+  return c ? C[String(c).toUpperCase()] : null;
+}
+const MIN_VAR = ['', 'rotate(180deg)'], MIN_VAR_SQ = ['', 'rotate(90deg)', 'rotate(180deg)', 'rotate(270deg)'];
 function posaPieceList(s, W, H, lay, B, R, hash, max = 600) {
+  const mins = !lay.cont && minimaliOf(s);
+  if (mins) return posaMinList(s, W, H, lay, B, R, hash, max, mins);
   const { tw, th, cont } = lay, k = photoKey(s), url = hasPhoto(s) ? imgFor(k) : null, col = lay.col && lay.off && !cont;
   // posa continua: la foto si gira solo se il foglio è posato di traverso rispetto alla foto, anche se è quasi quadrata
   const wh = cont && url && dimOf(k), turn = wh ? Math.abs(wh[0] - wh[1]) > 1 && (wh[1] > wh[0]) !== (th > tw) : !!url && photoTurn(k, th > tw);
@@ -497,6 +509,23 @@ function posaPieceList(s, W, H, lay, B, R, hash, max = 600) {
   });
   return { ps, turn, url, k };
 }
+/* la posa coi minimali: stessi pezzi, ma ogni pezzo ha la sua faccia (p.u) */
+function posaMinList(s, W, H, lay, B, R, hash, max, mins) {
+  const { tw, th } = lay, col = lay.col && lay.off, wh = mins.wh, turn = !!wh && Math.abs(wh[0] - wh[1]) > 1 && (wh[1] > wh[0]) !== (th > tw);
+  const ps = !col ? boxPieces(W, H, tw, th, lay.off, B, R, lay.mid)
+    : boxPieces(H, W, th, tw, lay.off, false, B, false, lay.mid).map(p => ({ r: p.r, k: p.k, x: p.y, y: p.x, w: p.h, h: p.w, ox: p.oy, oy: p.ox, full: p.full }));
+  if (ps.length > max) return null;
+  const n = mins.f.length, got = new Map();
+  ps.forEach(p => {
+    const lf = got.get(p.r + '|' + (p.k - 1)), dn = got.get((p.r - 1) + '|' + p.k), h = hash(p.r, p.k);
+    let f = h % n;
+    for (let t = 0; t < n && ((lf != null && f === lf) || (n > 2 && dn != null && f === dn)); t++) f = (f + 1) % n;
+    got.set(p.r + '|' + p.k, f);
+    const vars = p.full && lay.sq ? MIN_VAR_SQ : MIN_VAR;
+    p.u = mins.f[f]; p.v = vars[(h >>> 8) % vars.length];
+  });
+  return { ps, turn, url: mins.f[0], k: null, min: true };
+}
 function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
   const list = posaPieceList(s, W, H, lay, B, R, hash, max); if (!list) return null;
   const { tw, th, cont } = lay, { turn, url } = list, g = cont ? 0 : BOX_GAP / 2, out = [];
@@ -504,7 +533,7 @@ function posaPiecesHTML(s, W, H, lay, B, R, hash, r, grout, max = 600) {
     const w = p.w - 2 * g, h = p.h - 2 * g, fx = p.w / tw, fy = p.h / th;
     const [ew, eh, sx, sy] = turn ? [h, w, fy, fx] : [w, h, fx, fy];     // foto girata di 90°: il pezzo si disegna coricato e si gira
     const pos = !cont ? '0 0' : turn ? `${rn(-p.oy * r)}px ${rn(-(tw - p.ox - w) * r)}px` : `${rn(-p.ox * r)}px ${rn(-p.oy * r)}px`;   // pezzo tagliato: la sua parte di foglio
-    const bg = url ? `background-image:url(${url});background-size:${rn(100 / sx)}% ${rn(100 / sy)}%;background-position:${pos};background-repeat:no-repeat;background-color:${grout}`
+    const bg = url ? `background-image:url(${p.u || url});background-size:${rn(100 / sx)}% ${rn(100 / sy)}%;background-position:${pos};background-repeat:no-repeat;background-color:${grout}`
       : `background:${rgb(placeholderRGB(s), (hash(p.k, p.r) % 15) - 7)}`;
     out.push(`<div class="bx" style="width:${rn(ew * r)}px;height:${rn(eh * r)}px;${bg};transform:translate3d(${rn(p.x + g)}px,${rn(p.y + g)}px,0.1px) scale(${(1 / r).toFixed(5)}) translate(${rn(w * r / 2)}px,${rn(h * r / 2)}px)${turn ? ' rotate(90deg)' : ''} ${p.v} translate(${rn(-ew * r / 2)}px,${rn(-eh * r / 2)}px)"></div>`);
   });

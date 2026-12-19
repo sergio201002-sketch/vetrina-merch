@@ -169,6 +169,70 @@ function ambCeilUff(W, D, store, aniso, max = 2048) {
   });
   return { map: ambTex(map, false, false, store, aniso), glow: ambTex(glow, false, true, store, aniso) };
 }
+/* ── pavimento del negozio con una mattonella del catalogo: room.plan.amb.f = 'pt', amb.ft = { k campione, o 'h'/'v', off } ──
+   un blocco di pezzi di circa 4 m, disegnato su una tela e ripetuto. Coi minimali (minimali.js) ogni pezzo ha la sua faccia,
+   dritta o capovolta (i quadrati anche di 90°), mai uguale a quella del pezzo accanto e di quello sotto; senza minimali la
+   foto del campione girata e specchiata come nel box in posa. Fuga di 2-3 mm del colore della mattonella, più scura.
+   Tela: x = x del negozio, y = profondità (z); pezzi dall'angolo 0, 0 della pianta, lato lungo lungo x ('h') o lungo z ('v') */
+function ambTileBlock(s, o) {
+  const sz = s && !s.toz && parseSize(s.z); if (!sz) return null;
+  o = o || {};
+  const [a, z] = sorted2(sz), sq = Math.abs(a - z) < 0.5, vert = !sq && o.o === 'v';
+  const tw = vert ? a : z, th = vert ? z : a, off = s.cont ? 0 : +o.off || 0, per = off ? Math.round(1 / off) : 1;
+  const nx = Math.max(2, Math.round(420 / tw)), ny = Math.max(per, Math.ceil(Math.max(2, Math.round(420 / th)) / per) * per);
+  return { tw, th, off, nx, ny, BW: nx * tw, BH: ny * th, sq };
+}
+const ctxVar = (x, v) => String(v || '').split(' ').forEach(t => {   // le trasformazioni CSS dei pezzi (BOX_VAR, MIN_VAR) sulla tela
+  const m = /(rotate|scaleX|scaleY)\((-?[\d.]+)/.exec(t); if (!m) return;
+  if (m[1] === 'rotate') x.rotate(+m[2] * Math.PI / 180); else if (m[1] === 'scaleX') x.scale(+m[2], 1); else x.scale(1, +m[2]);
+});
+function ambTileFloor(s, o, store, aniso, done) {
+  const T3 = window.THREE, B = ambTileBlock(s, o); if (!B) return null;
+  const fin = ctFinish(s), mins = typeof minimaliOf === 'function' ? minimaliOf(s) : null, mob = typeof RGL_PHONE !== 'undefined' && RGL_PHONE;
+  const px = Math.min(6, (mob ? 1800 : 3600) / Math.max(B.BW, B.BH)), cw = Math.round(B.BW * px), ch = Math.round(B.BH * px), g = Math.max(1, 0.25 * px);
+  const grout = posaGrout(s, false), n = mins ? mins.f.length : 1;
+  // i pezzi del blocco e la faccia di ognuno
+  const hash = (a, b) => { let v = Math.imul(a + 1, 73856093) ^ Math.imul(b + 1, 19349663) ^ 0x5bd1e995; v = Math.imul(v ^ (v >>> 13), 1274126177); return (v ^ (v >>> 16)) >>> 0; };
+  const P = [], got = new Map();
+  for (let r = 0; r < B.ny; r++) {
+    const sh = ((r * B.off) % 1) * B.tw;
+    for (let c = 0; c < B.nx; c++) {
+      const h = hash(r, c), vars = mins ? (B.sq ? MIN_VAR_SQ : MIN_VAR) : (B.sq ? BOX_VAR_SQ : BOX_VAR);
+      let f = h % n;
+      const lf = got.get(r + '|' + (c - 1)), dn = got.get((r - 1) + '|' + c);
+      for (let t = 0; t < n && ((lf != null && f === lf) || (n > 2 && dn != null && f === dn)); t++) f = (f + 1) % n;
+      got.set(r + '|' + c, f);
+      P.push({ x: c * B.tw + sh, y: r * B.th, f, v: vars[(h >>> 8) % vars.length] });
+    }
+  }
+  const each = fn => P.forEach(p => (p.x + B.tw > B.BW + 0.01 ? [p.x, p.x - B.BW] : [p.x]).forEach(x0 => fn(p, x0)));   // l'ultimo pezzo sfalsato rientra da sinistra
+  const cv = ctCanvas(cw, ch, x => { x.fillStyle = grout; x.fillRect(0, 0, cw, ch); x.fillStyle = rgb(placeholderRGB(s), 0); each((p, x0) => x.fillRect(x0 * px + g / 2, p.y * px + g / 2, B.tw * px - g, B.th * px - g)); });
+  const map = new T3.CanvasTexture(cv);
+  // rilievo: solo le fughe (la piastrella è liscia; la sua finitura la dà la ruvidità)
+  const mk = Math.min(1, 1024 / Math.max(cw, ch)), mask = ctCanvas(Math.round(cw * mk), Math.round(ch * mk), x => {
+    x.fillStyle = '#000'; x.fillRect(0, 0, cw, ch); x.fillStyle = '#fff'; const q = px * mk, gg = Math.max(1, g * mk);
+    each((p, x0) => x.fillRect(x0 * q + gg / 2, p.y * q + gg / 2, B.tw * q - gg, B.th * q - gg));
+  });
+  const normalMap = new T3.CanvasTexture(ctNormalCanvas(mask, 1.4, 1024)); mask.width = mask.height = 0;
+  [map, normalMap].forEach((t, i) => Object.assign(t, { flipY: false, wrapS: T3.RepeatWrapping, wrapT: T3.RepeatWrapping, anisotropy: aniso || 1, encoding: i ? T3.LinearEncoding : T3.sRGBEncoding }));
+  if (store) store.push(map, normalMap);
+  // le foto: i minimali, o la foto del campione
+  const urls = mins ? mins.f : hasPhoto(s) ? [imgFor(photoKey(s))] : [];
+  const ready = Promise.all(urls.map(u => new Promise(res => { const im = new Image(); im.decoding = 'async'; im.onload = () => res(im); im.onerror = () => res(null); im.src = u; }))).then(ims => {
+    if (!ims.some(Boolean)) return;
+    const x = cv.getContext('2d');
+    each((p, x0) => {
+      const im = ims[p.f] || ims.find(Boolean), iw = im.naturalWidth, ih = im.naturalHeight;
+      const turn = Math.abs(iw - ih) > 2 && (ih > iw) !== (B.th > B.tw);   // foto coricata in un pezzo in piedi (o il contrario)
+      const w = B.tw * px - g, h = B.th * px - g, [ew, eh] = turn ? [h, w] : [w, h];
+      x.save(); x.beginPath(); x.rect(x0 * px + g / 2, p.y * px + g / 2, w, h); x.clip();
+      x.translate((x0 + B.tw / 2) * px, (p.y + B.th / 2) * px); if (turn) x.rotate(Math.PI / 2); ctxVar(x, p.v);
+      x.drawImage(im, -ew / 2, -eh / 2, ew, eh); x.restore();
+    });
+    map.needsUpdate = true; if (done) done();
+  });
+  return { map, normalMap, rep: B.BW, rx: B.BW, ry: B.BH, ns: 0.6, r: Math.max(0.1, fin.r), env: Math.min(0.8, fin.env), fin, ready, tile: true };
+}
 function ambWall(k, store, aniso) { return Object.assign(ambPair(ctPlasterCanvas((AMB_WALLS[k] || AMB_WALLS.bia)[1], false), 2.2, store, aniso), { rep: 150, env: 0.27 }); }
 
 /* la finitura del prodotto decide la superficie: r ruvidità, cc vetrificato (lucido sopra), n rilievo, env riflessi */
