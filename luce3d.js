@@ -85,7 +85,7 @@ function ctFloorCanvas(k) {
     for (let i = 0; i < 2; i++) for (let j = 0; j < 2; j++) {
       const v = (Math.random() - 0.5) * 7, X = i * t, Y = j * t;
       x.save(); x.beginPath(); x.rect(X, Y, t, t); x.clip();
-      x.fillStyle = `rgb(${Math.round(201 + v)},${Math.round(199 + v)},${Math.round(195 + v)})`; x.fillRect(X, Y, t, t);
+      x.fillStyle = `rgb(${Math.round(192 + v)},${Math.round(190 + v)},${Math.round(186 + v)})`; x.fillRect(X, Y, t, t);
       x.translate(X, Y); ctClouds(x, t, t, 10, 120, 320, ['#bdbab4', '#d6d4cf'], 0.09);
       for (let g = 0; g < 7; g++) {   // venature: linee lunghe e morbide, quasi invisibili
         let px = Math.random() * t, py = Math.random() * t; const ang = Math.random() * 6.28, len = 150 + Math.random() * 400;
@@ -97,7 +97,8 @@ function ctFloorCanvas(k) {
     }
     ctDots(x, W, H, 9000, 0.3, 1, ['rgba(0,0,0,.05)', 'rgba(255,255,255,.07)']);
     ctNoise(x, W, H, 5);
-    x.fillStyle = '#b3b0a9'; for (let i = 0; i < 2; i++) { x.fillRect(i * t, 0, 2.2, H); x.fillRect(0, i * t, W, 2.2); }
+    // fughe: 3 mm più scure, con il bordo della piastrella appena smussato (una riga chiara accanto)
+    for (let i = 0; i < 2; i++) { x.fillStyle = 'rgba(255,255,255,.18)'; x.fillRect(i * t + 3, 0, 1.5, H); x.fillRect(0, i * t + 3, W, 1.5); x.fillStyle = '#8f8c86'; x.fillRect(i * t, 0, 3, H); x.fillRect(0, i * t, W, 3); }
   });
   return ctCanvas(512, 512, (x, W, H) => {
     x.fillStyle = '#d3d0ca'; x.fillRect(0, 0, W, H);
