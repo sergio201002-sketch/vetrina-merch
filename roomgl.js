@@ -301,7 +301,8 @@ const RoomGL = {
     let re = false;
     if (this.ceil) {
       const e = this.camera.position.clone().applyMatrix4(this.U.uW2S.value);   // occhi nelle misure del negozio (y in giù)
-      this.ceilIn = -e.y < (room.h || 300) - 2 && e.x > 0 && e.x < room.w && e.z > 0 && e.z < room.d;
+      const m = this.ceilAll || 0;   // foto della proposta: anche con la telecamera appena fuori (m cm)
+      this.ceilIn = -e.y < (room.h || 300) - 2 && e.x > -m && e.x < room.w + m && e.z > -m && e.z < room.d + m;
       this.ceil.visible = this.ceilIn;
     }
     if (this.real && this.U) { this.aoTick(); if (this.reflOn && this.floors.length) re = this.reflPass(); }
@@ -514,6 +515,65 @@ const RoomGL = {
     this.scene.background = bg; this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();   // alla prossima immagine torna la densità dello schermo (durante le foto della proposta resta quella: niente ridimensionamenti)
     const c = this.camera; c.updateMatrixWorld();
     return { url, w: W * pr, h: H * pr, pts: pts.map(([x, y, z]) => { const v = new T.Vector3(x, y, z).applyMatrix4(this.view.matrix).project(c); return [(v.x + 1) / 2, (1 - v.y) / 2]; }) };
+  },
+  /* foto «vera» della proposta: la stessa vista disegnata o.n volte, ogni volta spostata di una frazione di pixel e con la luce
+     delle ombre spostata di poco (o.soft), poi la media: bordi lisci e ombre morbide come quelle delle luci grandi.
+     o.ceil = soffitto anche con la telecamera fuori dal negozio fino a o.ceil cm; o.exp = esposizione; o.bg = fondo;
+     o.grade = come una foto: un po' di contrasto, appena più caldo (o.warm false: no, per il fondo bianco), gli angoli appena più scuri (o.vig); o.tick(k, n) a ogni giro */
+  async shotHQ(pr, pts = [], hide = null, o = {}) {
+    if (!this.on || !this.rdr || !this.updateCamera()) return null;
+    const T = this.T, W = this._w, H = this._h, bg = this.scene.background, c = this.camera, n = Math.max(1, Math.min(255, o.n || 12));
+    this.rdr.setPixelRatio(pr); this.rdr.setSize(W, H, false); this._pr = pr;
+    this.updateMatrices(true);
+    const gl = this.rdr.getContext(), w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    const px = new Uint8Array(w * h * 4), acc = new Uint16Array(w * h * 3), bgc = new T.Color(o.bg != null ? o.bg : 0xffffff);
+    const sh = (this.lights || []).map(q => q.l).filter(l => l.castShadow), P0 = sh.map(l => l.position.clone()), T0 = sh.map(l => l.target ? l.target.position.clone() : new T.Vector3());
+    const e0 = this.rdr.toneMappingExposure, pm = c.projectionMatrix.clone();
+    const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };   // punti ben sparsi
+    if (o.exp) this.rdr.toneMappingExposure = e0 * o.exp;
+    this.ceilAll = +o.ceil || 0;
+    try {
+      for (let k = 0; k < n; k++) {
+        this.updateVisibility(); if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
+        this.scene.background = bgc;
+        c.projectionMatrix.copy(pm);
+        if (n > 1) { c.projectionMatrix.elements[8] += (hal(k + 1, 2) - 0.5) * 2 / w; c.projectionMatrix.elements[9] += (hal(k + 1, 3) - 0.5) * 2 / h; }
+        c.projectionMatrixInverse.copy(c.projectionMatrix).invert();
+        const a = hal(k + 1, 5) * Math.PI * 2, r = n > 1 ? Math.sqrt(hal(k + 1, 7)) * (o.soft || 0) : 0;
+        sh.forEach((l, i) => {
+          const d = P0[i].clone().sub(T0[i]), L = d.length(); let u = new T.Vector3(0, 1, 0).cross(d); if (u.lengthSq() < 1e-6) u = new T.Vector3(1, 0, 0).cross(d);
+          u.normalize(); const v = d.clone().cross(u).normalize();
+          l.position.copy(P0[i]).addScaledVector(u, Math.cos(a) * r * L).addScaledVector(v, Math.sin(a) * r * L); l.updateMatrixWorld();
+        });
+        this.draw();
+        gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        for (let p = 0, q = 0; p < px.length; p += 4, q += 3) { acc[q] += px[p]; acc[q + 1] += px[p + 1]; acc[q + 2] += px[p + 2]; }
+        if (o.tick) o.tick(k + 1, n);
+        await new Promise(res => setTimeout(res, 0));
+      }
+    } finally {
+      sh.forEach((l, i) => { l.position.copy(P0[i]); l.updateMatrixWorld(); });
+      c.projectionMatrix.copy(pm); c.projectionMatrixInverse.copy(pm).invert();
+      this.rdr.toneMappingExposure = e0; this.ceilAll = 0; this.scene.background = bg;
+      this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();
+    }
+    // la media, poi la curva (contrasto, caldo) e gli angoli
+    const g = o.grade || 0, lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = [1.012, 1, 0.982][ch];
+      for (let i = 0; i < 256; i++) { const x = i / 255, y = x + g * (x * x * (3 - 2 * x) - x); t[i] = Math.round(255 * Math.min(1, y * (g && o.warm !== false ? m : 1))); } return t; });
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const cx = cv.getContext('2d'), im = cx.createImageData(w, h), d = im.data, inv = 1 / n, vg = g ? (o.vig != null ? o.vig : 0.1) : 0;
+    for (let y = 0; y < h; y++) {
+      const src = (h - 1 - y) * w * 3, dst = y * w * 4, ny = (y / h - 0.5) * 2;
+      for (let x = 0; x < w; x++) {
+        const s = src + x * 3, t = dst + x * 4;
+        let f = 1; if (vg) { const nx = (x / w - 0.5) * 2, rr = (nx * nx + ny * ny) / 2; f = 1 - vg * rr * rr; }
+        d[t] = lut[0][(acc[s] * inv) | 0] * f; d[t + 1] = lut[1][(acc[s + 1] * inv) | 0] * f; d[t + 2] = lut[2][(acc[s + 2] * inv) | 0] * f; d[t + 3] = 255;
+      }
+    }
+    cx.putImageData(im, 0, 0);
+    const url = cv.toDataURL('image/jpeg', 0.9); cv.width = cv.height = 0;
+    c.updateMatrixWorld();
+    return { url, w, h, pts: pts.map(([x, y, z]) => { const v = new T.Vector3(x, y, z).applyMatrix4(this.view.matrix).project(c); return [(v.x + 1) / 2, (1 - v.y) / 2]; }) };
   },
   /* clic: il pezzo 3D sotto il dito → l'elemento della stanza CSS corrispondente */
   hit(x, y) {

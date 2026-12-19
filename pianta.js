@@ -369,7 +369,7 @@ function plWallIn(w, T) {
 }
 /* ── scatti per la proposta PDF messi sulla pianta (strumento Scatto): la telecamera in x, z a y cm da terra, che guarda
    il punto tx, tz. Senza 3D: nel PDF la foto la fa il 3D bello. Le viste prese camminando nel 3D non hanno tx, tz ── */
-const PL_SHOT_A = 390.8 / 229.6;   // proporzioni delle viste 3D nella pagina del PDF (PP_VIEW)
+const PL_SHOT_A = 420 / 270;   // proporzioni delle viste 3D nella pagina del PDF (PP_VIEW: a tutta pagina)
 const plShotEnd = v => v.tx != null ? { x: v.tx, z: v.tz } : { x: v.x + Math.sin(v.yaw * Math.PI / 180) * 300, z: v.z - Math.cos(v.yaw * Math.PI / 180) * 300 };
 /* il fondo dell'inquadratura alla distanza del punto guardato; cut: la parte che si libera dai muri, il centro della foto
    (60% della larghezza) fino a poco prima del punto guardato. I muri ai lati della foto restano */

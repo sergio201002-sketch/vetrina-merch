@@ -25,7 +25,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 const PP_MAX = 12;                     // viste scelte al massimo
 const PP_PR = RGL_PHONE ? 1.3 : 2;     // pixel delle immagini per ogni px della vista grande (1400 px): sul telefono meno, per la memoria
 const PP_PLAN = [26, 31, 318, 240];    // riquadro delle piante nella pagina (x, y, larghezza, altezza in mm)
-const PP_VIEW = [14.6, 34.4, 390.8, 229.6];
+const PP_VIEW = [0, 0, 420, 270];         // viste 3D: a tutta pagina, sopra il piede
 const PP_PINK = [230, 0, 126], PP_CYAN = [0, 160, 227];
 const ppNoLamp = u => u.el.classList.contains('plamp');   // dall'alto i faretti a soffitto resterebbero sospesi nel vuoto
 
@@ -635,7 +635,7 @@ const ppCountTxt = k => [k.n ? `${k.n} espositor${k.n === 1 ? 'e' : 'i'}` : '', 
 function plPropAsk() {
   if (!room || !room.plan) return;
   if (window.TOUR && TOUR.on) tourEnd();
-  const o = Object.assign({ plan: 1, dist: 1, top: 1, list: 1, prod: 1, cmp: 1, views: 1, swing: 1, box: 1, full: 0, sint: 0, dw: 1 }, ui.propPl || {});
+  const o = Object.assign({ plan: 1, dist: 1, top: 1, list: 1, prod: 1, cmp: 1, views: 1, real: 1, swing: 1, box: 1, full: 0, sint: 0, dw: 1 }, ui.propPl || {});
   const P = plProps(), multi = !!(P && P.length > 1), cnt = (multi ? P.map(ppPropItems) : [room.items]).map(ppCountOf);
   const nsw = Math.max(...cnt.map(k => k.sw)), nbx = Math.max(...cnt.map(k => k.bx)), S = room.plan.shots || [], cl = clients[room.client];
   const row = (k, t, d, off) => `<label class="sch-one"${off ? ' style="opacity:.45"' : ''}><input type="checkbox" data-k="${k}"${o[k] && !off ? ' checked' : ''}${off ? ' disabled' : ''}>
@@ -661,7 +661,8 @@ function plPropAsk() {
       ${row('list', 'Elenco espositori con i numeri', 'Un numero su ogni espositore e box nella pianta e nella vista dall\'alto; la tabella con nome, modello, codice d\'ordine, misure L × P × H e il riepilogo delle quantità')}
       ${row('prod', 'Prodotti esposti', 'Tutte le serie e i colori, con la foto, il codice e in quale espositore stanno')}
       ${multi ? row('cmp', 'Confronto tra le proposte', 'Dopo la copertina: le proposte una accanto all\'altra, con la piantina, quanti espositori e box, campioni, serie e spazio a terra') : ''}
-      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, 5 viste intorno agli espositori, con i muri davanti abbassati" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "5 viste intorno agli espositori, da dove si vede il davanti dei box, con i muri davanti abbassati (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
+      ${row('views', 'Viste 3D', multi ? "Le viste scelte in ogni proposta; senza, fino a 5 viste da dentro il negozio, all'altezza degli occhi" : S.length ? (S.length === 1 ? 'La vista che hai scelto' : `Le ${S.length} viste che hai scelto, una per pagina`) : "Fino a 5 viste da dentro il negozio, all'altezza degli occhi, da dove si vede il davanti dei box (le tue: «Aggiungi questa vista» nel 3D o nel tour)")}
+      ${row('real', 'Viste realistiche', `Come foto vere: bordi lisci, ombre morbide, luce calibrata e il soffitto. Ci mette di più (circa ${RGL_PHONE ? 8 : 5} secondi per vista)`)}
       ${row('swing', nsw > 1 || multi ? 'Girevoli aperti' : 'Girevole aperto', nsw ? (multi ? 'La pianta con i girevoli aperti e quanto spazio prendono' : `La pianta con ${nsw > 1 ? `i ${nsw} girevoli aperti` : 'il girevole aperto'} e quanto spazio prende${nsw > 1 ? 'no' : ''}`) : 'Nel negozio non ci sono girevoli', !nsw)}
       ${row('box', 'Box con i prodotti', nbx ? (multi ? "I box di ogni proposta: render con i numeri sulle superfici e l'elenco dei prodotti (un box uguale in più proposte, una volta sola)" : `${nbx === 1 ? 'Il box' : `I ${nbx} box`}: render con i numeri sulle superfici e l'elenco dei prodotti`) : 'Nel negozio non ci sono box con i materiali', !nbx)}
       ${row('full', 'Box: anche viste e misure', 'Per ogni box altre 3 pagine: viste, pianta e vista frontale con le quote', !nbx)}
@@ -718,27 +719,36 @@ function ppSet(m = 30) {
   return { x0: Math.max(0, x0 - m), z0: Math.max(0, z0 - m), x1: Math.min(room.w, x1 + m), z1: Math.min(room.d, z1 + m) };
 }
 /* distanza che fa stare tutto il negozio nell'immagine W × H (margini mx, my in frazione): stessi calcoli del 3D (planCam) */
-function ppFit(pose, W, H, mx, my, B = ppRoomB()) {
-  const C = []; for (const x of [B.x0, B.x1]) for (const z of [B.z0, B.z1]) for (const y of [0, -room.h]) C.push([x, y, z]);
-  const fits = R => {
-    const p = pose(R), P = Math.max(260, Math.round(H * p.f)), m = new DOMMatrix(`rotateX(${p.pitch}deg) rotateY(${p.yaw}deg)`);
-    return C.every(([x, y, z]) => {
-      const v = m.transformPoint(new DOMPoint(x - p.x, y + p.y, z - p.z)); if (v.z > -5) return false;
-      const sx = v.x * P / -v.z + W / 2, sy = v.y * P / -v.z + H / 2;
-      return sx > W * mx && sx < W * (1 - mx) && sy > H * my && sy < H * (1 - my);
-    });
-  };
+function ppFits(p, W, H, mx, my, B, top = room.h) {
+  const P = Math.max(260, Math.round(H * p.f)), m = new DOMMatrix(`rotateX(${p.pitch}deg) rotateY(${p.yaw}deg)`);
+  for (const x of [B.x0, B.x1]) for (const z of [B.z0, B.z1]) for (const y of [0, -top]) {
+    const v = m.transformPoint(new DOMPoint(x - p.x, y + p.y, z - p.z)); if (v.z > -5) return false;
+    const sx = v.x * P / -v.z + W / 2, sy = v.y * P / -v.z + H / 2;
+    if (!(sx > W * mx && sx < W * (1 - mx) && sy > H * my && sy < H * (1 - my))) return false;
+  }
+  return true;
+}
+function ppFit(pose, W, H, mx, my, B = ppRoomB(), top = room.h) {
+  const fits = R => ppFits(pose(R), W, H, mx, my, B, top);
   let lo = 50, hi = 400000;
   if (fits(hi)) for (let k = 0; k < 40; k++) { const mid = (lo + hi) / 2; if (fits(mid)) hi = mid; else lo = mid; }
   return pose(hi);
 }
 /* foto: telecamera al suo posto, foto delle facce arrivate, poi l'immagine grande */
-async function ppSnap(pose, pts, hide) {
+/* «Viste realistiche»: come fare le foto vere (RoomGL.shotHQ) per tipo; null = foto veloci. tick: a che punto è */
+let ppHQ = null;
+function ppHQSet(on, tick) {
+  const ph = RGL_PHONE;
+  ppHQ = on ? { tick, view: { n: ph ? 6 : 14, soft: 0.1, ceil: 150, exp: 0.88, grade: 0.35, bg: 0xedebe7 },
+    top: { n: ph ? 4 : 8, soft: 0.1, exp: 0.94, grade: 0.18, vig: 0, warm: false }, plan: { n: ph ? 3 : 5, soft: 0.08 } } : null;
+}
+async function ppSnap(pose, pts, hide, kind) {
   cam.focus = null;
   if (pose.o) { cam.walk = null; Object.assign(cam, pose.o); } else cam.walk = Object.assign({}, pose);
   applyCam();
   for (let i = 0; i < 3; i++) { await new Promise(r => setTimeout(r, 90)); await Promise.all(Object.values(RoomGL.imgCache)); }
-  return RoomGL.shot(PP_PR, pts || [], hide);
+  const hq = kind && ppHQ && ppHQ[kind];
+  return hq && RoomGL.shotHQ ? RoomGL.shotHQ(PP_PR, pts || [], hide, Object.assign({ tick: ppHQ.tick }, hq)) : RoomGL.shot(PP_PR, pts || [], hide);
 }
 
 /* ── le foto ── */
@@ -914,7 +924,7 @@ function ppBoxMini(D, list, shots) {
 }
 async function ppShotPlan(box, mk = ppPlanMarks()) {
   const { W, H } = ppBox(box, PP_PLAN[2] / PP_PLAN[3]);
-  const s = await ppSnap(ppFit(ppOver(90, 8, ''), W, H, 0.1, 0.1), mk.pts, ppNoLamp);
+  const s = await ppSnap(ppFit(ppOver(90, 8, ''), W, H, 0.1, 0.1), mk.pts, ppNoLamp, 'plan');
   if (s) s.marks = mk; return s;
 }
 /* i nomi: box (BOX + nome o serie) ed espositori (quelli impilati insieme, come nei progetti) */
@@ -950,33 +960,48 @@ async function ppShotTop(box, N) {
     A = a >= 272 / 240 ? [74, 30 + (240 - 272 / a) / 2, 272, 272 / a] : [210 - 120 * a, 30, 240 * a, 240];
     const { W, H } = ppBox(box, A[2] / A[3]); p = ppFit(pose, W, H, 0.03, 0.03, B); a = ppSpan(p, W, H, B);
   }
-  const s = await ppSnap(p, L.map(l => l.p), ppNoLamp);
+  const s = await ppSnap(p, L.map(l => l.p), ppNoLamp, 'top');
   if (s) { s.labels = L; s.area = A; } return s;
 }
 const ppShotPose = s => s.o ? { o: s.o } : Object.assign({ x: s.x, z: s.z, y: s.y || PL_EYE, yaw: s.yaw, pitch: s.pitch || 0, f: s.f || 0.85 },
   s.cut === 'none' ? { cut: 'none' } : s.tx != null ? { cut: 'see', aimD: Math.hypot(s.tx - s.x, s.tz - s.z) } : { cut: s.cut === 'all' ? 'all' : 'out' });
-/* viste 3D: quelle scelte (se la telecamera è fuori dal negozio, i muri davanti si abbassano); se no come nei progetti
-   dell'ufficio tecnico: puntate sugli espositori. La telecamera gira intorno al gruppo degli espositori (all'altezza degli
-   occhi, grandangolo, alla distanza che lo fa stare nell'immagine) e i muri tra lei e il gruppo si abbassano, anche le
-   pareti divisorie; si scelgono le direzioni da cui si vede il davanti dei box e degli espositori, almeno 60° l'una dall'altra */
-function ppViews() {
+/* viste 3D: quelle scelte (se la telecamera è fuori dal negozio, i muri davanti si abbassano); se no come le foto di un
+   negozio vero: la telecamera dentro il negozio all'altezza degli occhi, guarda il gruppo degli espositori da più lati (grandangolo,
+   più largo solo se serve per farli stare nella foto; i muri tra lei e il gruppo si abbassano, anche le pareti divisorie).
+   Si scelgono le direzioni da cui si vede il davanti dei box e degli espositori, almeno 55° l'una dall'altra; se dentro non c'è
+   posto, la telecamera sta fuori come nei progetti dell'ufficio tecnico */
+function ppViews(A = PP_VIEW[2] / PP_VIEW[3]) {
   const S = room.plan.shots || [];
-  // le scelte: messe sulla pianta (guardano tx, tz: bassi i muri tra la telecamera e lì) o prese nel 3D ('out': bassi i muri
-  // del perimetro con la telecamera fuori); 'none' = muri come sono
   if (S.length) return S.map(ppShotPose);
-  const B = ppSet(30), cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.PI / 180, A = PP_VIEW[2] / PP_VIEW[3];
-  const F = 0.72, Y = 170, its = room.items.filter(it => !isUpper(it)), C = [], Bh = Object.assign({}, B);
-  for (let a = 0; a < 360; a += 22.5) {
+  const B = ppSet(30), cx = (B.x0 + B.x1) / 2, cz = (B.z0 + B.z1) / 2, R = Math.PI / 180, Y = 155, W = 1000 * A, H = 1000;
+  const its = room.items.filter(it => !isUpper(it)), C = [];
+  const top = Math.min(room.h || 300, Math.max(130, ...its.map(it => ((roomModels[it.id] || {}).H || 150) + elevY(it))) + 35);   // fino a poco sopra gli espositori, non al soffitto
+  const poly = plInfo && plInfo.poly && plInfo.poly.length > 2 ? plInfo.poly : [[0, 0], [room.w, 0], [room.w, room.d], [0, room.d]];
+  const walls = room.plan.walls || [];
+  const free = (x, z) => plPip(x, z, poly) && walls.every(w => plSeg(x, z, w.x1, w.z1, w.x2, w.z2).d > (w.t || 10) / 2 + 30)
+    && its.every(it => { const q = extOf(it); return Math.abs(x - it.x) > q.hx + 25 || Math.abs(z - it.z) > q.hz + 25; });
+  for (let a = 0; a < 360; a += 15) {
     const t = a * R, ux = Math.sin(t), uz = -Math.cos(t);
-    // la distanza più vicina che fa stare tutto il gruppo nella foto, con un po' di margine
-    const pose = D => ({ x: cx - ux * D, z: cz - uz * D, y: Y, yaw: a, pitch: -Math.atan2(Y - 110, D) / R, f: F, cut: 'see', see: [B.x0, B.z0, B.x1, B.z1] });
-    const v = ppFit(pose, 1000 * A, 1000, 0.07, 0.02, Bh), dist = Math.hypot(v.x - cx, v.z - cz);
+    const pose = (D, f) => ({ x: cx - ux * D, z: cz - uz * D, y: Y, yaw: a, pitch: -Math.atan2(Y - 95, Math.max(D, 150)) / R, f, cut: 'see', see: [B.x0, B.z0, B.x1, B.z1] });
+    const fit = ppFit(D => pose(D, 0.8), W, H, 0.05, 0.04, B, top), Df = Math.hypot(fit.x - cx, fit.z - cz);
+    let v = null, inside = true;
+    for (let D = Df; D >= 100; D -= 10) if (free(cx - ux * D, cz - uz * D)) {
+      if (D >= Df - 1) { v = fit; break; }
+      // più vicino del necessario: obiettivo più largo quanto basta (fino a 0,68: oltre deforma troppo; allora si taglia un po')
+      let lo = 0.68, hi = 0.8; if (!ppFits(pose(D, lo), W, H, 0.03, 0.02, B, top)) hi = lo;
+      else for (let k = 0; k < 14; k++) { const m = (lo + hi) / 2; if (ppFits(pose(D, m), W, H, 0.03, 0.02, B, top)) lo = m; else hi = m; }
+      v = pose(D, lo); break;
+    }
+    if (!v) { inside = false; v = ppFit(D => Object.assign(pose(D, 0.72), { pitch: -Math.atan2(170 - 110, D) / R, y: 170 }), W, H, 0.07, 0.02, B); }
     let sc = 0;
     its.forEach(it => { const r = (it.rot || 0) * R, L = Math.hypot(v.x - it.x, v.z - it.z) || 1; sc += Math.max(-0.3, (Math.sin(r) * (v.x - it.x) + Math.cos(r) * (v.z - it.z)) / L) * (DISP[it.disp] && DISP[it.disp].mode === 'box' ? 2 : 1); });
-    C.push({ a, sc, v, dist });
+    const d = Math.hypot(v.x - cx, v.z - cz);
+    if (!inside) sc -= Math.abs(sc) * 0.35 + 0.2;   // da fuori: solo se dentro non va
+    if (d < 160) sc -= Math.abs(sc) * 0.4;         // troppo vicino: si vede poco
+    C.push({ a, sc, v });
   }
-  const out = [], gap = (p, q) => Math.abs(((p - q) % 360 + 540) % 360 - 180);
-  C.slice().sort((p, q) => q.sc - p.sc).forEach(c => { if (out.length < 5 && out.every(o => gap(o.a, c.a) >= 60)) out.push(c); });
+  const out = [], gap = (p, q) => Math.abs(((p - q) % 360 + 540) % 360 - 180), best = Math.max(...C.map(c => c.sc));
+  C.slice().sort((p, q) => q.sc - p.sc).forEach(c => { if (out.length < 5 && out.every(o => gap(o.a, c.a) >= 55) && (out.length < 2 || c.sc >= best * 0.35)) out.push(c); });
   const a0 = out[0].a;   // dalla migliore, poi in giro intorno
   return out.sort((p, q) => (p.a - a0 + 360) % 360 - (q.a - a0 + 360) % 360).map(c => c.v);
 }
@@ -996,7 +1021,7 @@ async function ppShotSwing(box, sw) {
     const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), tot = d.geo.ext * m.P / d.geo.w, lx = m.L / 2;
     mk.open.push({ a: add(tourLoc(it, lx, -m.P / 2)), b: add(tourLoc(it, lx, -m.P / 2 + tot)), out: add(tourLoc(it, lx + 100, -m.P / 2)), v: d.geo.ext });
   });
-  try { const s = await ppSnap(ppFit(ppOver(90, 8, ''), W, H, 0.1, 0.1), mk.pts, ppNoLamp); if (s) s.marks = mk; return s; }
+  try { const s = await ppSnap(ppFit(ppOver(90, 8, ''), W, H, 0.1, 0.1), mk.pts, ppNoLamp, 'plan'); if (s) s.marks = mk; return s; }
   finally { keep.reverse().forEach(([e, t, tr]) => { e.style.transform = t; e.style.transition = tr; }); }
 }
 /* senza 3D veloce: la pianta disegnata (muri, espositori, quote) come immagine */
@@ -1061,7 +1086,7 @@ function ppGap(D, A, B, txt, placed = []) {
 function ppNote(D, x, y, txt) {
   const { pdf } = D; D.font(7.5, true);
   const ls = pdf.splitTextToSize(txt.toUpperCase(), 62), w = Math.max(...ls.map(l => pdf.getTextWidth(l))) + 4, h = ls.length * 3.2 + 2.4;
-  pdf.setFillColor(...PP_CYAN); pdf.rect(x - w / 2, y - h / 2, w, h, 'F');
+  pdf.setFillColor(...(D.lux ? LX.ink : PP_CYAN)); pdf.rect(x - w / 2, y - h / 2, w, h, 'F');
   pdf.setTextColor(255, 255, 255); ls.forEach((l, i) => pdf.text(l, x, y - h / 2 + 3.6 + i * 3.2, { align: 'center' }));
 }
 function ppPagePlan(D, s, title, ceil) {
@@ -1078,7 +1103,8 @@ function ppPagePlan(D, s, title, ceil) {
     const [x, y] = P(q.i); pdf.setFillColor(...PROP_INK); pdf.setDrawColor(255, 255, 255); pdf.setLineWidth(0.45); pdf.circle(x, y, 3.4, 'FD');
     pdf.setTextColor(255, 255, 255); D.font(q.n > 99 ? 7.5 : 9.5, true); pdf.text(String(q.n), x, y + (q.n > 99 ? 0.95 : 1.2), { align: 'center' });
   });
-  if (ceil) { D.ink(); D.font(9.5, true); pdf.text(['ALTEZZA', 'SOFFITTO'], 352, 46); D.font(9.5); pdf.text('H ' + D.cm(room.h), 352, 54.6); }
+  if (ceil && D.lux) { D.kicker('Altezza soffitto', 352, 42, LX.mute); D.light(15); pdf.setTextColor(...LX.ink); pdf.text('H ' + D.cm(room.h), 352, 49.5); }
+  else if (ceil) { D.ink(); D.font(9.5, true); pdf.text(['ALTEZZA', 'SOFFITTO'], 352, 46); D.font(9.5); pdf.text('H ' + D.cm(room.h), 352, 54.6); }
   D.foot();
 }
 /* nomi ai lati della vista dall'alto, con una linea fino all'espositore (vicino alla sua altezza, senza sovrapporsi) */
@@ -1095,8 +1121,9 @@ function ppPageTop(D, s) {
     let y = top; col.forEach(t => { t.ly = Math.max(y, t.y - t.h / 2); y = t.ly + t.h + GAP; });
     let lim = bot; for (let i = col.length - 1; i >= 0; i--) { const t = col[i]; if (t.ly + t.h > lim) t.ly = lim - t.h; lim = t.ly - GAP; }
     col.forEach(t => {
-      pdf.setDrawColor(...PP_PINK); pdf.setFillColor(...PP_PINK); pdf.setLineWidth(0.3);
-      pdf.line(al === 'right' ? X + 1.8 : X - 1.8, t.ly + t.h / 2, t.x, t.y); pdf.circle(t.x, t.y, 0.75, 'F');
+      const lc = D.lux ? LX.ink : PP_PINK; pdf.setDrawColor(...lc); pdf.setFillColor(...(D.lux ? LX.acc : PP_PINK)); pdf.setLineWidth(D.lux ? 0.18 : 0.3);
+      pdf.line(al === 'right' ? X + 1.8 : X - 1.8, t.ly + t.h / 2, t.x, t.y); pdf.circle(t.x, t.y, D.lux ? 0.9 : 0.75, 'F');
+      if (D.lux) { pdf.setDrawColor(255, 255, 255); pdf.setLineWidth(0.25); pdf.circle(t.x, t.y, 0.9, 'S'); }
       D.ink(); D.font(8.5, true); t.ls.forEach((l, i) => pdf.text(l, X, t.ly + LH * (i + 0.78), { align: al }));
     });
   });
@@ -1200,38 +1227,68 @@ function ppCell(D, t, x, w, y, size, bold, al) {
   if (al === 'center') pdf.text(s, x + w / 2, y, { align: 'center' }); else if (al === 'right') pdf.text(s, x + w - 1.2, y, { align: 'right' }); else pdf.text(s, x + 1.2, y);
 }
 function ppTable(D, pg, cols, rows) {
-  const { pdf } = D, X = 16.4, W = cols.reduce((a, c) => a + c[1], 0), RH = 7.4, HH = 8.2;
+  const { pdf } = D, X = D.lux ? 18 : 16.4, W = cols.reduce((a, c) => a + c[1], 0), RH = D.lux ? 8.4 : 7.4, HH = 8.2;
   const head = () => {
+    if (D.lux) {
+      let x = X; cols.forEach(([t, w, al]) => { D.kicker(t, al === 'center' ? x + w / 2 : al === 'right' ? x + w - 1.2 : x + 1.2, pg.y + 5.2, LX.mute, al === 'center' || al === 'right' ? al : null, 6.6); x += w; });
+      D.hair(X, pg.y + HH - 0.4, X + W, pg.y + HH - 0.4, LX.ink, 0.35); pg.y += HH; return;
+    }
     pdf.setFillColor(...PROP_INK); pdf.rect(X, pg.y, W, HH, 'F'); pdf.setTextColor(255, 255, 255);
     let x = X; cols.forEach(([t, w, al]) => { ppCell(D, t, x, w, pg.y + 5.5, 8, true, al); x += w; }); pg.y += HH;
   };
   pg.need(HH + RH); head();
   rows.forEach(r => {
     if (pg.need(RH)) head();
-    if (r.shade) { pdf.setFillColor(246, 244, 240); pdf.rect(X, pg.y, W, RH, 'F'); }
-    pdf.setDrawColor(222, 218, 210); pdf.setLineWidth(0.15); pdf.line(X, pg.y + RH, X + W, pg.y + RH);
-    D.ink(); let x = X; cols.forEach(([, w, al], j) => { ppCell(D, r.c[j], x, w, pg.y + 4.95, 9, j === 0, al); x += w; });
+    if (r.shade) { pdf.setFillColor(...(D.lux ? [248, 246, 243] : [246, 244, 240])); pdf.rect(X, pg.y, W, RH, 'F'); }
+    pdf.setDrawColor(...(D.lux ? LX.hair : [222, 218, 210])); pdf.setLineWidth(0.15); pdf.line(X, pg.y + RH, X + W, pg.y + RH);
+    D.ink(); let x = X;
+    cols.forEach(([, w, al, kind], j) => {
+      const v = r.c[j];
+      if (D.lux && kind === 'n' && v !== '' && v != null) {   // il numero nel pallino, come sulla pianta
+        const cx = x + w / 2, cy = pg.y + RH / 2; pdf.setFillColor(...LX.ink); pdf.circle(cx, cy, 2.75, 'F');
+        pdf.setTextColor(255, 255, 255); D.font(String(v).length > 2 ? 6 : 7.6, true); pdf.text(String(v), cx, cy + 0.95, { align: 'center' }); D.ink();
+      } else ppCell(D, v, x, w, pg.y + (D.lux ? 5.4 : 4.95), D.lux ? 8.8 : 9, j === 0 || (D.lux && j === 1), al);
+      x += w;
+    });
     pg.y += RH;
   });
   pg.y += 7;
 }
+/* titolo di una parte della pagina: piccolo e spaziato, con la riga sottile */
+function ppSub(D, t, y) {
+  const { pdf } = D;
+  if (D.lux) { D.kicker(t, 18, y + 3, LX.red, null, 7.6); return; }
+  D.ink(); D.font(12, true); pdf.text(t, 16.4, y + 3);
+}
 /* elenco degli espositori con i numeri della pianta, poi il riepilogo per codice (quanti di ognuno) */
 function ppPageList(D, pt) {
   const { pdf } = D, pg = ppPager(D, 'ELENCO ESPOSITORI'); pg.page();
-  ppTable(D, pg, [['N.', 14, 'center'], ['ESPOSITORE', 92], ['MODELLO', 100], ['CODICE', 54], ['MISURE L × P × H (CM)', 80], ['CONTENUTO', 47.6]], pt.rows);
+  ppTable(D, pg, [['N.', 14, 'center', 'n'], ['ESPOSITORE', 92], ['MODELLO', 100], ['CODICE', 54], ['MISURE L × P × H (CM)', 80], ['CONTENUTO', D.lux ? 44 : 47.6]], pt.rows);
   const sum = new Map();
   pt.rows.forEach(r => { const e = sum.get(r.key); if (e) e.q++; else sum.set(r.key, { q: 1, c: r.box ? ['Box in posa', '', r.c[4]] : [r.c[2], r.c[3], r.c[4]] }); });
-  pg.need(8.2 + 7.4 + 10); D.ink(); D.font(12, true); pdf.text('RIEPILOGO PER CODICE', 16.4, pg.y + 3); pg.y += 7;
+  pg.need(8.2 + 7.4 + 10); ppSub(D, 'RIEPILOGO PER CODICE', pg.y); pg.y += 7;
   ppTable(D, pg, [['QUANTITÀ', 28, 'center'], ['MODELLO', 150], ['CODICE', 70], ['MISURE L × P × H (CM)', 90]], [...sum.values()].map((e, i) => ({ c: [String(e.q), ...e.c], shade: i % 2 === 1 })));
-  pg.need(8); D.ink(); D.font(11, true); pdf.text('TOTALE: ' + ppCountTxt(pt.k).toUpperCase(), 16.4, pg.y + 1);
-  D.font(8); pdf.setTextColor(110, 110, 110); pdf.text('Misure dal catalogo, in cm: larghezza × profondità × altezza (box: fuori tutto). I numeri sono quelli della pianta.', 16.4, pg.y + 6);
+  const nt = 'Misure dal catalogo, in cm: larghezza × profondità × altezza (box: fuori tutto). I numeri sono quelli della pianta.';
+  if (D.lux) {
+    pg.need(22); pdf.setFillColor(...LX.panel); pdf.rect(18, pg.y - 3, 248, 15, 'F');
+    D.kicker('Totale', 24, pg.y + 2.6, LX.red); D.light(15); pdf.setTextColor(...LX.ink); pdf.text(ppCountTxt(pt.k), 24, pg.y + 9.4);
+    D.font(7.6); pdf.setTextColor(...LX.mute); pdf.text(nt, 18, pg.y + 19);
+  } else {
+    pg.need(8); D.ink(); D.font(11, true); pdf.text('TOTALE: ' + ppCountTxt(pt.k).toUpperCase(), 16.4, pg.y + 1);
+    D.font(8); pdf.setTextColor(110, 110, 110); pdf.text(nt, 16.4, pg.y + 6);
+  }
   D.foot();
 }
 /* prodotti esposti: per serie, la foto e in quali espositori stanno */
 function ppPageProd(D, pt, ph, useN) {
-  const { pdf } = D, pg = ppPager(D, 'PRODOTTI ESPOSTI'), X = 16.4, NC = 5, GAP = 5, CW = (387.6 - GAP * (NC - 1)) / NC, PH = 20, CH = 21.5, RG = 3.6, TW = CW - PH - 2.6;
+  const L = !!D.lux, { pdf } = D, pg = ppPager(D, 'PRODOTTI ESPOSTI'), X = L ? 18 : 16.4, FW = L ? 384 : 387.6, NC = 5, GAP = L ? 6 : 5, CW = (FW - GAP * (NC - 1)) / NC, PH = L ? 24 : 20, CH = L ? 25 : 21.5, RG = L ? 4.4 : 3.6, TW = CW - PH - 3;
   pg.page();
   const head = (g, more) => {
+    if (L) {
+      const t = g.t.toUpperCase(); D.light(15); pdf.setTextColor(...LX.ink); pdf.text(t, X, pg.y + 4.6); const w = pdf.getTextWidth(t);
+      D.kicker([g.b ? String(g.b) : '', more ? 'segue' : g.list.length + (g.list.length > 1 ? ' prodotti' : ' prodotto')].filter(Boolean).join('  ·  '), X + w + 4, pg.y + 4.4, LX.mute, null, 6.6);
+      D.hair(X, pg.y + 7.2, X + FW, pg.y + 7.2); pg.y += 11; return;
+    }
     D.ink(); D.font(11.5, true); const t = g.t.toUpperCase(); pdf.text(t, X, pg.y + 4); const w = pdf.getTextWidth(t);
     D.font(8.5); pdf.setTextColor(110, 110, 110); pdf.text([g.b ? String(g.b).toUpperCase() : '', more ? 'segue' : g.list.length + (g.list.length > 1 ? ' prodotti' : ' prodotto')].filter(Boolean).join('  ·  '), X + w + 3, pg.y + 4);
     pdf.setDrawColor(...PROP_INK); pdf.setLineWidth(0.3); pdf.line(X, pg.y + 6, X + 387.6, pg.y + 6); pg.y += 9.5;
@@ -1239,11 +1296,13 @@ function ppPageProd(D, pt, ph, useN) {
   const card = (e, x, y) => {
     const im = ph.get(e.k), sm = e.s;
     if (im) pdf.addImage(im, 'JPEG', x, y, PH, PH, 'pr_' + e.k, 'NONE');
+    else if (L) { pdf.setFillColor(...LX.panel); pdf.rect(x, y, PH, PH, 'F'); }
     else { pdf.setFillColor(242, 239, 234); pdf.rect(x, y, PH, PH, 'F'); pdf.setDrawColor(...PROP_INK); pdf.setLineWidth(0.3); pdf.line(x, y, x + PH, y + PH); pdf.line(x + PH, y, x, y + PH); }
-    pdf.setDrawColor(222, 218, 210); pdf.setLineWidth(0.15); pdf.rect(x, y, PH, PH, 'S');
-    const tx = x + PH + 2.6; let ty = y + 3.1;
+    if (!L) { pdf.setDrawColor(222, 218, 210); pdf.setLineWidth(0.15); pdf.rect(x, y, PH, PH, 'S'); }
+    const tx = x + PH + 3; let ty = y + (L ? 3.6 : 3.1);
     D.ink(); D.font(8.5, true); pdf.splitTextToSize(String(sm.c || '').toUpperCase(), TW).slice(0, 2).forEach(l => { pdf.text(l, tx, ty); ty += 3.3; });
-    D.font(7.2); pdf.splitTextToSize([sm.toz ? 'tozzetto ' + fmt(sm.z) : fmt(sm.z), propFin(sm)].filter(Boolean).join(' · '), TW).slice(0, 2).forEach(l => { pdf.text(l, tx, ty); ty += 2.9; });
+    D.font(7.2); if (L) pdf.setTextColor(...LX.mute); pdf.splitTextToSize([sm.toz ? 'tozzetto ' + fmt(sm.z) : fmt(sm.z), propFin(sm)].filter(Boolean).join(' · '), TW).slice(0, 2).forEach(l => { pdf.text(l, tx, ty); ty += 2.9; });
+    D.ink();
     const code = (sm.k || []).join('/'); if (code) { ppCell(D, code, tx - 1.2, TW + 2.4, ty, 7.2, true); ty += 2.9; }
     const ns = [...e.n].sort((a, b) => a - b), where = useN && ns.length ? (ns.length > 1 ? 'Espositori ' : 'Espositore ') + ns.join(', ') : [...e.names].join(', ');
     pdf.setTextColor(...PROP_RED); ppCell(D, where, tx - 1.2, TW + 2.4, Math.min(ty + 0.4, y + PH), 7.2, true);
@@ -1264,41 +1323,154 @@ function ppPageProd(D, pt, ph, useN) {
 function ppPageCmp(D, cmp) {
   const { pdf } = D, fl = ppFloorM2(), anySw = cmp.some(c => c.st.sw);
   for (let p0 = 0; p0 < cmp.length; p0 += 4) {
-    const L = cmp.slice(p0, p0 + 4), n = L.length, G = 8, CW = (387.6 - G * (n - 1)) / n, X = 16.4;
+    const L = cmp.slice(p0, p0 + 4), n = L.length, G = D.lux ? 10 : 8, CW = ((D.lux ? 384 : 387.6) - G * (n - 1)) / n, X = D.lux ? 18 : 16.4;
     D.head('CONFRONTO TRA LE PROPOSTE');
     L.forEach((c, i) => {
       const x = X + i * (CW + G), st = c.st, t = c.name.toUpperCase();
-      D.ink(); D.fit(t, 17, CW - 4, true); pdf.text(t, x + CW / 2, 40, { align: 'center' });
-      D.font(10); pdf.setTextColor(110, 110, 110); pdf.text(ppCountTxt(st.k).toUpperCase(), x + CW / 2, 46.5, { align: 'center' });
+      if (D.lux) {
+        D.light(30); pdf.setTextColor(...LX.red); pdf.text(String(p0 + i + 1).padStart(2, '0'), x, 45);
+        const nw = pdf.getTextWidth(String(p0 + i + 1).padStart(2, '0')); D.title(t, x + nw + 4, 44.5, 15, CW - nw - 6);
+        D.kicker(ppCountTxt(st.k), x + nw + 4.2, 37, LX.mute, null, 6.6);
+      } else {
+        D.ink(); D.fit(t, 17, CW - 4, true); pdf.text(t, x + CW / 2, 40, { align: 'center' });
+        D.font(10); pdf.setTextColor(110, 110, 110); pdf.text(ppCountTxt(st.k).toUpperCase(), x + CW / 2, 46.5, { align: 'center' });
+      }
       const by = 51, bh = 100;
-      pdf.setDrawColor(222, 218, 210); pdf.setLineWidth(0.2); pdf.rect(x, by, CW, bh, 'S');
+      pdf.setDrawColor(...(D.lux ? LX.hair : [222, 218, 210])); pdf.setLineWidth(0.2); pdf.rect(x, by, CW, bh, 'S');
       if (c.mini) { const s = c.mini, k = Math.min((CW - 4) / s.w, (bh - 4) / s.h), w = s.w * k, h = s.h * k; pdf.addImage(s.url, 'JPEG', x + (CW - w) / 2, by + (bh - h) / 2, w, h, `cmp${p0}_${i}`, 'NONE'); }
       let y = by + bh + 9;
       const row = (k, v) => {
-        pdf.setDrawColor(225, 221, 214); pdf.setLineWidth(0.15); pdf.line(x, y + 2.6, x + CW, y + 2.6);
-        pdf.setTextColor(110, 110, 110); ppCell(D, k, x, CW * 0.62, y, 9.5); D.ink(); ppCell(D, v, x + CW * 0.5, CW * 0.5, y, 10.5, true, 'right'); y += 7.8;
+        pdf.setDrawColor(...(D.lux ? LX.hair : [225, 221, 214])); pdf.setLineWidth(0.15); pdf.line(x, y + 2.6, x + CW, y + 2.6);
+        pdf.setTextColor(...(D.lux ? LX.mute : [110, 110, 110])); ppCell(D, k, x - (D.lux ? 1.2 : 0), CW * 0.62, y, D.lux ? 9 : 9.5);
+        if (D.lux) { D.light(13); pdf.setTextColor(...LX.ink); pdf.text(String(v), x + CW, y + 0.2, { align: 'right' }); } else { D.ink(); ppCell(D, v, x + CW * 0.5, CW * 0.5, y, 10.5, true, 'right'); }
+        y += 7.8;
       };
       row('Espositori', st.k.n); row('Box in posa', st.k.b); if (anySw) row('Girevoli', st.sw);
       row('Campioni negli espositori', st.camp); row('Prodotti nei box', st.bxp); row('Serie esposte', st.ser);
       row('Spazio a terra', `${misFmt(Math.round(st.area * 10) / 10)} m²` + (fl > 1 ? ` (${Math.round(st.area / fl * 100)}%)` : ''));
-      y += 3; D.ink(); D.font(9, true); pdf.text("COSA C'È", x + 1, y); y += 5;
+      y += 3; if (D.lux) D.kicker("Cosa c'è", x, y, LX.red); else { D.ink(); D.font(9, true); pdf.text("COSA C'È", x + 1, y); } y += 5; D.ink();
       D.font(9); const max = Math.max(1, Math.floor((269 - y) / 4.4)), ms = st.models, k = ms.length > max ? max - 1 : max;
       ms.slice(0, k).forEach(([nm, q]) => { ppCell(D, `${q} × ${nm}`, x - 0.2, CW, y, 9); y += 4.4; });
       if (ms.length > k) { D.font(9); pdf.text(`e altri ${ms.length - k}...`, x + 1, y); }
     });
-    D.font(8); pdf.setTextColor(110, 110, 110); pdf.text(`Spazio a terra: l'ingombro degli espositori e dei box${fl > 1 ? `, e quanto è del negozio (circa ${misFmt(Math.round(fl))} m²)` : ''}.`, X, 272);
+    D.font(D.lux ? 7.6 : 8); pdf.setTextColor(...(D.lux ? LX.mute : [110, 110, 110])); pdf.text(`Spazio a terra: l'ingombro degli espositori e dei box${fl > 1 ? `, e quanto è del negozio (circa ${misFmt(Math.round(fl))} m²)` : ''}.`, X, 271.5);
     D.foot();
   }
 }
 
+/* ── stile della proposta: pulito, come un catalogo ── */
+const LX = { ink: [35, 31, 32], mute: [128, 122, 116], hair: [219, 214, 207], panel: [245, 243, 239], red: [124, 6, 18], acc: [215, 25, 32] };
+const LX_MESI = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
+let lxFontData = null;
+/* i caratteri (Inter leggero, normale e seminero) dentro il PDF: si scaricano una volta; senza internet si resta su Helvetica */
+async function lxFonts() {
+  if (lxFontData) return lxFontData;
+  const ac = new AbortController(), to = setTimeout(() => ac.abort(), 9000);
+  try {
+    const b64 = buf => { const u = new Uint8Array(buf); let t = ''; for (let i = 0; i < u.length; i += 0x8000) t += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(t); };
+    lxFontData = await Promise.all([['ppL', 300], ['ppR', 400], ['ppB', 600]].map(async ([n, w]) => {
+      const r = await fetch(`https://cdn.jsdelivr.net/fontsource/fonts/inter@5.1.0/latin-${w}-normal.ttf`, { signal: ac.signal }); if (!r.ok) throw new Error(r.status);
+      return [n, b64(await r.arrayBuffer())];
+    }));
+  } catch (e) { console.warn('caratteri della proposta', e); lxFontData = null; }
+  clearTimeout(to);
+  return lxFontData;
+}
+/* lo stile dato al PDF della proposta (propDoc): caratteri, testata, piede, foto a tutta pagina, copertina, pagina d'inizio */
+const lxStyle = fonts => D => {
+  const { pdf } = D;
+  if (fonts) try { fonts.forEach(([n, b]) => { pdf.addFileToVFS(n + '.ttf', b); pdf.addFont(n + '.ttf', n, 'normal'); }); D.FN = ['ppR', 'normal']; D.FB = ['ppB', 'normal']; D.FL = ['ppL', 'normal']; } catch (e) { console.warn(e); }
+  D.lux = true;
+  pdf.setCharSpace(0);   // ogni scritta con la sua spaziatura (se no quella di una parola spaziata resta alle altre)
+  D.light = size => { pdf.setFont(...(D.FL || D.FN)); pdf.setFontSize(size); };
+  // scritta con le lettere spaziate (cs mm): la larghezza contando la spaziatura, allineata a mano
+  const spaced = D.spaced = (t, x, y, cs, al) => { const w = pdf.getTextWidth(t) + cs * Math.max(0, t.length - 1); pdf.text(t, al === 'right' ? x - w : al === 'center' ? x - w / 2 : x, y, { charSpace: cs }); return w; };
+  // parola piccola, maiuscola e spaziata (sopra i titoli)
+  D.kicker = (t, x, y, c = LX.red, al, size = 7.2) => { D.font(size, true); pdf.setTextColor(...c); return spaced(String(t).toUpperCase(), x, y, size * 0.12, al); };
+  // titolo leggero e grande; si stringe se non ci sta
+  D.title = (t, x, y, size, maxW, al) => { D.light(size); pdf.setTextColor(...LX.ink); const w = pdf.getTextWidth(t); if (w > maxW) pdf.setFontSize(size * maxW / w); pdf.text(t, x, y, al ? { align: al } : undefined); };
+  const logo = (x, y, h, right) => { if (!D.logo) return 0; const w = h * D.logo.naturalWidth / D.logo.naturalHeight; pdf.addImage(D.logo, 'PNG', right ? x - w : x, y, w, h, 'logo', 'SLOW'); return w; };
+  const hair = (x1, y1, x2, y2, c = LX.hair, w = 0.2) => { pdf.setDrawColor(...c); pdf.setLineWidth(w); pdf.line(x1, y1, x2, y2); };
+  D.hair = hair;
+  D.blank = () => { pdf.addPage('a3', 'landscape'); D.pn++; };
+  // in alto: cliente e proposta piccoli, il titolo grande e leggero, il marchio a destra, una riga sottile
+  D.head = (title, c) => {
+    D.blank();
+    const who = String(D.hd || (c && c.client && clients[c.client] ? clients[c.client].name : '') || '').toUpperCase();
+    let x = 18; if (who) x += D.kicker(who, x, 12.2, LX.mute) + 2.6;
+    if (D.kick) { if (who) x += D.kicker('/', x, 12.2, LX.hair) + 2.6; D.kicker(D.kick, x, 12.2, LX.red); }
+    if (title) { const t = String(title).toUpperCase(); D.light(17); pdf.setTextColor(...LX.ink); const w = pdf.getTextWidth(t) + 0.3 * t.length; if (w > 320) pdf.setFontSize(17 * 320 / w); spaced(t, 18, 21.6, 0.3); }
+    logo(402, 10.4, 5.4, true);
+    hair(18, 26.2, 402, 26.2);
+  };
+  // in fondo: la nota piccola, il numero della pagina
+  D.foot = () => {
+    hair(18, 275.6, 402, 275.6);
+    const N = PROP_NOTE; pdf.setTextColor(...LX.mute);
+    D.font(5.4, true); pdf.setFontSize(Math.min(5.4, 5.4 * 330 / pdf.getTextWidth(N[0]))); pdf.text(N[0], 18, 280.2);
+    D.font(5); pdf.setFontSize(Math.min(5, ...N.slice(1).map(t => 5 * 330 / pdf.getTextWidth(t)))); N.slice(1).forEach((t, i) => pdf.text(t, 18, 282.9 + i * 2.45));
+    hair(395.5, 279.6, 402, 279.6, LX.acc, 0.6);
+    D.light(15); pdf.setTextColor(...LX.ink); pdf.text(String(D.pn).padStart(2, '0'), 402, 289, { align: 'right' });
+  };
+  // immagine che riempie il riquadro (tagliata ai lati o sopra e sotto, non deformata); ay: da dove si taglia in altezza (0 = tiene il sopra)
+  D.fill = (s, X, Y, BW, BH, alias, ay = 0.5) => {
+    const k = Math.max(BW / s.w, BH / s.h), w = s.w * k, h = s.h * k;
+    pdf.saveGraphicsState(); pdf.rect(X, Y, BW, BH, null); pdf.clip(); pdf.discardPath();
+    pdf.addImage(s.url, 'JPEG', X + (BW - w) / 2, Y + (BH - h) * ay, w, h, alias, 'NONE');
+    pdf.restoreGraphicsState();
+  };
+  // foto a tutta pagina con la didascalia in alto a sinistra
+  D.photo = (s, cap, alias) => {
+    D.blank(); D.fill(s, ...PP_VIEW, alias);
+    if (cap) { D.font(7.2, true); const t = cap.toUpperCase(), w = pdf.getTextWidth(t) + 0.864 * (t.length - 1); pdf.setFillColor(255, 255, 255); pdf.rect(18, 14, w + 9, 9, 'F'); D.kicker(t, 22.5, 19.9, LX.ink); }
+    D.foot();
+  };
+  // copertina (pagina 1): la foto in alto a tutta larghezza; sotto il marchio, il cliente, la data
+  D.cover = o => {
+    const H = 206;
+    if (o.hero) D.fill(o.hero, 0, 0, 420, H, o.alias || 'hero', 0.55);
+    else {
+      pdf.setFillColor(...LX.panel); pdf.rect(0, 0, 420, H, 'F');
+      if (o.plan) { const s = o.plan, k = Math.min(330 / s.w, (H - 30) / s.h); pdf.addImage(s.url, 'JPEG', 210 - s.w * k / 2, H / 2 - s.h * k / 2, s.w * k, s.h * k, 'cvplan', 'NONE'); }
+    }
+    logo(18, 233.5, 13.6);
+    hair(88, 222, 88, 268);
+    D.kicker(o.kick, 100, 228.5, LX.red, null, 8);
+    const nm = String(D.who || ''); D.light(34); let fs = 34; const w0 = pdf.getTextWidth(nm); if (w0 > 200) fs = Math.max(20, 34 * 200 / w0);
+    D.light(fs); pdf.setTextColor(...LX.ink); const ls = pdf.splitTextToSize(nm, 200).slice(0, 2); pdf.text(ls, 100, 243.5, { lineHeightFactor: 1.08 });
+    let y = 243.5 + (ls.length - 1) * fs * 0.381 + 9.5;
+    hair(100, y - 4.2, 112, y - 4.2, LX.acc, 0.6);
+    D.font(10.5); pdf.setTextColor(...LX.mute); (o.sub || []).forEach(t => { pdf.text(t, 100, y + 1.6); y += 5.2; });
+    D.kicker(`${D.now.getDate()} ${LX_MESI[D.now.getMonth()]} ${D.now.getFullYear()}`, 402, 228.5, LX.ink, 'right', 8);
+    D.font(10.5); pdf.setTextColor(...LX.mute); (o.right || []).forEach((t, i) => pdf.text(t, 402, 237 + i * 5.2, { align: 'right' }));
+  };
+  // pagina che apre una proposta: il numero grande, il nome, cosa c'è; la foto a destra
+  D.divider = o => {
+    D.blank();
+    if (o.hero) D.fill(o.hero, 152, 0, 268, 270, o.alias, 0.55); else { pdf.setFillColor(...LX.panel); pdf.rect(152, 0, 268, 270, 'F'); }
+    if (D.hd) D.kicker(D.hd, 18, 22, LX.mute);
+    D.light(92); pdf.setTextColor(...LX.red); pdf.text(String(o.num).padStart(2, '0'), 15.5, 76);
+    D.light(28); pdf.setTextColor(...LX.ink); const ls = pdf.splitTextToSize(String(o.name).toUpperCase(), 118).slice(0, 2); pdf.text(ls, 18, 98, { lineHeightFactor: 1.1 });
+    let y = 98 + (ls.length - 1) * 11.4 + 8;
+    hair(18, y, 30, y, LX.acc, 0.6); y += 8;
+    D.font(10.5); pdf.setTextColor(...LX.mute); pdf.text(o.count, 18, y); y += 14;
+    if ((o.models || []).length) {
+      D.kicker("Cosa c'è", 18, y, LX.ink); y += 3; hair(18, y, 132, y); y += 6;
+      const max = Math.floor((262 - y) / 6.2), L = o.models, k = L.length > max ? max - 1 : L.length;
+      L.slice(0, k).forEach(([nm, q]) => {
+        D.font(9.5, true); pdf.setTextColor(...LX.ink); pdf.text(String(q), 22, y, { align: 'right' });
+        D.font(9.5); const t = pdf.splitTextToSize(nm, 104)[0]; pdf.text(t, 27, y); y += 6.2;
+      });
+      if (L.length > k) { D.font(9.5); pdf.setTextColor(...LX.mute); pdf.text(`e altri ${L.length - k}...`, 27, y); }
+    }
+    D.foot();
+  };
+  return D;
+};
 /* ── la proposta ── */
 /* pagina che apre una proposta (quando nel PDF ce n'è più di una) */
-function ppPageDivider(D, pt) {
-  const { pdf } = D, t = pt.name.toUpperCase();
-  D.head('');
-  D.ink(); D.fit(t, 46, 360, true); pdf.text(t, D.W / 2, 140, { align: 'center' });
-  D.font(16); pdf.text(ppCountTxt(pt.k).toUpperCase(), D.W / 2, 156, { align: 'center' });
-  D.foot();
+function ppPageDivider(D, pt, i) {
+  D.divider({ num: i + 1, name: pt.name, count: ppCountTxt(pt.k), models: pt.models, hero: pt.img.hero, alias: pt.img.heroA });
 }
 const ppSig = c => JSON.stringify(Object.assign({}, c, { id: 0, upd: 0, client: 0, explicit: 0 }));
 async function plPropExport(o) {
@@ -1321,7 +1493,9 @@ async function plPropExport(o) {
   let gl = false;
   try {
     await loadPdfLibs();
-    const [logo, mark] = await propMarks();
+    const [[logo, mark], fonts] = await Promise.all([propMarks(), lxFonts()]);
+    let stepBase = '';
+    ppHQSet(!!o.real, (k, n) => { step.textContent = stepBase + (n > 1 ? ` ${Math.round(k / n * 100)}%` : ''); });
     const keep = { cam: JSON.parse(JSON.stringify(cam)), css: box.style.cssText, gl: ui.roomGL, plV: plV ? Object.assign({}, plV) : null };
     try {
       // confronto: ogni proposta con la piantina disegnata (leggera, senza 3D) e i suoi numeri
@@ -1330,16 +1504,16 @@ async function plPropExport(o) {
         if (p.id !== room.propCur) { ppPropSwap(p.id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
         cmp.push({ name: p.name, st: ppCmpData(), mini: await ppPlanSVG({ pts: [], dims: [], notes: [], open: [] }) });
       }
-      for (const id of ids) {
+      for (const [pi, id] of ids.entries()) {
         // una proposta dopo l'altra al suo posto nel negozio (poi si torna a quella aperta)
         if (id && id !== room.propCur) { ppPropSwap(id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
         const pt = { name: id ? ppPropCur().name : '', k: ppCountOf(room.items), sw: o.swing ? ppSwings() : [], bx: o.box ? ppBoxes() : [], img: {} }, img = pt.img;
-        parts.push(pt);
+        parts.push(pt); pt.models = ppCmpData().models;
         const N = ppNums(), num = mk => o.list ? ppWithNums(mk, N) : mk;
         if (o.list) pt.rows = ppListRows(N);
         if (o.prod) pt.prod = ppProdData(N);
-        const say2 = t => { step.textContent = (named ? pt.name + ' · ' : '') + t; };
-        if (o.plan || o.dist || o.top || o.views || pt.sw.length) {
+        const say2 = t => { step.textContent = stepBase = (named ? pt.name + ' · ' : '') + t; };
+        if (o.plan || o.dist || o.top || o.views || pt.sw.length || pi === 0 || ids.length > 1) {
           // il 3D veloce serve per le immagini: se è spento si accende per un momento
           if (!(window.RoomGL && RoomGL.on)) { ui.roomGL = true; await RoomGL.attach(); }
           if (window.RoomGL) RoomGL.fixPR = PP_PR;   // tra una foto e l'altra la vista grande si disegna come la foto, non alla densità dello schermo (sul telefono la memoria finiva)
@@ -1351,7 +1525,12 @@ async function plPropExport(o) {
             // sintetica: delle viste automatiche le prime 3 (quelle scelte tutte)
             const V = ppViews().slice(0, o.sint && !(room.plan.shots || []).length ? 3 : 99); img.views = [];
             ppBox(box, PP_VIEW[2] / PP_VIEW[3]);
-            for (const [i, v] of V.entries()) { say2(`preparo le viste 3D: ${i + 1} di ${V.length}…`); const s = await ppSnap(v, []); if (s) img.views.push(s); }
+            for (const [i, v] of V.entries()) { say2(`preparo le viste 3D: ${i + 1} di ${V.length}…`); const s = await ppSnap(v, [], null, 'view'); if (s) img.views.push(s); }
+          }
+          // la foto della copertina (e della pagina d'inizio di ogni proposta): la prima vista, o una fatta apposta
+          if (gl && (pi === 0 || ids.length > 1)) {
+            if (img.views && img.views.length) { img.hero = img.views[0]; img.heroA = `vw${pi}_0`; }
+            else { say2('preparo la foto della copertina…'); ppBox(box, PP_VIEW[2] / PP_VIEW[3]); const v = ppViews()[0], s = v && await ppSnap(v, [], null, 'view'); if (s) { img.hero = s; img.heroA = `hero${pi}`; } }
           }
           if (gl && pt.sw.length) { say2(pt.sw.length > 1 ? 'apro i girevoli…' : 'apro il girevole…'); img.swing = await ppShotSwing(box, pt.sw); }
         }
@@ -1359,6 +1538,7 @@ async function plPropExport(o) {
         if (!img.dist && o.dist) img.distSvg = await ppPlanSVG(num(ppDistMarks()));
       }
     } finally {
+      ppHQSet(false);
       if (window.RoomGL) RoomGL.fixPR = 0;
       if (phone && (RoomGL.rdr || RoomGL.on)) { relGL = keep.gl !== false; RoomGL.release(); ui.roomGL = false; }   // spento fino alla fine (se no la sala ridisegnata lo ricrea)
       else if (keep.gl === false) { ui.roomGL = false; if (window.RoomGL) RoomGL.detach(); }
@@ -1377,24 +1557,26 @@ async function plPropExport(o) {
     const photos = parts.some(pt => pt.prod && pt.prod.length) ? await ppProdPhotos(parts, step) : new Map();
     step.textContent = 'Creo il PDF…';
     const cl = clients[room.client], who = o.who || (cl ? cl.name : room.name);
-    const D = propDoc(logo, mark, who.toUpperCase(), who, ids.length > 1 || o.cmpOnly ? 'PROPOSTE' : 'PROPOSTA'), head0 = D.head;
-    let pages = 0;
-    if (cmp.length > 1) { ppPageCmp(D, cmp); pages++; }
-    parts.forEach(pt => {
-      const pre = named ? pt.name.toUpperCase() : '';
-      D.head = (t, c) => { pages++; head0(pre && t ? `${pre} · ${t}` : pre || t, c); };
-      if (ids.length > 1) { ppPageDivider(D, pt); pages--; }
+    const D = propDoc(logo, mark, who, who, ids.length > 1 || o.cmpOnly ? 'PROPOSTE' : 'PROPOSTA', lxStyle(fonts)), p0 = parts[0], more = ids.length > 1 || o.cmpOnly;
+    D.cover({ hero: p0 && p0.img.hero, alias: p0 && p0.img.heroA, plan: (p0 && (p0.img.plan || p0.img.planSvg)) || (cmp[0] && cmp[0].mini),
+      kick: more ? 'Proposte di allestimento' : 'Proposta di allestimento', sub: [cl && cl.city, named && !more && p0 ? p0.name : ''].filter(Boolean),
+      right: more ? [`${o.cmpOnly ? P.length : ids.length} proposte`] : p0 ? [ppCountTxt(p0.k)] : [] });
+    let divs = 0;
+    if (cmp.length > 1) { D.kick = ''; ppPageCmp(D, cmp); }
+    parts.forEach((pt, pi) => {
+      D.kick = named ? pt.name : '';
+      if (ids.length > 1) { ppPageDivider(D, pt, pi); divs++; }
       if (pt.img.plan) ppPagePlan(D, pt.img.plan, 'PIANTA', true);
       else if (pt.img.planSvg) ppPagePlan(D, pt.img.planSvg, 'PIANTA', true);
       if (pt.img.dist || pt.img.distSvg) ppPagePlan(D, pt.img.dist || pt.img.distSvg, 'PIANTA CON LE DISTANZE', !pt.img.plan && !pt.img.planSvg);
       if (pt.img.top) ppPageTop(D, pt.img.top);
       if (pt.rows && pt.rows.length) ppPageList(D, pt);
       if (pt.prod && pt.prod.length) ppPageProd(D, pt, photos, !!o.list);
-      (pt.img.views || []).forEach(s => { D.head(''); ppImg(D, s, ...PP_VIEW); D.foot(); });
+      (pt.img.views || []).forEach((s, j) => D.photo(s, `${named ? pt.name + '  ·  ' : ''}Vista ${j + 1}`, `vw${pi}_${j}`));
       if (pt.img.swing) ppPagePlan(D, pt.img.swing, pt.sw.length > 1 ? 'PIANTA CON ESPOSITORI GIREVOLI APERTI' : 'PIANTA CON ESPOSITORE GIREVOLE APERTO');
       if (pt.bi.length) (o.sint ? ppBoxMini : propBoxPages)(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
     });
-    D.head = head0;
+    D.kick = ''; const pages = D.pn - 1 - divs;
     step.textContent = 'Preparo il file PDF…'; wait.remove();
     if (!pages) return say('Nella proposta non c\'è nessuna pagina: scegline almeno una.');
     if (!gl && !o.cmpOnly && (o.top || o.views || parts.some(pt => pt.sw.length))) toast('Senza il 3D veloce la proposta ha solo la pianta disegnata e i box', 4500);

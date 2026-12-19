@@ -1167,18 +1167,22 @@ async function propBoxShots(list, wait, full = true, small = false) {   // small
 }
 /* il documento: la copertina (logo, linee tratteggiate, nome, data) e quello che serve alle pagine.
    hd = il nome nell'intestazione delle pagine (senza: il cliente del box della pagina) */
-function propDoc(logo, mark, who, hd, sub = 'PROPOSTA') {
+/* lux(D): un altro stile (la proposta del negozio, propnegozio.js): niente copertina qui, la fa lui, e può cambiare
+   i caratteri (D.FN, D.FB), la testata e il piede */
+function propDoc(logo, mark, who, hd, sub = 'PROPOSTA', lux = null) {
   const now = new Date(), dd = String(now.getDate()).padStart(2, '0'), mo = String(now.getMonth() + 1).padStart(2, '0'), yy = now.getFullYear();
   const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a3', compress: true }), W = 420, RED = [215, 25, 32];
-  const D = { pdf, W, RED, pn: 1, ymd: `${yy}${mo}${dd}` };
-  const font = D.font = (size, bold) => { pdf.setFont('helvetica', bold ? 'bold' : 'normal'); pdf.setFontSize(size); };
+  const D = { pdf, W, RED, pn: 1, ymd: `${yy}${mo}${dd}`, now, logo, mark, who, hd, sub, FN: ['helvetica', 'normal'], FB: ['helvetica', 'bold'] };
+  const font = D.font = (size, bold) => { pdf.setFont(...(bold ? D.FB : D.FN)); pdf.setFontSize(size); };
   const fit = D.fit = (t, size, maxW, bold) => { font(size, bold); const w = pdf.getTextWidth(t); if (w > maxW) pdf.setFontSize(size * maxW / w); };   // si stringe solo se non ci sta
   const ink = D.ink = () => { pdf.setDrawColor(...PROP_INK); pdf.setTextColor(...PROP_INK); };
-  if (logo) pdf.addImage(logo, 'PNG', 108.4, 60.3, 203.2, 203.2 * logo.naturalHeight / logo.naturalWidth, 'logo', 'SLOW');
-  pdf.setDrawColor(150, 150, 150); pdf.setLineWidth(0.25); pdf.setLineDashPattern([1.2, 0.9], 0);
-  pdf.line(23.6, 128, 396.4, 128); pdf.line(23.6, 198.5, 396.4, 198.5); pdf.setLineDashPattern([], 0);
-  ink(); fit(who, 40, 360, true); pdf.text(who, W / 2, 164, { align: 'center' });
-  font(25); pdf.text(`${dd}.${mo}.${yy} - ${sub}`, W / 2, 220.5, { align: 'center' });
+  if (!lux) {
+    if (logo) pdf.addImage(logo, 'PNG', 108.4, 60.3, 203.2, 203.2 * logo.naturalHeight / logo.naturalWidth, 'logo', 'SLOW');
+    pdf.setDrawColor(150, 150, 150); pdf.setLineWidth(0.25); pdf.setLineDashPattern([1.2, 0.9], 0);
+    pdf.line(23.6, 128, 396.4, 128); pdf.line(23.6, 198.5, 396.4, 198.5); pdf.setLineDashPattern([], 0);
+    ink(); fit(who, 40, 360, true); pdf.text(who, W / 2, 164, { align: 'center' });
+    font(25); pdf.text(`${dd}.${mo}.${yy} - ${sub}`, W / 2, 220.5, { align: 'center' });
+  }
   // ogni pagina: in alto logo, cliente e titolo tra le linee; in fondo la nota in rosso e il numero della pagina
   D.head = (title, c) => {
     pdf.addPage('a3', 'landscape'); D.pn++; ink(); pdf.setLineWidth(0.18);
@@ -1219,7 +1223,7 @@ function propDoc(logo, mark, who, hd, sub = 'PROPOSTA') {
   D.dimH = (x1, x2, y, v) => { if (Math.abs(x2 - x1) < 1) return; red(0.25); pdf.line(x1, y, x2, y); pdf.line(x1, y - 1.4, x1, y + 1.4); pdf.line(x2, y - 1.4, x2, y + 1.4); label(cm(v), Math.abs(x2 - x1), 9); pdf.text(cm(v), (x1 + x2) / 2, y - 1.3, { align: 'center' }); };
   D.dimV = (x, y1, y2, v) => { if (Math.abs(y2 - y1) < 1) return; red(0.25); pdf.line(x, y1, x, y2); pdf.line(x - 1.4, y1, x + 1.4, y1); pdf.line(x - 1.4, y2, x + 1.4, y2); const tw = label(cm(v), Math.abs(y2 - y1), 9); pdf.text(cm(v), x - 1.3, (y1 + y2) / 2 + tw / 2, { angle: 90 }); };
   D.ext = (x1, y1, x2, y2) => { pdf.setDrawColor(236, 160, 160); pdf.setLineWidth(0.12); pdf.line(x1, y1, x2, y2); };
-  return D;
+  return lux ? lux(D) : D;
 }
 /* le pagine di ogni box: il render con i prodotti numerati; con full anche le viste, la pianta e la vista frontale con le misure */
 function propBoxPages(D, list, shots, full = true) {
