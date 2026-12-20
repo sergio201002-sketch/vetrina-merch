@@ -99,6 +99,8 @@ const RoomGL = {
     } catch (e) { console.warn(e); }
     if (this.U) { this.U.tRefl.value = null; this.U.tReflH.value = null; }
     if (this.rtH) { this.rtH.dispose(); this.rtH = null; }
+    try { this.aoLFree(); this.ssaoFree(); } catch (e) {}
+    if (this.aoQ) { ['mat', 'blur', 'mul', 'zmat'].forEach(k => this.aoQ[k].dispose()); this.aoQ.q.geometry.dispose(); this.aoQ = null; }
     this.texCache = {}; this.imgCache = {}; this.bigTex = new Set(); this.ambEnvs = {}; this.rt = null; this.rdr = null; this.canvas = null;
     this.scene = null; this.meshes = []; this.sharpMeshes = []; this.dyn = new Map(); this._w = this._h = this._pr = 0;
   },
@@ -323,7 +325,7 @@ const RoomGL = {
   },
   /* disegno: nella pianta realistica prima le ombre di contatto aggiornate e il riflesso del pavimento (che calcola anche
      le ombre delle luci), poi la vista che li usa */
-  draw() {
+  draw(ao) {
     let re = false;
     if (this.ceil) {
       const e = this.camera.position.clone().applyMatrix4(this.U.uW2S.value);   // occhi nelle misure del negozio (y in giù)
@@ -333,6 +335,9 @@ const RoomGL = {
     }
     if (this.real && this.U) { this.aoTick(); if (this.reflOn && this.floors.length) re = this.reflPass(); }
     this.rdr.shadowMap.autoUpdate = !re; this.rdr.render(this.scene, this.camera); this.rdr.shadowMap.autoUpdate = true;
+    // ombre di contatto anche nel 3D che giri (le foto realistiche fanno le loro, più fini: ao false)
+    if (ao !== false && this.real && this.U && !this.noSSAO && !this.noAOLive && (typeof roomHD !== 'function' || roomHD()) && (this.rdr.capabilities.isWebGL2 || !!this.rdr.extensions.get('WEBGL_depth_texture')))
+      try { this.aoLive(typeof ao === 'number' ? ao : 0); } catch (e) { console.warn('ombre di contatto', e); this.noAOLive = true; this.rdr.setRenderTarget(null); }
   },
   /* fuori dalla finestra: cielo chiaro e un po' di verde in basso (giorno), grigio chiaro (ufficio), blu scuro (sera); più luminoso del negozio */
   sky(l) {
@@ -598,7 +603,7 @@ const RoomGL = {
     this.updateMatrices(true); this.updateVisibility();
     if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
     this.scene.background = new T.Color(0xffffff);
-    this.draw();
+    this.draw(Math.min(pr, 2));
     const url = this.canvas.toDataURL('image/jpeg', 0.9);
     this.scene.background = bg; this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();   // alla prossima immagine torna la densità dello schermo (durante le foto della proposta resta quella: niente ridimensionamenti)
     const c = this.camera; c.updateMatrixWorld();
@@ -612,19 +617,16 @@ const RoomGL = {
      riflessi dell'ambiente) non fa ombra, così tra una piastrella e l'altra, tra i carrelli e la struttura, negli angoli
      tutto restava chiaro come le facce libere e sembrava piatto. Dalla profondità di ogni punto si guarda quanto ha
      intorno, entro ~10 cm, e lì si scurisce. A ogni passata i campioni sono girati in un altro modo: la media li liscia ── */
-  ssao(w, h, seed, ns, rcm, str) {
-    const T = this.T, rdr = this.rdr, c = this.camera, sc = this.scene;
-    if (!this.aoRT || this.aoRT.width !== w || this.aoRT.height !== h) {
-      this.ssaoFree();
-      const dt = new T.DepthTexture(w, h); dt.type = T.UnsignedIntType;
-      this.aoRT = new T.WebGLRenderTarget(w, h, { depthTexture: dt, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false });
-    }
-    if (!this.aoQ) {
-      const mat = new T.ShaderMaterial({
-        uniforms: { tD: { value: null }, uP: { value: new T.Matrix4() }, uPi: { value: new T.Matrix4() }, uRes: { value: new T.Vector2() }, uLF: { value: 1 }, uR: { value: 1 }, uSeed: { value: 0 }, uN: { value: 12 }, uK: { value: 0.72 } },
-        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-        fragmentShader: `uniform sampler2D tD; uniform mat4 uP, uPi; uniform vec2 uRes; uniform float uLF, uR, uSeed, uK; uniform int uN; varying vec2 vUv;
-          float vz(vec2 uv) { return -(exp2(texture2D(tD, uv).x * uLF) - 1.0); }   // profondità logaritmica → z della vista
+  ssaoMats() {
+    if (this.aoQ) return this.aoQ;
+    const T = this.T, VS = 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
+    const VZ = 'float vz(vec2 uv) { return -(exp2(texture2D(tD, uv).x * uLF) - 1.0); }';   // profondità logaritmica → z della vista
+    const MUL = { depthTest: false, depthWrite: false, toneMapped: false, blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor };
+    const mat = new T.ShaderMaterial(Object.assign({
+      uniforms: { tD: { value: null }, uP: { value: new T.Matrix4() }, uPi: { value: new T.Matrix4() }, uRes: { value: new T.Vector2() }, uLF: { value: 1 }, uR: { value: 1 }, uSeed: { value: 0 }, uN: { value: 12 }, uK: { value: 0.72 }, uLive: { value: 0 } },
+      vertexShader: VS,
+      fragmentShader: `uniform sampler2D tD; uniform mat4 uP, uPi; uniform vec2 uRes; uniform float uLF, uR, uSeed, uK, uLive; uniform int uN; varying vec2 vUv;
+          ${VZ}
           vec3 pos(vec2 uv) { vec4 p = uPi * vec4(uv * 2.0 - 1.0, -1.0, 1.0); p.xyz /= p.w; return p.xyz * (vz(uv) / p.z); }
           float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed * 17.31) * 43758.5453); }
           void main() {
@@ -634,6 +636,7 @@ const RoomGL = {
             vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l, dy = abs(t.z - P.z) < abs(P.z - b.z) ? t - P : P - b;
             vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
             float a0 = hash(gl_FragCoord.xy) * 6.2832, r0 = hash(gl_FragCoord.yx + 3.7);
+            if (uLive > 0.5) { vec2 f = mod(floor(gl_FragCoord.xy), 4.0); float id = f.x * 4.0 + f.y; a0 = (id + 0.5) / 16.0 * 6.2832; r0 = fract(id * 0.618034 + 0.31); }   // 3D che giri: 16 giri diversi in ogni quadretto 4×4, poi la sfocatura li media
             vec3 rv = vec3(cos(a0), sin(a0), 0.3), Ta = normalize(rv - N * dot(rv, N)), Bi = cross(N, Ta);
             P += N * uR * 0.02;
             float occ = 0.0, n = float(uN);
@@ -648,26 +651,86 @@ const RoomGL = {
               occ += (sz > S.z + uR * 0.03 ? 1.0 : 0.0) * smoothstep(0.0, 1.0, uR / abs(P.z - sz));
             }
             float o = occ / n; gl_FragColor = vec4(vec3(1.0 - uK * o * (0.45 + 0.55 * o)), 1.0);   // poco chiuso: quasi niente; molto chiuso: scuro
+          }`
+    }, MUL));
+    // 3D che giri: media del quadretto 4×4 intorno, solo tra punti alla stessa profondità (i bordi restano netti)
+    const blur = new T.ShaderMaterial({
+      uniforms: { tA: { value: null }, tD: { value: null }, uRes: { value: new T.Vector2() }, uLF: { value: 1 }, uR: { value: 1 } },
+      vertexShader: VS,
+      fragmentShader: `uniform sampler2D tA, tD; uniform vec2 uRes; uniform float uLF, uR; varying vec2 vUv;
+          ${VZ}
+          void main() {
+            vec2 px = 1.0 / uRes; float z0 = vz(vUv), tol = uR * 0.5 + abs(z0) * 0.004, s = 0.0, wt = 0.0;
+            for (int i = -2; i < 2; i++) for (int j = -2; j < 2; j++) {
+              vec2 uv = vUv + vec2(float(i), float(j)) * px; float w = max(0.0, 1.0 - abs(vz(uv) - z0) / tol);
+              s += texture2D(tA, uv).r * w; wt += w;
+            }
+            gl_FragColor = vec4(vec3(wt > 0.0 ? s / wt : 1.0), 1.0);
           }`,
-        depthTest: false, depthWrite: false, toneMapped: false,
-        blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor
-      });
-      const q = new T.Mesh(new T.PlaneGeometry(2, 2), mat); q.frustumCulled = false;
-      const s2 = new T.Scene(); s2.add(q);
-      this.aoQ = { scene: s2, mat, cam: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), zmat: new T.MeshBasicMaterial({ colorWrite: false, side: T.DoubleSide }) };
-    }
-    // profondità di tutto quello che c'è, tranne vetri e aloni (l'ombra si prende da quello che c'è dietro)
+      depthTest: false, depthWrite: false, toneMapped: false, blending: T.NoBlending
+    });
+    const mul = new T.ShaderMaterial(Object.assign({ uniforms: { tA: { value: null } }, vertexShader: VS,
+      fragmentShader: 'uniform sampler2D tA; varying vec2 vUv; void main() { gl_FragColor = vec4(texture2D(tA, vUv).rgb, 1.0); }' }, MUL));
+    const q = new T.Mesh(new T.PlaneGeometry(2, 2), mat); q.frustumCulled = false;
+    const s2 = new T.Scene(); s2.add(q);
+    return (this.aoQ = { scene: s2, q, mat, blur, mul, cam: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), zmat: new T.MeshBasicMaterial({ colorWrite: false, side: T.DoubleSide }) });
+  },
+  /* profondità di tutto quello che c'è, tranne vetri e aloni (l'ombra si prende da quello che c'è dietro) */
+  ssaoDepth(rt) {
+    const rdr = this.rdr, sc = this.scene, Q = this.ssaoMats();
     const hid = []; sc.traverse(x => { if (x.visible && (x.isSprite || (x.material && x.material.transparent))) { x.visible = false; hid.push(x); } });
-    const bg = sc.background, au = rdr.shadowMap.autoUpdate, ac = rdr.autoClear;
-    sc.overrideMaterial = this.aoQ.zmat; sc.background = null; rdr.shadowMap.autoUpdate = false;
-    try { rdr.setRenderTarget(this.aoRT); rdr.clear(); rdr.render(sc, c); }
+    const bg = sc.background, au = rdr.shadowMap.autoUpdate;
+    sc.overrideMaterial = Q.zmat; sc.background = null; rdr.shadowMap.autoUpdate = false;
+    try { rdr.setRenderTarget(rt); rdr.clear(); rdr.render(sc, this.camera); }
     finally { rdr.setRenderTarget(null); sc.overrideMaterial = null; sc.background = bg; rdr.shadowMap.autoUpdate = au; hid.forEach(x => { x.visible = true; }); }
-    const U = this.aoQ.mat.uniforms, cm = new T.Vector3().setFromMatrixColumn(this.U.uW2S.value, 0).length() || 1;   // cm per unità del 3D
-    U.tD.value = this.aoRT.depthTexture; U.uP.value.copy(c.projectionMatrix); U.uPi.value.copy(c.projectionMatrix).invert();
-    U.uRes.value.set(w, h); U.uLF.value = Math.log2(c.far + 1); U.uR.value = rcm / cm; U.uK.value = str; U.uSeed.value = seed; U.uN.value = ns;
-    rdr.autoClear = false; try { rdr.render(this.aoQ.scene, this.aoQ.cam); } finally { rdr.autoClear = ac; }
+  },
+  /* i valori dell'ombra per la vista di adesso (rcm = fin dove guarda, in cm) */
+  ssaoSet(dt, w, h, seed, ns, rcm, str, live) {
+    const T = this.T, c = this.camera, U = this.aoQ.mat.uniforms, cm = new T.Vector3().setFromMatrixColumn(this.U.uW2S.value, 0).length() || 1;   // cm per unità del 3D
+    U.tD.value = dt; U.uP.value.copy(c.projectionMatrix); U.uPi.value.copy(c.projectionMatrix).invert();
+    U.uRes.value.set(w, h); U.uLF.value = Math.log2(c.far + 1); U.uR.value = rcm / cm; U.uK.value = str; U.uSeed.value = seed; U.uN.value = ns; U.uLive.value = live ? 1 : 0;
+    return U;
+  },
+  /* disegna il quadro (materiale m) sullo schermo (rt null, moltiplicando) o in rt */
+  ssaoQuad(m, rt) {
+    const rdr = this.rdr, ac = rdr.autoClear; this.aoQ.q.material = m;
+    rdr.setRenderTarget(rt || null); rdr.autoClear = !!rt;
+    try { rdr.render(this.aoQ.scene, this.aoQ.cam); } finally { rdr.autoClear = ac; rdr.setRenderTarget(null); }
+  },
+  ssao(w, h, seed, ns, rcm, str) {
+    const T = this.T;
+    if (!this.aoRT || this.aoRT.width !== w || this.aoRT.height !== h) {
+      this.ssaoFree();
+      const dt = new T.DepthTexture(w, h); dt.type = T.UnsignedIntType;
+      this.aoRT = new T.WebGLRenderTarget(w, h, { depthTexture: dt, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false });
+    }
+    this.ssaoDepth(this.aoRT);
+    this.ssaoSet(this.aoRT.depthTexture, w, h, seed, ns, rcm, str, false);
+    this.ssaoQuad(this.aoQ.mat, null);
   },
   ssaoFree() { if (this.aoRT) { this.aoRT.depthTexture.dispose(); this.aoRT.dispose(); this.aoRT = null; } },
+  /* ── le stesse ombre di contatto nel 3D che giri: a metà strada tra leggere e belle. Profondità e ombra alla
+     definizione dello schermo (non a quella HD), pochi campioni girati in 16 modi in ogni quadretto 4×4, poi la media
+     del quadretto (solo tra punti alla stessa profondità) e sopra la vista. Solo con l'HD acceso ── */
+  aoLive(s) {
+    const T = this.T, Q = this.ssaoMats(), k = s || Math.min(this._pr || 1, 1);
+    const w = Math.max(16, Math.round(this._w * k)), h = Math.max(16, Math.round(this._h * k));
+    let L = this.aoL;
+    if (!L || L.w !== w || L.h !== h) {
+      this.aoLFree();
+      const dt = new T.DepthTexture(w, h); dt.type = T.UnsignedIntType;
+      const o = { minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false, depthBuffer: false };
+      L = this.aoL = { w, h, d: new T.WebGLRenderTarget(w, h, { depthTexture: dt, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false }),
+        a: new T.WebGLRenderTarget(w, h, o), b: new T.WebGLRenderTarget(w, h, Object.assign({}, o, { minFilter: T.LinearFilter, magFilter: T.LinearFilter })) };
+    }
+    this.ssaoDepth(L.d);
+    const U = this.ssaoSet(L.d.depthTexture, w, h, 0, RGL_PHONE ? 8 : 12, 10, 0.55, true);
+    Q.mat.blending = T.NoBlending; try { this.ssaoQuad(Q.mat, L.a); } finally { Q.mat.blending = T.CustomBlending; }
+    const B = Q.blur.uniforms; B.tA.value = L.a.texture; B.tD.value = L.d.depthTexture; B.uRes.value.set(w, h); B.uLF.value = U.uLF.value; B.uR.value = U.uR.value;
+    this.ssaoQuad(Q.blur, L.b);
+    Q.mul.uniforms.tA.value = L.b.texture; this.ssaoQuad(Q.mul, null);
+  },
+  aoLFree() { const L = this.aoL; if (L) { L.d.depthTexture.dispose(); L.d.dispose(); L.a.dispose(); L.b.dispose(); this.aoL = null; } },
   async shotHQ(pr, pts = [], hide = null, o = {}) {
     if (!this.on || !this.rdr || !this.updateCamera()) return null;
     const T = this.T, W = this._w, H = this._h, bg = this.scene.background, c = this.camera, n = Math.max(1, Math.min(255, o.n || 12));
@@ -694,7 +757,7 @@ const RoomGL = {
           u.normalize(); const v = d.clone().cross(u).normalize();
           l.position.copy(P0[i]).addScaledVector(u, Math.cos(a) * r * L).addScaledVector(v, Math.sin(a) * r * L); l.updateMatrixWorld();
         });
-        this.draw();
+        this.draw(false);
         if (ao) try { this.ssao(w, h, k + 1, ns, o.aoR || 10, o.aoK != null ? o.aoK : 0.55); } catch (e) { console.warn('ombre di contatto', e); this.noSSAO = true; this.rdr.setRenderTarget(null); }
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let p = 0, q = 0; p < px.length; p += 4, q += 3) { acc[q] += px[p]; acc[q + 1] += px[p + 1]; acc[q + 2] += px[p + 2]; }
