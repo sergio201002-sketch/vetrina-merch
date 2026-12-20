@@ -756,7 +756,9 @@ reflectedLight.indirectDiffuse *= sAO; reflectedLight.indirectSpecular *= sAO;
 reflectedLight.directDiffuse *= mix(1.0, sAO, 0.85); reflectedLight.directSpecular *= mix(1.0, sAO, 0.85);`);
   if (r) s.fragmentShader = s.fragmentShader.replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>
 {
-  vec4 rc = vRefl; rc.xy += normal.xy * 0.012 * rc.w;
+  // solo il rilievo della texture sposta il riflesso: col pavimento dritto (vNormal) niente, se no il riflesso si stacca dalla base
+  // e gli espositori sembrano sospesi
+  vec4 rc = vRefl; rc.xy += (normal.xy - normalize(vNormal).xy * faceDirection) * 0.012 * rc.w;
   // quello che si riflette qui quanto sta in alto: nitido dove tocca terra, poi sempre più sfocato e debole
   float hh = texture2DProj(tReflH, rc).r * 300.0, rad = hh * uRefl2.x;
   vec2 ro = rad * uReflS;   // raggio della sfocatura (diviso per la distanza da textureProj)
