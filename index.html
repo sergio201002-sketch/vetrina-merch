@@ -509,7 +509,7 @@ textarea { font-family: inherit; }
     <span class="savebadge" id="saveBadge" onclick="Sync.badgeClick()"></span>
     <button class="hbtn" onclick="openImages()" title="Foto campioni"><svg class="ic"><use href="#i-camera"/></svg><span class="lbl"> Foto campioni</span> <span class="n" id="imgCount">0</span></button>
     <button class="hbtn" onclick="exportBackup()" title="Scarica backup (composizioni + foto)"><svg class="ic"><use href="#i-download"/></svg><span class="lbl"> Backup</span></button>
-    <button class="hbtn" onclick="document.getElementById('importFile').click()" title="Ripristina un backup"><svg class="ic"><use href="#i-upload"/></svg><span class="lbl"> Ripristina</span></button>
+    <button class="hbtn" onclick="document.getElementById('importFile').click()" title="Ripristina un backup o carica un negozio"><svg class="ic"><use href="#i-upload"/></svg><span class="lbl"> Ripristina</span></button>
     <input type="file" id="importFile" accept=".json,application/json" hidden onchange="importBackup(this.files[0]); this.value=''">
   </header>
 
@@ -2361,7 +2361,10 @@ async function importBackup(file) {
   try {
     const data = JSON.parse(await file.text());
     if (data.app !== 'vetrina-merch') throw new Error('File non valido');
-    if (!await ask(`Ripristinare il backup del ${String(data.date).slice(0, 10)}?\nClienti, composizioni, ambientazioni e foto del backup verranno aggiunti/sovrascritti.`)) return;
+    const shop = data.kind === 'negozio', sid = shop && Object.keys(data.scenes || {})[0];
+    if (!await ask(shop ? `Caricare il negozio «${data.name}»${data.client ? ' di ' + data.client : ''} del ${String(data.date).slice(0, 10)}?\nIl negozio, i suoi box ed espositori e le sue foto verranno aggiunti; se ci sono già, sostituiti da quelli del file.`
+      : `Ripristinare il backup del ${String(data.date).slice(0, 10)}?\nClienti, composizioni, ambientazioni e foto del backup verranno aggiunti/sovrascritti.`)) return;
+    if (shop) Object.keys(data.clients || {}).forEach(id => { if (clients[id]) delete data.clients[id]; });   // un negozio non cambia il cliente che c'è già
     // un cliente che qui c'è già con lo stesso nome (ma un altro codice): il backup si aggiunge a lui, senza doppioni
     const norm = s => String(s || '').trim().toLowerCase();
     Object.values(data.clients || {}).forEach(bc => {
@@ -2384,7 +2387,9 @@ async function importBackup(file) {
       IMG[k] = URL.createObjectURL(blob);
     }
     await Promise.all(Object.keys(data.images || {}).map(orient));
-    updateImgCount(); route(); toast('Backup ripristinato');
+    updateImgCount();
+    if (shop && sid && scenes[sid]) { if (location.hash === '#/ambiente/' + sid) route(); else go('#/ambiente/' + sid); toast(`Negozio «${data.name}» caricato`); }
+    else { route(); toast('Backup ripristinato'); }
   } catch (e) { say('Impossibile leggere il backup: ' + e.message); }
 }
 

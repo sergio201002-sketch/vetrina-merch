@@ -52,12 +52,43 @@ function plShotGo(i) {
   else { cam.walk = { x: s.x, z: s.z, y: s.y, yaw: s.yaw, pitch: s.pitch, f: s.f }; applyCam(); }
   if (window.plWalkPlan) plWalkPlan();
 }
+/* «Scarica negozio»: un file con solo questo negozio (non tutto il backup), da mandare o da ricaricare con importBackup:
+   la stanza (pianta, proposte, scatti, distanze), le composizioni dei box e degli espositori che ci sono (anche nelle altre
+   proposte), il cliente, le novità che usano e le foto tue (pianta da ricalcare, quadri, foto dei campioni caricate da te;
+   quelle del sito no). Stesso formato del backup, kind: 'negozio' */
+async function ppExportShop() {
+  const r = room; if (!r) return;
+  toast('Preparo il negozio…');
+  const sj = JSON.stringify(r), cs = {};
+  Object.keys(comps).forEach(id => { if (sj.includes('"' + id + '"')) cs[id] = comps[id]; });
+  const cj = JSON.stringify(cs), nov = {};
+  Object.keys(novita || {}).forEach(id => { if ((cj + sj).includes('NEW|' + id + '|')) nov[id] = novita[id]; });
+  const keys = new Set(Object.keys(IMG).filter(k => sj.includes('"' + k + '"') || Object.keys(nov).some(id => k.startsWith('NEW|' + id + '|'))));
+  Object.values(cs).forEach(c => (c.slots || []).forEach(k => { const s = k && SAMPLE[k]; if (!s) return; [photoKey(s), s.ik, s.pkey, s.key, s.base].forEach(x => { if (x && IMG[x]) keys.add(x); }); }));
+  const fl = r.plan && r.plan.amb; [fl && fl.ft, fl && fl.wt].forEach(t => { const s = t && SAMPLE[t.k]; if (s) [photoKey(s), s.ik].forEach(x => { if (x && IMG[x]) keys.add(x); }); });
+  const folder = new Set([...Object.values(FOTO), ...Object.values(window.FOTO_Z || {}), ...Object.values(window.FOTO_SITO || {}), ...Object.values(window.FOTO_COD || {})].map(p => encodeURI(p)));
+  const images = {};
+  for (const k of keys) {
+    const u = IMG[k]; if (!u || folder.has(u) || /^(foto|merch|minimali)\//.test(u)) continue;   // quelle del sito ci sono già
+    try { images[k] = { name: k, upd: Date.now(), data: /^data:/.test(u) ? decodeURI(u) : await blobToDataURL(await (await fetch(u)).blob()) }; } catch (e) {}
+  }
+  const cl = clients[r.client], date = new Date().toISOString();
+  const blob = new Blob([JSON.stringify({ app: 'vetrina-merch', v: 2, kind: 'negozio', name: r.name || 'Negozio', client: cl ? cl.name : '', date,
+    comps: cs, current: {}, clients: cl ? { [cl.id]: cl } : {}, scenes: { [r.id]: r }, novita: nov, images })], { type: 'application/json' });
+  const fname = 'negozio-' + String((cl ? cl.name + '-' : '') + (r.name || '')).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^\w-]+/g, '_').replace(/^_+|_+$/g, '') + '-' + date.slice(0, 10) + '.json';
+  if (window.Sync && Sync.mode === 'cloud') { await Sync.download(fname, blob); return; }   // online: il file lo salva il visualizzatore
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = fname; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast(`Scaricato il negozio: ${Object.keys(cs).length} tra box ed espositori, ${Object.keys(images).length} foto`);
+}
 function plShotDel(i) { const S = room.plan.shots || []; S.splice(i, 1); saveRoom(); plPropRefresh(); }
 function plPropHTML() {
   const S = room.plan.shots || [];
   return `<h4>Proposta PDF</h4>
     <div class="s">Come i progetti dell'ufficio tecnico (A3): pianta con le misure, vista dall'alto con i nomi, viste 3D, girevoli aperti e i box con i prodotti.</div>
     <button class="btn red" onclick="plPropAsk()" style="width:100%;margin-bottom:6px"><svg class="ic"><use href="#i-clipboard"/></svg> Proposta PDF</button>
+    <div class="btns" style="margin:0 0 6px"><button class="btn" onclick="ppExportShop()" title="Un file con solo questo negozio: pianta, proposte, box ed espositori, le novità che usano e le tue foto. Si ricarica con «Carica negozio» (o Ripristina in alto)"><svg class="ic"><use href="#i-download"/></svg> Scarica negozio</button>
+      <button class="btn" onclick="document.getElementById('importFile').click()" title="Carica un negozio scaricato con «Scarica negozio»: se c'è già, viene sostituito da quello del file"><svg class="ic"><use href="#i-upload"/></svg> Carica negozio</button></div>
     <div class="btns" style="margin:0"><button class="btn" onclick="plTool('cam')" title="Metti la telecamera sulla pianta e trascina il pallino dove deve guardare: non serve il 3D"><svg class="ic"><use href="#i-camera"/></svg> Scatto sulla pianta</button>
       <button class="btn" onclick="plShotAdd()" title="La vista che c'è adesso nel 3D (anche camminando) diventa una pagina della proposta">Aggiungi questa vista</button></div>
     <button class="btn" onclick="plTool('dist')" style="width:100%;margin-top:6px" title="Le misure della pagina «Pianta con le distanze»: togli quelle che non vuoi, scegli da dove partono sui box, aggiungi le tue"><svg class="ic"><use href="#i-ruler"/></svg> Scegli le distanze</button>
