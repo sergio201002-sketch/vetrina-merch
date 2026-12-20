@@ -27,7 +27,7 @@ const PP_PR = RGL_PHONE ? 1.3 : 2;     // pixel delle immagini per ogni px della
 const PP_PLAN = [26, 31, 318, 240];    // riquadro delle piante nella pagina (x, y, larghezza, altezza in mm)
 const PP_VIEW = [0, 0, 420, 270];         // viste 3D: a tutta pagina, sopra il piede
 const PP_PINK = [230, 0, 126], PP_CYAN = [0, 160, 227];
-const ppNoLamp = u => u.el.classList.contains('plamp');   // dall'alto i faretti a soffitto resterebbero sospesi nel vuoto
+const ppNoLamp = u => u.el.classList.contains('plamp') || !!u.el.closest('.plfix');   // dall'alto i faretti e i binari a soffitto resterebbero sospesi nel vuoto
 
 /* ── viste scelte per la proposta: quella che c'è adesso nel 3D (vista, camminata o tour) ── */
 function plShotAdd() {

@@ -351,7 +351,7 @@ const RoomGL = {
       const cv = ctCanvas(64, 64, (x, W, H) => { const g = x.createRadialGradient(32, 32, 0, 32, 32, 32); g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,.45)'); g.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = g; x.fillRect(0, 0, W, H); });
       this.glowTex = ambTex(cv, false, true, null, 1);
     }
-    const n = w > 2 * h ? Math.max(1, Math.round(w / 10)) : 1, sz = n > 1 ? 26 : 46;   // striscia LED: tanti aloni piccoli e fitti, una luce continua
+    const n = w > 2 * h ? Math.max(1, Math.round(w / 10)) : 1, sz = n > 1 ? 26 : Math.min(46, Math.max(w, h) * 4);   // striscia LED: tanti aloni piccoli e fitti; la lente di un faretto piccolo, un alone piccolo
     for (let i = 0; i < n; i++) {
       const sp = new T.Sprite(new T.SpriteMaterial({ map: this.glowTex, color: ccol ? ccol.c : 0xffffff, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: n > 1 ? 0.16 : 0.55, toneMapped: false }));
       sp.position.set(n > 1 ? w * (i + 0.5) / n : w / 2, h / 2, 0); sp.scale.set(sz, sz, 1); mesh.add(sp); (this.sprites || (this.sprites = [])).push(sp);
@@ -532,10 +532,21 @@ const RoomGL = {
       const l = res.shadow, ms = RGL_PHONE ? 2048 : 4096; l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0004; l.shadow.normalBias = 0.8; l.shadow.radius = 5;
     }
     if (shadows) {   // anche i faretti messi nel negozio fanno ombra: attorno agli espositori il pavimento non resta tutto illuminato (sembravano sospesi)
-      const ms = RGL_PHONE ? 1024 : 2048;
-      res.items.map(o => o.l).filter(l => l.isSpotLight && l.userData.us != null).sort((a, c) => c.userData.us - a.userData.us).slice(0, RGL_PHONE ? 2 : 4)
-        .forEach(l => { l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.8; l.shadow.radius = 4; });
+      // prima i fasci larghi e più forti; tra quelli uguali, i più lontani tra loro (uno per binario, uno per box)
+      const ms = RGL_PHONE ? 1024 : 2048, pool = res.items.filter(o => o.l.isSpotLight && o.l.userData.us != null).sort((a, c) => c.l.userData.us - a.l.userData.us), pick = [];
+      while (pick.length < (RGL_PHONE ? 2 : 4) && pool.length) {
+        const u0 = pool[0].l.userData.us, far = o => pick.length ? Math.min(...pick.map(q => q.p.distanceTo(o.p))) : 0;
+        const o = pool.filter(q => q.l.userData.us === u0).reduce((x, q) => far(q) > far(x) ? q : x);
+        pick.push(o); pool.splice(pool.indexOf(o), 1);
+      }
+      pick.forEach(({ l }) => { l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.8; l.shadow.radius = 4; });
     }
+    // i faretti puntati che non fanno ombra passerebbero attraverso le pareti dei box (macchie di luce sul pavimento dietro):
+    // la loro luce finisce poco oltre il pavimento sotto il punto dove puntano, e dove puntano resta forte come prima
+    res.items.forEach(({ l }) => {
+      const u = l.userData; if (!l.isSpotLight || l.castShadow || !u.cut || u.cut <= u.td) return;
+      const D = u.cut * 1.08, w = (1 - (u.td / D) ** 4) ** 2; l.distance = D; l.intensity /= Math.max(0.35, w);
+    });
     this.rdr.toneMappingExposure = res.exp;
     const ek = A.l + '|' + A.w + '|' + A.f; this.ambEnvs = this.ambEnvs || {};
     if (!this.ambEnvs[ek]) this.ambEnvs[ek] = ambEnv(T, this.rdr, A.l, A.w, A.f);

@@ -5,7 +5,7 @@
    annulla), e sopra la stanza 3D con gli espositori del cliente e la camminata dentro il negozio.
    Dati in room.plan: { walls: [{ id, x1, z1, x2, z2, t, h }], cols: [{ id, x, z, w, d, round, h }],
      stairs: [{ id, x, z, w, l, n, h, rot }], doors: [{ id, wall, c, w, h, kind: 'door' | 'win', sill, flip }],
-     texts: [{ id, x, z, s, size }], lights: [{ id, k: 'spot' (x, z, tx, tz, ty: dove punta) | 'led' (x1, z1, x2, z2),
+     texts: [{ id, x, z, s, size }], lights: [{ id, k: 'spot' (x, z, tx, tz, ty: dove punta; bin: id del binario dove sta) | 'led' (x1, z1, x2, z2) | 'bin' (binario bianco a soffitto, x1, z1, x2, z2: non fa luce, ci stanno i faretti),
      t: cal / neu / fre, p: potenza 0-2, a: fascio str / lar, h: altezza }],
      pics: [{ id, wall, c, side: 1 | -1 (faccia del muro), y: da terra (bordo basso), w, h, ik (foto caricata) | logo (PL_LOGOS), ar: h / w della foto,
      free: proporzioni libere, fr: cornice '' | 'k' nera | 'w' bianca }] }  (c = centro della porta o del quadro, in cm dall'inizio del muro).
@@ -456,6 +456,9 @@ function planScene3D() {
     h += `<div class="pwall" data-wall="pbg"><div class="pbgf" style="width:${(bg.iw * bg.s).toFixed(1)}px;height:${(bg.ih * bg.s).toFixed(1)}px;transform:translate3d(${bg.x}px,-0.8px,${bg.z}px) rotateX(90deg);background:url('${IMG[bg.ik]}') 0 0 / 100% 100% no-repeat"></div></div>`;
   (room.plan.lights || []).forEach(l => {
     const col = (AMB_TEMP[l.t] || AMB_TEMP.neu)[2], y = -Math.min(room.h - 1, l.h || room.h - 1);
+    if (l.k === 'bin') { const L = Math.hypot(l.x2 - l.x1, l.z2 - l.z1), a = Math.atan2(-(l.z2 - l.z1), l.x2 - l.x1) * 180 / Math.PI;
+      h += `<div class="pwall plfix" style="transform:translate3d(${l.x1}px,${y}px,${l.z1}px) rotateY(${a.toFixed(2)}deg)">${plBox6(0, 0, PL_BIN.w / 2, L, PL_BIN.h, PL_BIN.w, PL_FIX)}</div>`; return; }
+    if (l.k === 'spot' && l.tx != null) { h += plSpot3D(l, -y, col); return; }
     if (l.k === 'led') { const L = Math.hypot(l.x2 - l.x1, l.z2 - l.z1), a = Math.atan2(-(l.z2 - l.z1), l.x2 - l.x1) * 180 / Math.PI;
       h += `<div class="pwall" style="transform:translate3d(${l.x1}px,${y}px,${l.z1}px) rotateY(${a.toFixed(2)}deg)"><div class="bx plamp" style="width:${L.toFixed(1)}px;height:4px;background:${col};transform:translate3d(0px,0px,-2px) rotateX(90deg)"></div></div>`; }
     else h += `<div class="pwall" style="transform:translate3d(${l.x}px,${y}px,${l.z}px)"><div class="bx plamp" style="width:12px;height:12px;border-radius:50%;background:${col};transform:translate3d(-6px,0px,-6px) rotateX(90deg)"></div></div>`;
@@ -746,14 +749,14 @@ function plName(r) {
   const o = plObj(r); if (!o) return '';
   if (r.k === 'item') { const c = comps[o.comp], d = DISP[o.disp]; return c ? c.name : d ? d.name : 'Espositore'; }
   if (r.k === 'wall') return (o.t >= 20 ? 'Muro ' : 'Parete ') + plFmt(Math.round(plG(o).L) / 100) + ' m';
-  if (r.k === 'light') return o.k === 'led' ? 'Striscia LED' : 'Faretto';
+  if (r.k === 'light') return o.k === 'led' ? 'Striscia LED' : o.k === 'bin' ? 'Binario' : 'Faretto';
   return { col: 'Colonna', stair: 'Scala' }[r.k] || '"' + o.s + '"';
 }
 /* centro: dei muri quello da muro a muro (come le quote e l'ancoraggio al centro) */
 function plCenterOf(r) {
   const o = plObj(r);
   if (r.k === 'wall') { const g = plG(o), J = plJoints()[o.id], u = (J.a.o / 2 + g.L - J.b.o / 2) / 2; return { x: o.x1 + g.ux * u, z: o.z1 + g.uz * u }; }
-  if (r.k === 'light' && o.k === 'led') return { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 };
+  if (r.k === 'light' && plLine(o)) return { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 };
   return { x: o.x, z: o.z };
 }
 /* metà ingombro nella direzione dx, dz */
@@ -764,7 +767,7 @@ function plHalf(r, dx, dz) {
   if (r.k === 'stair') return rot(o.w, o.l);
   if (r.k === 'wall') { const g = plG(o); return ab(dx * g.ux + dz * g.uz) * g.L / 2 + ab(dx * g.nx + dz * g.nz) * o.t / 2; }
   if (r.k === 'col') return o.round ? o.w / 2 : ab(dx) * o.w / 2 + ab(dz) * o.d / 2;
-  if (r.k === 'light' && o.k === 'led') return ab(dx * (o.x2 - o.x1) + dz * (o.z2 - o.z1)) / 2;
+  if (r.k === 'light' && plLine(o)) return ab(dx * (o.x2 - o.x1) + dz * (o.z2 - o.z1)) / 2;
   return 0;
 }
 /* da dove partono, per spostarli insieme: i muri si spostano interi e quelli attaccati si allungano (come trascinando un muro) */
@@ -809,7 +812,7 @@ function plUnitBox(refs) {
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
   use.forEach(r => {
     const o = plObj(r); if (!o) return;
-    const c = r.k === 'wall' || (r.k === 'light' && o.k === 'led') ? { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 } : { x: o.x, z: o.z };
+    const c = r.k === 'wall' || (r.k === 'light' && plLine(o)) ? { x: (o.x1 + o.x2) / 2, z: (o.z1 + o.z2) / 2 } : { x: o.x, z: o.z };
     const hx = plHalf(r, 1, 0), hz = plHalf(r, 0, 1);
     x0 = Math.min(x0, c.x - hx); x1 = Math.max(x1, c.x + hx); z0 = Math.min(z0, c.z - hz); z1 = Math.max(z1, c.z + hz);
   });
@@ -1016,12 +1019,13 @@ const PL_GLY = {
   dist: '<rect x="1" y="4" width="3.5" height="8" fill="currentColor"/><rect x="11.5" y="4" width="3.5" height="8" fill="currentColor"/><path d="M5 8h6M6.8 6.3 5 8l1.8 1.7M9.2 6.3 11 8 9.2 9.7" fill="none" stroke="currentColor" stroke-width="1.2"/>',
   spot: '<circle cx="8" cy="6" r="3" fill="currentColor"/><path d="M5 10l-2 4M8 10v4.5M11 10l2 4" fill="none" stroke="currentColor" stroke-width="1.3"/>',
   led: '<rect x="1" y="6.5" width="14" height="3" rx="1.5" fill="currentColor"/><path d="M3 11.5v2M6 11.5v2M10 11.5v2M13 11.5v2" stroke="currentColor" stroke-width="1.2"/>',
+  bin: '<rect x="0.5" y="2" width="15" height="2.4" fill="currentColor"/><path d="M4 4.4v2.2M12 4.4v2.2" stroke="currentColor" stroke-width="1.3"/><path d="M2.3 7.2l3.4-.8 1 4.2-3.4.8zM9.3 6.4l3.4.8-1 4.2-3.4-.8z" fill="currentColor"/>',
   cam: '<rect x="1.5" y="5" width="10" height="8" rx="1.5" fill="currentColor"/><path d="M11.5 8l3.5-2v6l-3.5-2z" fill="currentColor"/>',
   pic: '<rect x="1.5" y="2.5" width="13" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M3.5 11.5l3.2-3.8 2.3 2.6 1.6-1.7 2 2.9z" fill="currentColor"/><circle cx="10.8" cy="5.6" r="1.3" fill="currentColor"/>',
   logo: '<circle cx="5.5" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.2 6h2.6M4.2 8h2.2M4.2 10h2.6M4.2 6v4M10.5 6h4M10.5 8h3M10.5 10h4" stroke="currentColor" stroke-width="1.3" fill="none"/>',
   link: '<path d="M6.6 9.4a2.9 2.9 0 0 0 4.1 0l2.5-2.5a2.9 2.9 0 0 0-4.1-4.1L8 3.9M9.4 6.6a2.9 2.9 0 0 0-4.1 0L2.8 9.1a2.9 2.9 0 0 0 4.1 4.1L8 12.1" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
 };
-const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['logo', 'Logo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['cam', 'Scatto'], ['link', 'Collega']];
+const PL_TOOLS = [['sel', 'Seleziona'], ['wall', 'Muro'], ['part', 'Parete'], ['col', 'Colonna'], ['stair', 'Scala'], ['door', 'Porta'], ['win', 'Finestra'], ['text', 'Testo'], ['logo', 'Logo'], ['meas', 'Misura'], ['dist', 'Distanze'], ['spot', 'Faretto'], ['led', 'LED'], ['bin', 'Binario'], ['cam', 'Scatto'], ['link', 'Collega']];
 const PL_HINT = {
   sel: 'Clicca un elemento per cambiarne le misure · trascinalo per spostarlo · trascina gli spigoli dei muri · trascina il vuoto per spostare la pianta · rotella o due dita = zoom',
   wall: 'Muro (30 cm): clicca il primo punto, poi gli altri. Chiudendo sul primo punto la linea è il filo interno e lo spessore va verso l\'esterno',
@@ -1031,6 +1035,7 @@ const PL_HINT = {
   door: 'Porta: clicca sopra un muro', win: 'Finestra o vetrina: clicca sopra un muro', text: 'Testo: clicca dove scriverlo (es. Magazzino)', meas: 'Misura: clicca due punti',
   spot: 'Faretto: clicca dove metterlo (poi colore della luce, potenza, fascio, e se puntarlo su un box)',
   led: 'Striscia LED: clicca dove comincia e dove finisce (sul soffitto)',
+  bin: 'Binario: clicca dove comincia e dove finisce (sul soffitto), poi aggiungi i faretti e puntali sui box',
   dist: 'Distanze del PDF: clicca una misura per toglierla o rimetterla (e sui box scegli da dove parte) · clicca due punti per aggiungerne una tua',
   cam: 'Scatto per la proposta PDF: clicca dove mettere la telecamera (guarda gli espositori), poi trascina il pallino rosso per dire dove guarda',
   link: 'Collega: tocca gli elementi uno dopo l\'altro (il primo resta fermo), poi Collega per spostarli insieme o i comandi per metterli precisi',
@@ -1104,6 +1109,70 @@ function plNearItem(x, z) {
   room.items.forEach(it => { if (isUpper(it)) return; const d = Math.hypot(it.x - x, it.z - z); if (d < bd) { bd = d; best = it; } });
   return best;
 }
+/* binari a soffitto (k 'bin') e strisce LED: fatti da un segmento */
+const plLine = o => !!o && (o.k === 'led' || o.k === 'bin');
+const PL_BIN = { w: 3.6, h: 3.2 };   // sezione del binario (cm)
+const PL_FIX = { front: '#f3f3f1', top: '#fbfbf9', side: '#e2e2df' };   // binario e faretti bianchi, come nei negozi
+/* un parallelepipedo chiuso anche sotto (box3d non ha la faccia di sotto: le luci a soffitto si guardano da sotto) */
+const plBox6 = (x, y, z, w, h, d, col) => box3d(x, y, z, w, h, d, col)
+  + `<div class="bx" style="width:${w}px;height:${d}px;background:${col.side};transform:translate3d(${x}px,${y + h}px,${z}px) rotateX(-90deg)"></div>`;
+/* faretto orientabile (sul binario o con la sua base a soffitto): il corpo bianco girato verso dove punta, la lente accesa davanti */
+function plSpot3D(l, hL, col) {
+  const hp = hL - 9, dx = l.tx - l.x, dz = l.tz - l.z, dy = hp - (l.ty != null ? l.ty : 0);
+  const a = Math.atan2(dx, dz) * 180 / Math.PI, p = Math.atan2(dy, Math.hypot(dx, dz) || 0.01) * 180 / Math.PI;
+  let h = `<div class="pwall plfix" style="transform:translate3d(${l.x}px,${-hL}px,${l.z}px)">${l.bin ? '' : plBox6(-4, 0, 4, 8, 1.4, 8, PL_FIX)}${plBox6(-1.2, l.bin ? PL_BIN.h : 1.4, 1.2, 2.4, 9 - (l.bin ? PL_BIN.h : 1.4), 2.4, PL_FIX)}</div>`;
+  h += `<div class="pwall plfix" style="transform:translate3d(${l.x}px,${-hp}px,${l.z}px) rotateY(${a.toFixed(2)}deg) rotateX(${(-p).toFixed(2)}deg)">${plBox6(-3.6, -3.6, 9, 7.2, 7.2, 12, PL_FIX)}`
+    + `<div class="bx plamp" style="width:5.4px;height:5.4px;border-radius:50%;background:${col};transform:translate3d(-2.7px,-2.7px,9.15px)"></div></div>`;
+  return h;
+}
+/* dove punta un faretto: sul box più vicino la parete di fondo davanti a lui (a metà della posa), sugli espositori il centro */
+function plSpotAim(l, box) {
+  const it = (box && plNearBox(l.x, l.z)) || plNearItem(l.x, l.z); if (!it) return false;
+  const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = comps[it.comp], r = (it.rot || 0) * Math.PI / 180, cs = Math.cos(r), sn = Math.sin(r);
+  if (DISP[it.disp] && DISP[it.disp].mode === 'box') {
+    const dx = l.x - it.x, dz = l.z - it.z, u = Math.max(-m.L / 2 + 25, Math.min(m.L / 2 - 25, dx * cs - dz * sn)), v = -m.P / 2 + BOX_T + 2;
+    l.tx = plR1(it.x + u * cs + v * sn); l.tz = plR1(it.z - u * sn + v * cs); l.ty = Math.round((c ? boxOf(c).H : m.H || 240) * 0.55 + elevY(it));
+  } else { l.tx = it.x; l.tz = it.z; l.ty = ((m.H || 200) + elevY(it)) * 0.45; }
+  return true;
+}
+/* il box con la parete di fondo più vicina (entro 4,5 m), guardando dal davanti: è lì che si puntano i faretti dei binari */
+function plNearBox(x, z) {
+  let best = null, bd = 450;
+  room.items.forEach(it => {
+    if (isUpper(it) || !DISP[it.disp] || DISP[it.disp].mode !== 'box') return;
+    const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), r = (it.rot || 0) * Math.PI / 180, dx = x - it.x, dz = z - it.z;
+    const u = dx * Math.cos(r) - dz * Math.sin(r), v = dx * Math.sin(r) + dz * Math.cos(r) - (-m.P / 2 + BOX_T);
+    if (v <= 0) return;
+    const d = Math.hypot(Math.max(0, Math.abs(u) - m.L / 2), v); if (d < bd) { bd = d; best = it; }
+  });
+  return best;
+}
+/* i faretti di un binario, in ordine lungo il binario */
+const plBinSpots = B => room.plan.lights.filter(q => q.bin === B.id).sort((p, q) => plSeg(p.x, p.z, B.x1, B.z1, B.x2, B.z2).t - plSeg(q.x, q.z, B.x1, B.z1, B.x2, B.z2).t);
+/* faretti sparsi uguali lungo il binario */
+function plBinLay(B) {
+  const S = plBinSpots(B), n = S.length;
+  S.forEach((q, i) => { const t = (i + 0.5) / n; q.x = plR1(B.x1 + (B.x2 - B.x1) * t); q.z = plR1(B.z1 + (B.z2 - B.z1) * t); if (B.h) q.h = B.h; else delete q.h; });
+  return S;
+}
+/* un faretto in più (d 1) o in meno (d -1) sul binario: si rimettono a distanza uguale e si puntano sul box più vicino */
+function plBinSpot(id, d) {
+  const B = room.plan.lights.find(q => q.id === id); if (!B) return;
+  const S = plBinSpots(B);
+  if (d < 0 && !S.length) return;
+  plPush();
+  if (d > 0) {
+    const q = { id: uid(), k: 'spot', t: (S[0] && S[0].t) || 'neu', p: S[0] && S[0].p != null ? S[0].p : 1, a: 'str', bin: B.id, x: B.x2, z: B.z2 };
+    room.plan.lights.push(q);
+  } else { const q = S[S.length - 1]; room.plan.lights = room.plan.lights.filter(x => x !== q); }
+  plBinLay(B).forEach(q => { if (!plSpotAim(q, true)) { q.tx = q.x; q.tz = q.z; q.ty = 0; } });   // spostati: si ripuntano
+  plCommit();
+}
+/* tutti i faretti del binario sul box (o espositore) più vicino a ognuno */
+function plBinAim(id) {
+  const B = room.plan.lights.find(q => q.id === id); if (!B) return;
+  plPush(); plBinSpots(B).forEach(q => plSpotAim(q, true)); plCommit(); toast('Faretti puntati sui box più vicini');
+}
 /* un faretto davanti a ogni box ed espositore, puntato su di lui (quelli che ci sono già restano) */
 function plSpotsOnItems() {
   const its = room.items.filter(it => !isUpper(it) && DISP[it.disp]); if (!its.length) { toast('Metti prima box o espositori nella pianta'); return; }
@@ -1124,7 +1193,7 @@ function plAmbHTML() {
     ${!off ? plTileHTML(A, 'f') : ''}${row('w', 'Pareti', AMB_WALLS).replace(/<\/div>$/, `<button class="btn ${A.w === 'pt' ? 'dark' : ''}" onclick="plTilePick('w')" ${off ? 'disabled' : ''} title="Le pareti del negozio rivestite con un prodotto del catalogo, dal pavimento al soffitto">Mattonella…</button></div>`)}
     ${!off ? plTileHTML(A, 'w') : ''}
     <div class="s" style="margin:10px 0 4px">Luci del negozio${(room.plan.lights || []).length ? ` · ${room.plan.lights.length}` : ''}</div>
-    <div class="btns" style="margin:0"><button class="btn" onclick="plTool('spot')">+ Faretto</button><button class="btn" onclick="plTool('led')">+ Striscia LED</button>
+    <div class="btns" style="margin:0"><button class="btn" onclick="plTool('spot')">+ Faretto</button><button class="btn" onclick="plTool('led')">+ Striscia LED</button><button class="btn" onclick="plTool('bin')" title="Binario a soffitto con i faretti, come nei negozi">+ Binario</button>
       <button class="btn" onclick="plSpotsOnItems()" title="Un faretto davanti a ogni box ed espositore, puntato su di lui">Faretti su ogni box</button></div>
     <div class="s" style="margin-top:8px">${ui.roomGL === false ? 'Accendi il 3D veloce (bottone 3D in alto) per vedere luci e materiali.' : 'Le vetrine e le finestre della pianta fanno entrare la luce; i prodotti lucidi e lappati riflettono, quelli opachi no.'}</div>`;
 }
@@ -1408,7 +1477,8 @@ function plStaticSVG(W, H) {
   // luci: faretti (pallino giallo, e dove puntano) e strisce LED
   (P.lights || []).forEach(l => {
     const sel = PLS.sel && PLS.sel.k === 'light' && PLS.sel.id === l.id, st = sel ? '#c0102a' : '#6b5400', col = (AMB_TEMP[l.t] || AMB_TEMP.neu)[2];
-    if (l.k === 'led') g += `<path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${st}" stroke-width="${(9 * px).toFixed(2)}" stroke-linecap="round"/><path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${col}" stroke-width="${(5 * px).toFixed(2)}" stroke-linecap="round"/>`;
+    if (l.k === 'bin') g += `<path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${sel ? '#c0102a' : '#7d7a73'}" stroke-width="${(8 * px).toFixed(2)}" stroke-linecap="square"/><path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="#fbfbf9" stroke-width="${(5 * px).toFixed(2)}" stroke-linecap="square"/>`;
+    else if (l.k === 'led') g += `<path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${st}" stroke-width="${(9 * px).toFixed(2)}" stroke-linecap="round"/><path d="M${l.x1} ${l.z1}L${l.x2} ${l.z2}" stroke="${col}" stroke-width="${(5 * px).toFixed(2)}" stroke-linecap="round"/>`;
     else {
       const r = Math.max(9, 7 * px);
       if (l.tx != null) g += `<path d="M${l.x} ${l.z}L${l.tx} ${l.tz}" stroke="${st}" stroke-width="1.2" stroke-dasharray="4 3" ${plNS}/>`;
@@ -1683,7 +1753,7 @@ function plDelete() {
   plPush(); const P = room.plan;
   const pics0 = P.pics || [];
   if (s.k === 'wall') { P.walls = P.walls.filter(w => w.id !== s.id); P.doors = P.doors.filter(d => d.wall !== s.id); P.pics = pics0.filter(q => q.wall !== s.id); }
-  else P[PL_KEY[s.k]] = P[PL_KEY[s.k]].filter(x => x.id !== s.id);
+  else P[PL_KEY[s.k]] = P[PL_KEY[s.k]].filter(x => x.id !== s.id && !(s.k === 'light' && x.bin === s.id));   // col binario se ne vanno i suoi faretti
   PLS.sel = null; plCommit(); plPicsForget(pics0);
   if (s.k === 'shot' && window.plPropRefresh) plPropRefresh();
 }
@@ -1695,7 +1765,7 @@ function plDup() {
     plPush(); const q = Object.assign({}, el, { id: uid(), c }); room.plan.pics.push(q); PLS.sel = { k: 'pic', id: q.id }; plCommit(); return;
   }
   plPush();
-  const x = s.k === 'light' ? Object.assign({}, el, el.k === 'led' ? { id: uid(), z1: el.z1 + 80, z2: el.z2 + 80 } : { id: uid(), x: el.x + 100, tx: el.tx != null ? el.tx + 100 : undefined })
+  const x = s.k === 'light' ? Object.assign({}, el, plLine(el) ? { id: uid(), z1: el.z1 + 80, z2: el.z2 + 80 } : { id: uid(), x: el.x + 100, tx: el.tx != null ? el.tx + 100 : undefined, bin: undefined })
     : Object.assign({}, el, { id: uid(), x: el.x + (s.k === 'stair' ? el.w : el.w || 60) + 40 });
   delete x.grp; plList(s.k).push(x);
   PLS.sel = { k: s.k, id: x.id }; plCommit();
@@ -1784,9 +1854,10 @@ function plSet(f, v) {
     if (f === 'p') el.p = +v;
     if (f === 'h') { if (num && n >= 50) el.h = Math.min(room.h, n); else delete el.h; }
     if (f === 'len' && num && n >= 20) { const L = Math.hypot(el.x2 - el.x1, el.z2 - el.z1) || 1; el.x2 = plR1(el.x1 + (el.x2 - el.x1) / L * n); el.z2 = plR1(el.z1 + (el.z2 - el.z1) / L * n); }
+    if (el.k === 'bin' && (f === 'h' || f === 'len')) plBinLay(el);
     if (f === 'aim') {
       if (v === 'down') { delete el.tx; delete el.tz; delete el.ty; }
-      else { const it = plNearItem(el.x, el.z); if (it) { const m = roomModels[it.id] || {}; el.tx = it.x; el.tz = it.z; el.ty = ((m.H || 200) + elevY(it)) * 0.45; } else toast('Nessun box o espositore vicino'); }
+      else if (!plSpotAim(el)) toast('Nessun box o espositore vicino');
     }
   }
   plCommit();
@@ -1873,6 +1944,14 @@ function plSideRefresh() {
       <div class="s">Alzata ${plFmt((el.h || room.h) / n)} cm · pedata ${plFmt(el.l / n)} cm. La freccia indica dove sale.</div>
       <div class="btns"><button class="btn" onclick="plSet('rot+', -90)">⟲ 90°</button><button class="btn" onclick="plSet('rot+', 90)">⟳ 90°</button><button class="btn" onclick="plSet('rot+', 180)">Gira 180°</button></div>
       ${inp('Rotazione', 'rot', el.rot || 0, '°', 5)}${tail(true)}`;
+  } else if (s.k === 'light' && el.k === 'bin') {
+    const n = plBinSpots(el).length;
+    h = `<h4>Binario selezionato</h4>
+      ${inp('Lunghezza', 'len', Math.hypot(el.x2 - el.x1, el.z2 - el.z1))}${inp('Altezza da terra', 'h', el.h || room.h)}
+      <div class="s">Faretti sul binario: <b>${n}</b> (messi a distanza uguale; cliccane uno per la luce, la potenza e dove punta)</div>
+      <div class="btns"><button class="btn" onclick="plBinSpot('${el.id}', -1)" ${n ? '' : 'disabled'}>− Faretto</button><button class="btn dark" onclick="plBinSpot('${el.id}', 1)">+ Faretto</button>
+        <button class="btn" onclick="plBinAim('${el.id}')" ${n ? '' : 'disabled'} title="Ogni faretto sul box o espositore più vicino">Punta sui box</button></div>
+      <div class="s">Si vede col 3D realistico. Eliminando il binario si tolgono anche i suoi faretti.</div>${tail(true)}`;
   } else if (s.k === 'light') {
     const led = el.k === 'led', seg = (f, opts, cur) => `<div class="btns">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'dark' : ''}" onclick="plSet('${f}', '${v}')">${l}</button>`).join('')}</div>`;
     h = `<h4>${led ? 'Striscia LED' : 'Faretto'} selezionat${led ? 'a' : 'o'}</h4>
@@ -1881,7 +1960,7 @@ function plSideRefresh() {
       ${led ? inp('Lunghezza', 'len', Math.hypot(el.x2 - el.x1, el.z2 - el.z1)) : `<div class="s">Fascio</div>${seg('a', [['str', 'Stretto'], ['lar', 'Largo']], el.a || 'lar')}
         <div class="s">Puntato</div><div class="btns"><button class="btn ${el.tx == null ? 'dark' : ''}" onclick="plSet('aim', 'down')">In giù</button><button class="btn ${el.tx != null ? 'dark' : ''}" onclick="plSet('aim', 'item')">Sul box o espositore più vicino</button></div>`}
       ${inp('Altezza da terra', 'h', el.h || room.h)}
-      <div class="s">Si vede col 3D realistico (Luce e pavimento del 3D).</div>${tail(true)}`;
+      ${el.bin ? '<div class="s">Sta su un binario: trascinandolo scorre lungo il binario.</div>' : ''}<div class="s">Si vede col 3D realistico (Luce e pavimento del 3D).</div>${tail(true)}`;
   } else if (s.k === 'shot') {
     const n = room.plan.shots.indexOf(el) + 1, seg = (f, opts, cur) => `<div class="btns">${opts.map(([v, l]) => `<button class="btn ${cur === v ? 'dark' : ''}" onclick="plSet('${f}', '${v}')">${l}</button>`).join('')}</div>`;
     const fk = el.f >= 0.8 ? '0.85' : el.f >= 0.66 ? '0.72' : '0.6', low = el.cut !== 'none';
@@ -2257,8 +2336,8 @@ function plHit(p) {
     if (PLS.sel && PLS.sel.k === 'shot' && PLS.sel.id === v.id && Math.hypot(p.x - e.x, p.z - e.z) < 10 / plV.s + tol) return { k: 'shot', id: v.id, aim: true };
     if (Math.hypot(p.x - v.x, p.z - v.z) < 12 / plV.s + tol) return { k: 'shot', id: v.id };
   }
-  for (const l of P.lights || []) {
-    if (l.k === 'led' ? plSeg(p.x, p.z, l.x1, l.z1, l.x2, l.z2).d < tol * 1.2 : Math.hypot(p.x - l.x, p.z - l.z) < Math.max(10, 9 / plV.s) + tol) return { k: 'light', id: l.id };
+  for (const l of (P.lights || []).slice().sort((a, c) => (a.k === 'bin') - (c.k === 'bin'))) {   // i faretti prima del loro binario
+    if (plLine(l) ? plSeg(p.x, p.z, l.x1, l.z1, l.x2, l.z2).d < tol * 1.2 : Math.hypot(p.x - l.x, p.z - l.z) < Math.max(10, 9 / plV.s) + tol) return { k: 'light', id: l.id };
   }
   for (const w of P.walls) { if (Math.hypot(p.x - w.x1, p.z - w.z1) < tol) return { k: 'node', x: w.x1, z: w.z1 }; if (Math.hypot(p.x - w.x2, p.z - w.z2) < tol) return { k: 'node', x: w.x2, z: w.z2 }; }
   for (const q of P.pics || []) {   // quadri: dalla loro parte del muro, poco fuori dalla faccia
@@ -2342,8 +2421,10 @@ function plDragMove(D, p, e) {
       if (nw) { const o = (p.x - w.x1) * g.nx + (p.z - w.z1) * g.nz; if (Math.abs(o) > w.t / 2 - 1) q.side = o >= 0 ? 1 : -1; }
       q.c = Math.max(q.w / 2, Math.min(g.L - q.w / 2, plR5(s.t * g.L))); plPicFit(q); break; }
     case 'light': { const L = D.el, o = D.o;
-      if (L.k === 'led') { L.x1 = plR5(o.x1 + dx); L.z1 = plR5(o.z1 + dz); L.x2 = L.x1 + (o.x2 - o.x1); L.z2 = L.z1 + (o.z2 - o.z1); }
-      else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); }
+      if (plLine(L)) { const px0 = L.x1, pz0 = L.z1; L.x1 = plR5(o.x1 + dx); L.z1 = plR5(o.z1 + dz); L.x2 = L.x1 + (o.x2 - o.x1); L.z2 = L.z1 + (o.z2 - o.z1);
+        if (L.k === 'bin') room.plan.lights.forEach(q => { if (q.bin === L.id) { q.x += L.x1 - px0; q.z += L.z1 - pz0; } }); }
+      else { const B = L.bin && room.plan.lights.find(q => q.id === L.bin);
+        if (B) { const g = plSeg(o.x + dx, o.z + dz, B.x1, B.z1, B.x2, B.z2); L.x = plR1(g.x); L.z = plR1(g.z); } else { L.x = plR5(o.x + dx); L.z = plR5(o.z + dz); } }
       break; }
     case 'shot': { const v = D.el, o = D.o;
       if (D.hit.aim) { v.tx = plR5(p.x); v.tz = plR5(p.z); delete v.pm; } else { v.x = plR5(o.x + dx); v.z = plR5(o.z + dz); }
@@ -2396,9 +2477,9 @@ function plClick(p, hit, e) {
     case 'spot': plAddLight({ k: 'spot', x: plR5(p.x), z: plR5(p.z) }); return;
     case 'cam': plAddShot(p); return;
     case 'dist': plDistClick(p, e); return;
-    case 'led':
+    case 'led': case 'bin':
       if (!PLS.led) { PLS.led = { x: plR5(p.x), z: plR5(p.z) }; planDraw(true); return; }
-      { const a = PLS.led, b = plLedEnd(a, p); PLS.led = null; if (Math.hypot(b.x - a.x, b.z - a.z) >= 20) plAddLight({ k: 'led', x1: a.x, z1: a.z, x2: b.x, z2: b.z }); else planDraw(true); }
+      { const a = PLS.led, b = plLedEnd(a, p); PLS.led = null; if (Math.hypot(b.x - a.x, b.z - a.z) >= 20) plAddLight({ k: PLS.tool, x1: a.x, z1: a.z, x2: b.x, z2: b.z }); else planDraw(true); }
       return;
   }
 }
