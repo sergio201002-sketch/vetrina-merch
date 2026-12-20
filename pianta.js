@@ -253,29 +253,32 @@ const plT3 = (x, y, z, r) => `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,${
 /* parallelepipedo lungo il muro: da a a b, da y0 a y1 (cm da terra), spesso t centrato; ea / eb = senza testa (attaccato).
    tile = le facce (1 = +z, -1 = -z) dentro al negozio: classe ptile e background-position = dove sta la faccia sul muro
    (x dall'inizio del muro, y da 1000 cm da terra in giù), per il rivestimento con la mattonella (roomgl.js) */
-function plBox(a, b, y0, y1, t, ea, eb, top, tile) {
+function plBox(a, b, y0, y1, t, ea, eb, top, tile, wc) {
   const L = b - a, H = y1 - y0; if (L < 0.2 || H < 0.2) return '';
-  const fc = sd => { const f = plFace(L, H, PL_C.face, plT3(a, -y1, sd * t / 2), tile && tile.includes(sd) ? `;background-position:${(-a).toFixed(1)}px ${(y1 - 1000).toFixed(1)}px` : '');
+  const fcol = wc ? AMB_WALLS[wc][1] : PL_C.face, jcol = wc ? fcol : PL_C.jamb;   // muro col suo colore: niente rivestimento
+  if (wc) tile = null;
+  const fc = sd => { const f = plFace(L, H, fcol, plT3(a, -y1, sd * t / 2), tile && tile.includes(sd) ? `;background-position:${(-a).toFixed(1)}px ${(y1 - 1000).toFixed(1)}px` : '');
     return tile && tile.includes(sd) ? f.replace('class="bx pwf"', 'class="bx pwf ptile"') : f; };
   let h = fc(1) + fc(-1) + plFace(L, t, top, plT3(a, -y1, t / 2, 'rotateX(-90deg)'));
-  if (y0 > 0.5) h += plFace(L, t, PL_C.jamb, plT3(a, -y0, t / 2, 'rotateX(-90deg)'));
-  if (!ea) h += plFace(t, H, PL_C.jamb, plT3(a, -y1, t / 2, 'rotateY(90deg)'));
-  if (!eb) h += plFace(t, H, PL_C.jamb, plT3(b, -y1, t / 2, 'rotateY(90deg)'));
-  return h;
+  if (y0 > 0.5) h += plFace(L, t, jcol, plT3(a, -y0, t / 2, 'rotateX(-90deg)'));
+  if (!ea) h += plFace(t, H, jcol, plT3(a, -y1, t / 2, 'rotateY(90deg)'));
+  if (!eb) h += plFace(t, H, jcol, plT3(b, -y1, t / 2, 'rotateY(90deg)'));
+  return wc ? h.replace(/class="bx pwf"/g, `class="bx pwf" data-wc="${wc}"`) : h;
 }
 /* un muro: intero (data-wall="pw…") e tagliato basso (data-wall="pl…"), uno dei due nascosto secondo la vista */
 function plWall3D(w, i, J) {
   const g = plG(w), rot = `rotateY(${(Math.atan2(-g.uz, g.ux) * 180 / Math.PI).toFixed(3)}deg)`;
   let full = '', low = '';
   const tile = plInfo && plInfo.perim.has(w.id) ? [plWallSide(w)] : [1, -1];   // rivestimento: dentro al negozio (le pareti interne da tutti e due i lati)
+  const wc = w.col && AMB_WALLS[w.col] ? w.col : null;   // colore suo (es. pareti divisorie scure coi muri bianchi)
   plPieces(w, J).forEach(p => {
     if (p.glass) {
       const gw = p.b - p.a, gh = p.y1 - p.y0, f = 5, fr = (x, y, w, h) => [1, -1].map(s => plFace(w, h, PL_C.frame, plT3(p.a + x, -(p.y0 + y + h), s * 0.8))).join('');
       full += plFace(gw, gh, PL_C.glass, plT3(p.a, -p.y1, 0)) + fr(0, 0, f, gh) + fr(gw - f, 0, f, gh) + fr(0, 0, gw, f) + fr(0, gh - f, gw, f) + (gw > 160 ? fr(gw / 2 - f / 2, 0, f, gh) : '');
       return;
     }
-    full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top, tile);
-    if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low, tile);
+    full += plBox(p.a, p.b, p.y0, p.y1, w.t, p.ea, p.eb, PL_C.top, tile, wc);
+    if (p.y0 < 0.5) low += plBox(p.a, p.b, 0, Math.min(p.y1, PL_LOW), w.t, p.ea, p.eb, PL_C.low, tile, wc);
   });
   // porta d'ingresso (muri del perimetro): a vetri col telaio, a due ante se è larga, maniglioni in acciaio; le porte interne restano aperte
   if (plInfo && plInfo.perim.has(w.id)) plDoorsOf(w).forEach(d => {
@@ -1733,6 +1736,7 @@ function plSet(f, v) {
     if (f === 't' && num && n >= 2) plWallT(el, Math.min(200, n));
     plDoorFix(abs.filter(o => o.d.wall !== el.id || f !== 'len'));
     if (f === 'h') { if (num && n > 5 && Math.abs(n - room.h) > 0.5) el.h = Math.min(1000, n); else delete el.h; }
+    if (f === 'col') { if (AMB_WALLS[v]) el.col = v; else delete el.col; }
     (room.plan.pics || []).forEach(plPicFit);   // i quadri restano dentro ai muri
   } else if (s.k === 'door') {
     const w = plW(el.wall), g = plG(w), J = plJoints()[w.id];
@@ -1831,6 +1835,8 @@ function plSideRefresh() {
       <div class="btns">${[8, 10, 12, 15, 20, 30, 40].map(t => `<button class="btn ${el.t === t ? 'dark' : ''}" onclick="plSet('t', ${t})">${t}</button>`).join('')}</div>
       ${inp('Altezza', 'h', plWH(el))}
       <div class="s">Asse ${plFmt(g.L)} cm · ${plFmt(((Math.atan2(-g.uz, g.ux) * 180 / Math.PI) + 360) % 360)}°${ds ? ` · ${ds} tra porte e finestre` : ''}. Più basso dei muri = muretto (grigio chiaro nella pianta).</div>
+      <div class="s" style="margin-top:8px">Colore ${el.t >= 20 ? 'del muro' : 'della parete'}</div>
+      <div class="btns"><button class="btn ${!el.col ? 'dark' : ''}" onclick="plSet('col', '')" title="Il colore scelto per tutte le pareti nell'ambiente">Come gli altri</button>${Object.keys(AMB_WALLS).map(k => `<button class="btn ${el.col === k ? 'dark' : ''}" onclick="plSet('col', '${k}')"><span style="display:inline-block;width:11px;height:11px;border-radius:3px;background:${AMB_WALLS[k][1]};border:1px solid rgba(0,0,0,.25);vertical-align:-1px;margin-right:4px"></span>${{ bia: 'Bianco', cal: 'Caldo', scu: 'Scuro' }[k] || AMB_WALLS[k][0]}</button>`).join('')}</div>
       <div class="btns"><button class="btn" onclick="plWallDoor('door')">+ Porta</button><button class="btn" onclick="plWallDoor('win')">+ Finestra</button>
         <button class="btn" onclick="plWallPic('logo')" title="Il logo sulla faccia del muro dentro al negozio">+ Logo</button>
         <button class="btn" onclick="plSplit()" title="Due muri con uno spigolo nel mezzo: trascinandolo il muro si piega">Dividi in due</button></div>

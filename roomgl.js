@@ -145,7 +145,7 @@ const RoomGL = {
     // nitido dove l'espositore tocca terra, più sfocato (cm di sfocatura per cm di altezza) e più debole salendo (cm)
     const tf = real && A.f === 'pt' && this.AM.floor.fin, tn = tf && tf.name;   // pavimento con una mattonella: riflette come la sua finitura
     const RF = real && (tf ? (tn === 'lucido' || tn === 'lappato' ? [0.85, 0.14, 0.45, 0.05, 220] : tn === 'satinato' ? [0.5, 0.06, 1.2, 0.08, 130] : [0.3, 0.04, 2, 0.12, 80])
-      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.7, 0.07, 1.5, 0.09, 110], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);
+      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.7, 0.07, 1.5, 0.09, 110], rsc: [0.8, 0.08, 1.3, 0.08, 130], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);
     this.reflOn = !!RF && (!RGL_PHONE || hd); this.flat = []; this.floors = []; this.aoSig = null;
     if (real) {
       this.rglU();
@@ -176,17 +176,18 @@ const RoomGL = {
         : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
         : new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6, metalness: 0, side: T.DoubleSide, envMapIntensity: 0.3 });
       let photo = null, metal = false, uvMap = null;
-      const plaster = real && el.classList.contains('pwf') && RGL_PLASTER.has(cs.backgroundColor);
+      // muri della pianta: grigio chiaro (PL_C.face / jamb) o, con un colore suo (data-wc: pareti divisorie scure), di quel colore
+      const plaster = real && el.classList.contains('pwf') && (RGL_PLASTER.has(cs.backgroundColor) || !!el.dataset.wc);
       if (floor && real) {
         const F = this.AM.floor, bp = cs.backgroundPosition.split(' ').map(v => -parseFloat(v) || 0);
         Object.assign(mat, { map: F.map, normalMap: F.normalMap, normalScale: new T.Vector2(F.ns, F.ns), roughness: F.r, envMapIntensity: F.env });
         uvMap = (u, v) => [(u * w + bp[0]) / (F.rx || F.rep), ((1 - v) * h + bp[1]) / (F.ry || F.rep)];
-      } else if (plaster && this.AM.wtile && el.classList.contains('ptile')) {   // pareti rivestite con la mattonella: i pezzi da terra e dall'inizio del muro
+      } else if (plaster && this.AM.wtile && el.classList.contains('ptile') && !el.dataset.wc) {   // pareti rivestite con la mattonella: i pezzi da terra e dall'inizio del muro
         const F = this.AM.wtile, bp = cs.backgroundPosition.split(' ').map(v => -parseFloat(v) || 0), yo = Math.ceil(1000 / F.ry) * F.ry - 1000;
         Object.assign(mat, { map: F.map, normalMap: F.normalMap, normalScale: new T.Vector2(F.ns, F.ns), roughness: F.r, envMapIntensity: F.env });
         uvMap = (u, v) => [(u * w + bp[0]) / F.rx, ((1 - v) * h + bp[1] + yo) / F.ry];
       } else if (plaster) {                               // muri della pianta: intonaco in rilievo del colore scelto
-        const Wt = this.AM.wall;
+        const Wt = el.dataset.wc && AMB_WALLS[el.dataset.wc] ? this.wallOf(el.dataset.wc) : this.AM.wall;
         Object.assign(mat, { map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.9, 0.9), roughness: 0.92, envMapIntensity: Wt.env });
         if (cs.backgroundColor === RGL_JAMB) mat.color = new T.Color(0.92, 0.92, 0.92);
         uvMap = (u, v) => [u * w / Wt.rep, (1 - v) * h / Wt.rep];
@@ -481,6 +482,11 @@ const RoomGL = {
     const wk = AMB_WALLS[A.w] ? A.w : 'bia';   // pareti con la mattonella: intonaco bianco per le teste, gli spalletti e fuori
     this.AM = { floor: (A.f === 'pt' && this.tileFloor(A.ft, an)) || C['f' + fk] || (C['f' + fk] = ambFloor(fk, this.ambStore, an)), wall: C['w' + wk] || (C['w' + wk] = ambWall(wk, this.ambStore, an)),
       wtile: A.w === 'pt' ? this.tileFloor(A.wt, an) : null };
+  },
+  /* intonaco di un colore (un muro col suo colore, es. le pareti divisorie scure): come quello della stanza, in cache */
+  wallOf(k) {
+    const C = this.ambCache = this.ambCache || {}; this.ambStore = this.ambStore || [];
+    return C['w' + k] || (C['w' + k] = ambWall(k, this.ambStore, this.rdr.capabilities.getMaxAnisotropy()));
   },
   /* pavimento con una mattonella del catalogo (luce3d.js): tenuto finché non cambia; le foto arrivano dopo (le foto per il PDF le aspettano) */
   tileFloor(t, an) {

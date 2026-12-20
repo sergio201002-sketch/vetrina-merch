@@ -16,9 +16,9 @@ const AMB_LIGHTS = {
   uff: { name: 'Ufficio', bg: '#e3e6e9', ink: '#1c1c1e', glass: '#d9e3ee' },
   cal: { name: 'Calda', bg: '#2a2420', ink: '#f2ebe3', glass: '#1f2a3b' },
 };
-const AMB_FLOORS = { res: 'Resina', rov: 'Rovere', cem: 'Cemento', gre: 'Gres' };
-const AMB_WALLS = { bia: ['Bianche', '#eeece7'], cal: ['Calde', '#e3d7c4'], scu: ['Scure', '#4b4b4f'] };
-const AMB_FLOOR_REP = { res: 300, rov: 240, cem: 200, gre: 120 };   // quanti cm copre una ripetizione della texture
+const AMB_FLOORS = { res: 'Resina', rov: 'Rovere', rsc: 'Rovere scuro', cem: 'Cemento', gre: 'Gres' };
+const AMB_WALLS = { bia: ['Bianche', '#eeece7'], cal: ['Calde', '#e3d7c4'], scu: ['Scure', '#625e59'] };   // scure: antracite caldo come le pareti divisorie vere (misurato su foto di sala mostra)
+const AMB_FLOOR_REP = { res: 300, rov: 240, rsc: 240, cem: 200, gre: 120 };   // quanti cm copre una ripetizione della texture
 const AMB_DEF = { l: 'nat', f: 'res', w: 'bia' };
 
 /* ── disegni (pavimenti, intonaci) e il loro rilievo ── */
@@ -50,22 +50,24 @@ function ctPlasterCanvas(col, rough) {
     ctNoise(x, W, H, rough ? 22 : 8);
   });
 }
-/* pavimenti: resina 300 cm, rovere 240 (doghe da 20), cemento 200, gres 60×60 (120 cm) */
+/* pavimenti: resina 300 cm, rovere 240 (doghe da 20), rovere scuro 240 (doghe da 20 × 120–180, grigio-bruno come i
+   laminati dei negozi), cemento 200, gres 60×60 (120 cm) */
 function ctFloorCanvas(k) {
-  if (k === 'rov') return ctCanvas(1024, 1024, (x, W, H) => {
-    const px = W / 240, pw = 20 * px;
+  if (k === 'rov' || k === 'rsc') return ctCanvas(1024, 1024, (x, W, H) => {
+    const px = W / 240, pw = 20 * px, dk = k === 'rsc';
     for (let c = 0; c < 12; c++) {
       let y = -Math.random() * 160 * px;
       while (y < H) {
-        const len = (150 + Math.random() * 90) * px, j = Math.random() * 16 - 8, base = [182 + j, 148 + j * 0.85, 108 + j * 0.7];
+        const len = (dk ? 120 + Math.random() * 60 : 150 + Math.random() * 90) * px, j = Math.random() * 16 - 8;
+        const base = dk ? [60 + j, 47 + j * 0.85, 36 + j * 0.75] : [182 + j, 148 + j * 0.85, 108 + j * 0.7];
         x.fillStyle = `rgb(${base.map(Math.round).join(',')})`; x.fillRect(c * pw, y, pw, len);
         for (let g = 0; g < 26; g++) {   // venature
           const gx = c * pw + Math.random() * pw, ph = Math.random() * 6, a = 0.03 + Math.random() * 0.06;
-          x.strokeStyle = `rgba(${Math.random() < 0.5 ? '90,58,30' : '235,205,160'},${a})`; x.lineWidth = 0.6 + Math.random() * 1.6; x.beginPath();
+          x.strokeStyle = `rgba(${Math.random() < 0.5 ? (dk ? '28,19,13' : '90,58,30') : (dk ? '112,92,74' : '235,205,160')},${dk ? a * 1.6 : a})`; x.lineWidth = 0.6 + Math.random() * 1.6; x.beginPath();
           for (let t = 0; t <= len; t += 8) x.lineTo(gx + Math.sin(t / (30 + g * 3) + ph) * 2.2, y + t);
           x.stroke();
         }
-        if (Math.random() < 0.08) { x.fillStyle = 'rgba(80,50,25,.25)'; x.beginPath(); x.ellipse(c * pw + Math.random() * pw, y + Math.random() * len, 3, 6, 0, 0, 7); x.fill(); }
+        if (Math.random() < 0.08) { x.fillStyle = dk ? 'rgba(25,16,10,.35)' : 'rgba(80,50,25,.25)'; x.beginPath(); x.ellipse(c * pw + Math.random() * pw, y + Math.random() * len, 3, 6, 0, 0, 7); x.fill(); }
         x.fillStyle = 'rgba(40,24,10,.55)'; x.fillRect(c * pw, y, pw, 1.5);
         y += len;
       }
@@ -137,8 +139,9 @@ function ambTex(cv, rep, linear, store, aniso) {
 function ambPair(cv, strength, store, aniso) { const n = ambTex(ctNormalCanvas(cv, strength), true, true, store, aniso); return { map: ambTex(cv, true, false, store, aniso), normalMap: n }; }
 /* pavimento e intonaco delle pareti della stanza: texture (con rilievo) e come si comportano alla luce */
 function ambFloor(k, store, aniso) {
-  const p = ambPair(ctFloorCanvas(k), k === 'rov' ? 2.5 : k === 'cem' ? 2.2 : k === 'gre' ? 1.6 : 1.2, store, aniso);
-  return Object.assign(p, { rep: AMB_FLOOR_REP[k] || 300, ns: k === 'rov' ? 0.7 : 0.4, r: k === 'res' ? 0.22 : k === 'rov' ? 0.5 : k === 'gre' ? 0.32 : 0.6, env: k === 'res' || k === 'gre' ? 0.55 : 0.35 });
+  const wood = k === 'rov' || k === 'rsc';
+  const p = ambPair(ctFloorCanvas(k), wood ? 2.5 : k === 'cem' ? 2.2 : k === 'gre' ? 1.6 : 1.2, store, aniso);
+  return Object.assign(p, { rep: AMB_FLOOR_REP[k] || 300, ns: wood ? 0.7 : 0.4, r: k === 'res' ? 0.22 : k === 'rov' ? 0.5 : k === 'rsc' ? 0.42 : k === 'gre' ? 0.32 : 0.6, env: k === 'res' || k === 'gre' ? 0.55 : 0.35 });
 }
 /* controsoffitto a quadrotti 60×60 con i pannelli LED (luce Ufficio), come nei negozi: un disegno solo per tutto il soffitto.
    map = colore; glow = quanto si accende (pannelli pieni, quadrotti appena: prendono la luce che sale dal pavimento) */
@@ -331,7 +334,7 @@ function ambEnv(T3, rdr, key, wk, fk, lit) {
   const env = new T3.Scene(), dk = key === 'cal', wc = new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).convertSRGBToLinear().multiplyScalar(lit ? (dk ? 0.1 : 0.62) : dk ? 0.04 : 0.1);
   if (!lit) wc.copy(new T3.Color((AMB_WALLS[wk] || AMB_WALLS.bia)[1]).multiplyScalar(dk ? 0.04 : 0.1));
   env.add(new T3.Mesh(new T3.BoxGeometry(20, 8, 20), new T3.MeshBasicMaterial({ color: wc, side: T3.BackSide })));
-  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76');
+  const fc = new T3.Color(fk === 'rov' ? '#6e4c2f' : fk === 'rsc' ? '#4a3c33' : fk === 'cem' ? '#6c6964' : fk === 'gre' ? '#93908a' : '#7f7c76');
   if (lit) fc.convertSRGBToLinear().multiplyScalar(dk ? 0.12 : 0.75); else fc.multiplyScalar(dk ? 0.05 : 0.12);
   const fl = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: fc })); fl.rotation.x = -Math.PI / 2; fl.position.y = -3.9; env.add(fl);
   if (lit) { const ce = new T3.Mesh(new T3.PlaneGeometry(20, 20), new T3.MeshBasicMaterial({ color: new T3.Color(1, 1, 1).multiplyScalar(dk ? 0.08 : 0.8) })); ce.rotation.x = Math.PI / 2; ce.position.y = 3.98; env.add(ce); }
