@@ -13,7 +13,21 @@ Gli zip non si scompattano: le foto si leggono da dentro. I .7z si saltano (scom
 In attesa dei minimali veri:  python -I build_minimali.py --foto "SERIE,SERIE,..."  (facce ricavate dalla foto grande, vedi dalle_foto)
 """
 import io, json, os, re, sys, zipfile
-from PIL import Image
+from PIL import Image, ImageCms
+
+SRGB = ImageCms.createProfile('sRGB')
+
+
+def to_srgb(im, icc_zip=None):
+    """I minimali sono file di stampa CMYK (profilo Coated FOGRA39): convertili in sRGB col loro profilo, come Photoshop
+    (colorimetrico relativo + compensazione del punto nero). Senza profilo (alcuni mosaici) quello degli altri file dello zip.
+    im.convert('RGB') senza profilo altera i colori (es. Rosso Levanto)."""
+    icc = im.info.get('icc_profile') or (icc_zip if im.mode == 'CMYK' else None)
+    if not icc:
+        return im.convert('RGB')
+    src = ImageCms.ImageCmsProfile(io.BytesIO(icc))
+    return ImageCms.profileToProfile(im, src, SRGB, renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC,
+                                     outputMode='RGB', flags=ImageCms.Flags.BLACKPOINTCOMPENSATION)
 
 LATO = 1280
 QUAL = 80
@@ -66,6 +80,16 @@ def main(src):
         for x in L:
             per.setdefault(x[1], []).append(x)
         facce[k] = max(per.values(), key=len)
+    icc_zip = {}   # zip -> il primo profilo CMYK trovato, per i file che non ce l'hanno
+    for fn in sorted(os.listdir(src)):
+        if fn.lower().endswith('.zip'):
+            z = zipfile.ZipFile(os.path.join(src, fn))
+            for i in z.infolist():
+                if re.search(r'\.jpe?g$', i.filename, re.I):
+                    with Image.open(io.BytesIO(z.read(i.filename))) as im:
+                        if im.mode == 'CMYK' and im.info.get('icc_profile'):
+                            icc_zip[fn] = im.info['icc_profile']
+                            break
     nuovi, senza = {}, {}
     for k in sorted(facce):
         key = cod.get(k)
@@ -78,7 +102,7 @@ def main(src):
                 continue
             seen.add(base)
             im = Image.open(io.BytesIO(zipfile.ZipFile(os.path.join(src, zfn)).read(entry)))
-            im = im.convert('RGB')
+            im = to_srgb(im, icc_zip.get(zfn))
             r = min(1.0, LATO / max(im.size))
             if r < 1:
                 im = im.resize((round(im.size[0] * r), round(im.size[1] * r)), Image.LANCZOS)
@@ -94,7 +118,7 @@ def main(src):
     old.update(nuovi)
     oldc.update(senza)
     with open(p, 'w', encoding='utf-8', newline='\n') as f:
-        f.write('/* minimali dei prodotti (build_minimali.py): le grafiche vere, piu\' facce per formato e colore */\n')
+        f.write('/* minimali dei prodotti (build_minimali.py): le grafiche vere, piu\' facce per formato e colore; "d": 1 = facce ricavate dalla foto grande */\n')
         f.write('window.MINIMALI = ' + json.dumps(old, ensure_ascii=False, separators=(',', ':')) + ';\n')
         f.write('window.MINIMALI_COD = ' + json.dumps(oldc, ensure_ascii=False, separators=(',', ':')) + ';\n')
     print('campioni con i minimali:', len(old), '(nuovi %d)' % len(nuovi))
