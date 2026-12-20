@@ -320,7 +320,8 @@ function ambLights(T3, key, b) {
     } else {
       const tg = o.tx != null ? V(o.tx, o.ty != null ? o.ty : b.fy, o.tz) : V(o.x, b.fy, o.z);
       // fascio come i faretti veri: stretto 34°, largo 56°, bordo netto (si vede la macchia di luce)
-      add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw], 0, o.a === 'str' ? 0.3 : 0.49, 0.35, 1), V(o.x, h, o.z), tg);
+      const sp = add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw], 0, o.a === 'str' ? 0.3 : 0.49, 0.35, 1), V(o.x, h, o.z), tg);
+      sp.userData.us = (o.a === 'str' ? 0 : 10) + pw;   // chi fa ombra per primo nel render realistico: i fasci larghi, poi i più forti
     }
   });
   return { exp, items: out, shadow, R };

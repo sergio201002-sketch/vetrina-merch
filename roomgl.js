@@ -386,6 +386,7 @@ const RoomGL = {
       // box: solo i suoi muri (dentro c'è il suo pavimento)
       const c = comps[it.comp], b = c && boxOf(c), t = BOX_T;
       rect(it.x, it.z, r, -L, -Pz, L, -Pz + t);
+      if (b && boxHas(c, 1)) { const [x0, x1] = boxWallX(c, b), cx = (x0 + x1) / 2; rect(it.x, it.z, r, -cx, -Pz + t, b.L - cx, -Pz + t + b.P); out[out.length - 1].low = true; }   // la pedana del pavimento
       if (b && boxHas(c, 2)) rect(it.x, it.z, r, -L, -Pz, -L + t, -Pz + t + b.P2);
       if (b && boxHas(c, 3)) rect(it.x, it.z, r, L - t, -Pz, L, -Pz + t + b.P3);
     });
@@ -395,16 +396,24 @@ const RoomGL = {
     const T = this.T, M = 80, x0 = -M, z0 = -M, W = room.w + 2 * M, D = room.d + 2 * M, k = Math.min(0.5, 1024 / Math.max(W, D));   // pixel per cm
     const cw = Math.ceil(W * k), ch = Math.ceil(D * k), mk = () => { const c = document.createElement('canvas'); c.width = cw; c.height = ch; return c; };
     // sagoma di tutto (unione), poi la sua ombra sfocata due volte: larga e leggera, stretta e più scura vicino al contatto
-    const mask = mk(), xm = mask.getContext('2d'); xm.fillStyle = '#000';
-    this.aoShapes().forEach(s => {
-      xm.beginPath();
-      if (s.r) xm.arc((s.x - x0) * k, (s.z - z0) * k, s.r * k, 0, 7); else s.forEach(([x, z], i) => xm[i ? 'lineTo' : 'moveTo']((x - x0) * k, (z - z0) * k));
-      xm.closePath(); xm.fill();
-    });
+    const shapes = this.aoShapes(), fill = (cx, list) => { cx.fillStyle = '#000'; list.forEach(s => {
+      cx.beginPath();
+      if (s.r) cx.arc((s.x - x0) * k, (s.z - z0) * k, s.r * k, 0, 7); else s.forEach(([x, z], i) => cx[i ? 'lineTo' : 'moveTo']((x - x0) * k, (z - z0) * k));
+      cx.closePath(); cx.fill();
+    }); };
+    const mask = mk(); fill(mask.getContext('2d'), shapes.filter(s => !s.low));
     const cv = mk(), x = cv.getContext('2d'), OFF = cw + 500;
     x.fillStyle = '#fff'; x.fillRect(0, 0, cw, ch);
     for (const [sg, a] of [[34, 0.45], [9, 0.5], [3, 0.4]]) { x.shadowColor = `rgba(0,0,0,${a})`; x.shadowBlur = 2 * sg * k; x.shadowOffsetX = OFF; x.shadowOffsetY = 0; x.drawImage(mask, -OFF, 0); }
     const data = new Uint8Array(x.getImageData(0, 0, cw, ch).data.buffer);
+    // pedane dei box (1-2 cm): solo un'ombra stretta attorno, nel canale verde, che usa solo il pavimento della stanza (non la pedana stessa)
+    const low = shapes.filter(s => s.low);
+    if (low.length) {
+      const ml = mk(); fill(ml.getContext('2d'), low);
+      for (const [sg, a] of [[5, 0.4], [1.5, 0.5]]) { x.shadowColor = `rgba(0,0,0,${a})`; x.shadowBlur = 2 * sg * k; x.shadowOffsetX = OFF; x.shadowOffsetY = 0; x.drawImage(ml, -OFF, 0); }
+      const g = x.getImageData(0, 0, cw, ch).data; for (let i = 1; i < data.length; i += 4) data[i] = g[i];
+      ml.width = ml.height = 0;
+    }
     mask.width = mask.height = cv.width = cv.height = 0;
     const t = new T.DataTexture(data, cw, ch, T.RGBAFormat); t.magFilter = t.minFilter = T.LinearFilter; t.generateMipmaps = false; t.needsUpdate = true;   // riga 0 = z0: v = (z - z0) / D
     if (this.aoTex) this.aoTex.dispose();
@@ -521,6 +530,11 @@ const RoomGL = {
     res.items.forEach(o => { this.scene.add(o.l); if (o.l.target) this.scene.add(o.l.target); });
     if (res.shadow && shadows) {
       const l = res.shadow, ms = RGL_PHONE ? 2048 : 4096; l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0004; l.shadow.normalBias = 0.8; l.shadow.radius = 5;
+    }
+    if (shadows) {   // anche i faretti messi nel negozio fanno ombra: attorno agli espositori il pavimento non resta tutto illuminato (sembravano sospesi)
+      const ms = RGL_PHONE ? 1024 : 2048;
+      res.items.map(o => o.l).filter(l => l.isSpotLight && l.userData.us != null).sort((a, c) => c.userData.us - a.userData.us).slice(0, RGL_PHONE ? 2 : 4)
+        .forEach(l => { l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.8; l.shadow.radius = 4; });
     }
     this.rdr.toneMappingExposure = res.exp;
     const ek = A.l + '|' + A.w + '|' + A.f; this.ambEnvs = this.ambEnvs || {};
@@ -732,7 +746,8 @@ float rglAO(float fd) {
   vec3 n = normalize(vShopN) * fd; float h = -vShop.y, fade = 1.0; vec2 p = vShop.xz;
   if (abs(n.y) > 0.7) { if (h > 6.0) return 1.0; }
   else { p += normalize(n.xz) * 3.0; fade = exp(-max(h, 0.0) / 40.0); }
-  float a = texture2D(uAOMap, vec2((p.x - uAOBox.x) * uAOBox.z, (p.y - uAOBox.y) * uAOBox.w)).r;
+  vec4 a4 = texture2D(uAOMap, vec2((p.x - uAOBox.x) * uAOBox.z, (p.y - uAOBox.y) * uAOBox.w));
+  float a = abs(n.y) > 0.7 && h < 0.6 ? a4.g : a4.r;   // il pavimento della stanza: anche l'ombra delle pedane dei box
   return mix(1.0, a, fade * uAOOn);
 }`)
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
