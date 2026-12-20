@@ -416,20 +416,6 @@ const RoomGL = {
     }
     return this.glowTex;
   },
-  starT() {   // la stellina a quattro punte delle luci forti nelle foto (le lamelle del diaframma)
-    if (!this.starTex) {
-      const cv = ctCanvas(128, 128, (x, W, H) => {
-        x.globalCompositeOperation = 'lighter';
-        for (const r of [0, Math.PI / 2]) {
-          x.save(); x.translate(64, 64); x.rotate(r + 0.35);
-          const g = x.createLinearGradient(-64, 0, 64, 0); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.5, 'rgba(255,255,255,.9)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-          x.fillStyle = g; x.beginPath(); x.moveTo(-64, 0); x.lineTo(0, -2.2); x.lineTo(64, 0); x.lineTo(0, 2.2); x.closePath(); x.fill(); x.restore();
-        }
-      });
-      this.starTex = ambTex(cv, false, true, null, 1);
-    }
-    return this.starTex;
-  },
   /* le luci in luce vera per i riflessi delle foto: lenti dei faretti ×25 (lamps), pannelli LED del soffitto ×k (solo i pannelli:
      il resto del soffitto si spegne del suo bagliore finto). Ritorna cosa rimettere: hdrLights(st) rimette */
   hdrLights(on, k, lamps = true) {
@@ -467,8 +453,8 @@ const RoomGL = {
     this.updateVisibility(); this.scene.updateMatrixWorld(true);
     const C = V().setFromMatrixPosition(c.matrixWorld), vis = this.meshes.filter(m => m.visible), tex = this.glowT(), inv = new T.Matrix4();
     const ss = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-    // per finitura: forza, larghezza dell'alone (per cm di distanza), nucleo, alone, stellina (in misure della lente riflessa)
-    const K = { lucido: [1, 1, 3, 9, 16], lappato: [0.9, 1.8, 3.6, 13, 13], satinato: [0.45, 5, 0, 26, 0] };
+    // per finitura: forza, larghezza dell'alone (per cm di distanza), nucleo, alone, bagliore largo (in misure della lente riflessa)
+    const K = { lucido: [1, 1, 3, 9, 20], lappato: [0.9, 1.8, 3.6, 13, 26], satinato: [0.45, 5, 0, 26, 0] };
     const S = spots.map(l => ({ l, p: V().setFromMatrixPosition(l.matrixWorld), ax: V().setFromMatrixPosition(l.target.matrixWorld).sub(V().setFromMatrixPosition(l.matrixWorld)).normalize() }));
     for (const m of vis) {
       const t = m.material, f = t && t.userData && t.userData.fin, k = f && K[f.name];
@@ -490,12 +476,12 @@ const RoomGL = {
         const vd = C.clone().sub(Xw), dC = vd.length(); vd.normalize();
         const F = 0.04 + 0.96 * Math.pow(1 - Math.abs(vd.dot(nW)), 5), core = Math.max(1.5, 5.4 * dC / (dC + dist)), w = Math.min(1, beam * (0.8 + 3 * F));
         // la lente è molto più luminosa di tutto il resto: anche il 5% che la lastra riflette è bianco pieno (il nucleo), poi l'alone
-        // largo quanto la lastra è ruvida e, sulle lucide e lappate, la stellina della macchina fotografica
+        // largo quanto la lastra è ruvida e, sulle lucide e lappate, un bagliore tondo più largo e leggero (niente stelle)
         const wh = l.color.clone().lerp(new T.Color(1, 1, 1), 0.6);
         const L = [];
         if (k[2]) L.push([tex, core * k[2], Math.min(1, 1.15 * w), wh]);
         L.push([tex, core * k[3] + dC * 0.012 * k[1], 0.5 * w * k[0], l.color]);
-        if (k[4]) L.push([this.starT(), core * k[4] + dC * 0.02, 0.55 * w * k[0], wh]);
+        if (k[4]) L.push([tex, core * k[4] + dC * 0.02 * k[1], 0.2 * w * k[0], l.color]);
         // un poco verso chi guarda (l'alone non entra nella lastra), ingrandito di quanto serve per restare della stessa misura
         L.forEach(([mp, sz, op, col]) => {
           const sh = Math.min(sz * 0.5, dC * 0.3), sp = new T.Sprite(new T.SpriteMaterial({ map: mp, color: col, blending: T.AdditiveBlending, depthWrite: false, transparent: true, opacity: op, toneMapped: false }));
