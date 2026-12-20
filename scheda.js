@@ -1238,6 +1238,9 @@ function propBoxPages(D, list, shots, full = true) {
     const shot = shots[j], keys = propProducts(c), num = new Map(keys.map((k, i) => [k, i + 1])), b = boxOf(c), l = boxHas(c, 2), r = boxHas(c, 3), T = BOX_T;
     const { ser, title } = propBoxTitle(c, keys);
     const z0 = boxZones(c, 0) ? boxBands(c, 0, b.L) : null;
+    // muro di fondo più largo della posa: una quota in più, più fuori (da xa a xb, senza lo spessore delle pareti laterali)
+    const wx = boxWallX(c, b), mw = b.LW > b.L + 0.05 && !(l && r), xa = l ? 0 : wx[0], xb = r ? b.L : wx[1];
+    const wide = mw ? [['LARGHEZZA POSA', cm(b.L)], ['LARGHEZZA MURO', cm(b.LW)]] : [['LARGHEZZA', cm(b.L)]];
     // 1) il box e i prodotti numerati, come nei progetti
     D.head(title, c);
     view(c, num, shot[0], 14.6, 34.4, 245, 229.6, 2.6, 9);
@@ -1268,6 +1271,7 @@ function propBoxPages(D, list, shots, full = true) {
     if (z0) z0.forEach(p => dimH(P(p.x, 0)[0], P(p.x + p.w, 0)[0], top, p.w));
     dimH(P(0, 0)[0], P(b.L, 0)[0], z0 ? top - 8 : top, b.L);
     [0, b.L].concat(z0 ? z0.map(p => p.x) : []).forEach(x => { const [px, py] = P(x, -T); ext(px, py, px, z0 ? top - 8 : top); });
+    if (mw) { const yw = z0 ? top - 16 : top - 8; dimH(P(xa, 0)[0], P(xb, 0)[0], yw, b.LW); [xa, xb].forEach(x => { const [px, py] = P(x, -T); ext(px, py, px, yw); }); }
     const side = (wall, x, len, xo, dir) => {   // una parete laterale: le sue fasce vicino al disegno, la lunghezza più fuori
       const zs = boxZones(c, wall) ? boxBands(c, wall, len) : null, line = xo + dir * (zs ? 8 : 0);
       if (zs) zs.forEach(p => { const a = wall === 2 ? len - p.x - p.w : p.x; dimV(xo, P(x, a)[1], P(x, a + p.w)[1], p.w); });
@@ -1276,7 +1280,7 @@ function propBoxPages(D, list, shots, full = true) {
     };
     if (l) side(2, 0, b.P2, g.dx - 3, -1); else if (boxHas(c, 1)) side(1, 0, b.P, g.dx - 3, -1);   // 1 = il pavimento (senza fasce)
     if (r) side(3, b.L, b.P3, g.dx + g.dw + 7, 1); else if (l && boxHas(c, 1) && b.P !== b.P2) side(1, b.L, b.P, g.dx + g.dw + 7, 1);
-    info([['LARGHEZZA', cm(b.L)], ...(boxHas(c, 1) ? [['PAVIMENTO', `${cm(b.L)} × ${cm(b.P)}`]] : []), ...(l ? [['PARETE SINISTRA', 'P ' + cm(b.P2)]] : []),
+    info([...wide, ...(boxHas(c, 1) ? [['PAVIMENTO', `${cm(b.L)} × ${cm(b.P)}`]] : []), ...(l ? [['PARETE SINISTRA', 'P ' + cm(b.P2)]] : []),
       ...(r ? [['PARETE DESTRA', 'P ' + cm(b.P3)]] : []), ['ALTEZZA POSA', 'H ' + cm(b.H)], ['ALTEZZA MURI', 'H ' + cm(b.H + BOX_BAND)]]);
     D.foot();
     // 4) di fronte con le misure: larghezza e fasce sotto, altezza della posa e dei muri a sinistra
@@ -1286,10 +1290,11 @@ function propBoxPages(D, list, shots, full = true) {
     if (z0) z0.forEach(p => dimH(F(p.x, 0)[0], F(p.x + p.w, 0)[0], bot, p.w));
     dimH(F(0, 0)[0], F(b.L, 0)[0], z0 ? bot + 8 : bot, b.L);
     [0, b.L].concat(z0 ? z0.map(p => p.x) : []).forEach(x => ext(F(x, 0)[0], yf, F(x, 0)[0], z0 ? bot + 8 : bot));
+    if (mw) { const yw = z0 ? bot + 16 : bot + 8; dimH(F(xa, 0)[0], F(xb, 0)[0], yw, b.LW); [xa, xb].forEach(x => ext(F(x, 0)[0], yf, F(x, 0)[0], yw)); }
     const xl = g.dx - 3;
     dimV(xl, yf, F(0, b.H)[1], b.H); dimV(xl - 8, yf, F(0, b.H + BOX_BAND)[1], b.H + BOX_BAND);
-    [b.H, b.H + BOX_BAND].forEach(h => { const [px, py] = F(l ? -T : 0, h); ext(px, py, xl - 8, py); });
-    info([['LARGHEZZA', cm(b.L)], ...(z0 ? [['FASCE DELLA PARETE', z0.map(p => String(Math.round(p.w * 10) / 10).replace('.', ',')).join(' + ') + ' CM']] : []),
+    [b.H, b.H + BOX_BAND].forEach(h => { const [px, py] = F(l ? -T : mw && h > b.H ? xa : 0, h); ext(px, py, xl - 8, py); });
+    info([...wide, ...(z0 ? [['FASCE DELLA PARETE', z0.map(p => String(Math.round(p.w * 10) / 10).replace('.', ',')).join(' + ') + ' CM']] : []),
       ['ALTEZZA POSA', 'H ' + cm(b.H)], ['ALTEZZA MURI', 'H ' + cm(b.H + BOX_BAND)]]);
     D.foot();
   });

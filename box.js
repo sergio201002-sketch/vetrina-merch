@@ -451,7 +451,7 @@ const bxP = (x, y, z, w, h, css, tf) => `<div class="bx" style="width:${rn(w)}px
 /* il box come lo disegna boxModel: centro, filo del pavimento, altezza dei muri */
 function bxfFrame(c) {
   const b = boxOf(c), { L, P, H } = b, t = BOX_T, has = i => boxHas(c, i);
-  const x0 = has(2) ? -t : 0, x1 = L + (has(3) ? t : 0), cx = (x0 + x1) / 2, cz = (boxDeep(c, b) - t) / 2;
+  const [x0, x1] = boxWallX(c, b), cx = (x0 + x1) / 2, cz = (boxDeep(c, b) - t) / 2;
   return { L, P, WH: H + BOX_BAND, X: x => x - cx, Z: z => z - cz, yF: has(1) ? -1.35 : -0.35 };
 }
 const bxfLen = (c, wall) => { const b = boxOf(c); return wall === 0 ? b.L : b['P' + wall]; };

@@ -348,6 +348,9 @@ MODELS.slide45 = megaSlide;
    è il contrario: quando cambia la larghezza della parete cambiano loro (in parti uguali) e il centro resta com'è. */
 const BOX_T = 10, BOX_BAND = 20, BOX_GAP = 0.3;    // spessore delle pareti, fascia bianca sopra la posa, fuga (cm)
 const BOX_WHITE = { front: '#f3f2ee', top: '#e8e6e1', side: '#e2e0da' };
+/* colore dei muri del box (c.box.wc): bianchi (di serie) o grigio antracite, come le sale con i box scuri */
+const BOX_WALLS = { scu: ['Antracite', { front: '#4b4847', top: '#434040', side: '#3d3a3a' }] };
+const boxWallCol = c => { const k = c && c.box && c.box.wc; return BOX_WALLS[k] ? BOX_WALLS[k][1] : BOX_WHITE; };
 const BOX_VAR = ['', 'rotate(180deg)', 'scaleX(-1)', 'scaleY(-1)'];
 const BOX_VAR_SQ = BOX_VAR.concat(['rotate(90deg)', 'rotate(270deg)', 'rotate(90deg) scaleX(-1)', 'rotate(90deg) scaleY(-1)']);
 // le stesse trasformazioni come matrici 2×2 [a, b, c, d] (x' = a x + b y, y' = c x + d y; y verso il basso come nel CSS)
@@ -371,13 +374,19 @@ function boxLay(c, i) {
 /* misure del box: finché non le cambi seguono la mattonella della parete (pezzi interi: 120×278 → 240 × 278) */
 function boxOf(c) {
   const b = (c && c.box) || {}, P = b.P || 150, side = { P2: b.P2 || P, P3: b.P3 || P };
-  if (b.fit === false) return Object.assign({ L: b.L, P, H: b.H, seed: b.seed || 1, fit: false }, side);
+  if (b.fit === false) return Object.assign({ L: b.L, P, H: b.H, LW: Math.max(b.L, b.LW || 0), seed: b.seed || 1, fit: false }, side);
   let L = 240, H = 278;
   const z = boxZones(c, 0), fix = z ? z.reduce((t, p) => t + (p.s ? boxBandW(c, p) : 0), 0) : 0;   // fasce della parete di fondo: si aggiungono pezzi interi in mezzo
   if (c && SAMPLE[c.slots[0]]) { const { tw, th } = boxLay(c, 0); L = fix + tw * Math.max(1, Math.round((240 - fix) / tw)); H = th > 280 ? th : th * Math.max(1, Math.floor(280 / th)); }
   else if (fix) L = fix + Math.max(60, 240 - fix);
   if (z && z.some(p => p.f)) L = z.reduce((t, p) => t + boxBandW(c, p), 0);   // si allargano le fasce: il centro com'è, le fasce di un pezzo
-  return Object.assign({ L: +L.toFixed(1), P, H: +H.toFixed(1), seed: b.seed || 1, fit: true }, side);   // 33,2 × 7 = 232,4 (non 232,40000000000003)
+  return Object.assign({ L: +L.toFixed(1), P, H: +H.toFixed(1), LW: Math.max(+L.toFixed(1), b.LW || 0), seed: b.seed || 1, fit: true }, side);   // 33,2 × 7 = 232,4 (non 232,40000000000003)
+}
+/* il muro di fondo può essere più largo della posa (b.LW, es. 260 con la posa di 240): la posa resta al centro e il muro sporge
+   dai lati senza parete laterale (con una parete laterale sola, sporge tutto dall'altro lato). [x0, x1] = da dove a dove va il muro */
+function boxWallX(c, b) {
+  b = b || boxOf(c); const t = BOX_T, wl = boxHas(c, 2), wr = boxHas(c, 3), e = Math.max(0, (b.LW || 0) - b.L);
+  return [wl ? -t : -(wr ? e : e / 2), b.L + (wr ? t : wl ? e : e / 2)];
 }
 /* fasce della parete i (null = tutta un materiale); il pavimento non ne ha */
 function boxZones(c, i) {
@@ -635,12 +644,12 @@ function boxWallHTML(c, i, W, H, tf, bottom, right, op) {
 }
 function boxModel(d, c, op) {
   const b = boxOf(c), { L, P, H, P2, P3 } = b, t = BOX_T, WH = H + BOX_BAND, has = i => boxHas(c, i), Pm = boxDeep(c, b);
-  const wl = has(2), wr = has(3), x0 = wl ? -t : 0, x1 = L + (wr ? t : 0), cx = (x0 + x1) / 2, cz = (Pm - t) / 2;
+  const wl = has(2), wr = has(3), [x0, x1] = boxWallX(c, b), cx = (x0 + x1) / 2, cz = (Pm - t) / 2, WC = boxWallCol(c);
   const X = x => x - cx, Z = z => z - cz, sel = i => !LITE3D && op === i;
   // muri bianchi del box (con la fascia sopra la posa); le pareti laterali partono dal fondo, ognuna lunga la sua misura
-  let h = box3d(X(x0), -WH, Z(0), x1 - x0, WH, t, BOX_WHITE);
-  if (wl) h += box3d(X(-t), -WH, Z(P2), t, WH, P2, BOX_WHITE);
-  if (wr) h += box3d(X(L), -WH, Z(P3), t, WH, P3, BOX_WHITE);
+  let h = box3d(X(x0), -WH, Z(0), x1 - x0, WH, t, WC);
+  if (wl) h += box3d(X(-t), -WH, Z(P2), t, WH, P2, WC);
+  if (wr) h += box3d(X(L), -WH, Z(P3), t, WH, P3, WC);
   if (has(1)) h += box3d(X(0), -1.2, Z(P), L, 1.2, P, { front: '#cdcac3', top: '#d9d6d0', side: '#c8c5be' });   // pedana del pavimento
   // superfici posate: parete di fondo e laterali da terra e dall'angolo in fondo, pavimento dal fondo a sinistra
   h += boxWallHTML(c, 0, L, H, tr(X(0), -H, Z(0) + 0.1), true, false, op);
@@ -663,6 +672,9 @@ function boxEdit(fn) { const c = comp(), cur = boxOf(c); c.box = Object.assign({
 function setBoxDim(k, v) { boxEdit((b, cur) => { Object.assign(b, { fit: false, L: cur.L, P: cur.P, H: cur.H }); b[k] = Math.max(20, Math.min(1500, Math.round(+v) || cur[k])); }); }
 /* larghezza della sola parete laterale i (2 sinistra, 3 destra); uguale al pavimento = torna a seguirlo */
 function setBoxSide(i, v) { boxEdit((b, cur) => { const k = 'P' + i, n = Math.max(20, Math.min(1500, Math.round(+v) || cur[k])); if (n === cur.P) delete b[k]; else b[k] = n; }); }
+/* larghezza del muro di fondo; uguale o più stretto della posa = largo come la posa */
+function setBoxWall(v) { boxEdit((b, cur) => { const n = Math.round(+v * 10) / 10; if (!(n > cur.L)) delete b.LW; else b.LW = Math.min(2000, n); }); }
+function setBoxWallCol(k) { boxEdit(b => { if (BOX_WALLS[k]) b.wc = k; else delete b.wc; }); }
 function fitBox() { boxEdit(b => { b.fit = true; delete b.L; delete b.H; }); toast('Misure adattate alla mattonella della parete: solo pezzi interi'); }
 function setBoxLay(i, k, v) { boxEdit(b => { b.lay = Object.assign({}, b.lay); b.lay[i] = Object.assign({}, b.lay[i], { [k]: v }); }); }
 function shuffleBox() { boxEdit(b => { b.seed = (b.seed || 1) + 1; }); toast('Grafiche dei pezzi girate in un altro modo'); }
@@ -748,7 +760,9 @@ function boxBar(d, c, st, op) {
         : `<span class="em" title="Quello che resta della parete, tolte le fasce">${lati ? 'al centro' : 'il resto'} ${wNow(op)} cm</span>`) : ''}
       ${ends ? `<button class="bt" onclick="setBoxSides(${wi}, ${op}, ${!same})" title="${same ? 'La fascia destra con un materiale diverso dalla sinistra' : 'Tutte e due le fasce con questo materiale'}">${same ? 'Lati diversi' : 'Lati uguali'}</button>` : ''}</span>`;
   host.innerHTML = `<span class="g"><span class="l t">Misure</span>${num('L', 'Larghezza della parete posata')}<span class="x">×</span>${num('H', 'Altezza della posa (sopra resta una fascia bianca)')}<span class="x">×</span>${num('P', 'Profondità del pavimento e delle pareti laterali (una parete laterale si può cambiare da sola: sceglila)')} cm
-      ${b.fit ? '' : `<button class="bt" onclick="fitBox()" title="Misure con solo pezzi interi della mattonella della parete">Adatta</button>`}</span>
+      ${b.fit ? '' : `<button class="bt" onclick="fitBox()" title="Misure con solo pezzi interi della mattonella della parete">Adatta</button>`}
+      ${boxHas(c, 2) && boxHas(c, 3) ? '' : `<label title="Larghezza del muro di fondo: se è più largo della posa, la posa resta al centro e il muro sporge ai lati (le piastrelle non cambiano)">Muro<input type="number" min="20" max="2000" step="1" data-bk="LW" value="${b.LW}" onchange="setBoxWall(this.value)"></label> cm`}
+      ${seg([['Bianco', !BOX_WALLS[(c.box || {}).wc], "setBoxWallCol('')", 'Muri del box bianchi'], ...Object.entries(BOX_WALLS).map(([k, [n]]) => [n, (c.box || {}).wc === k, `setBoxWallCol('${k}')`, `Muri del box ${n.toLowerCase()} (la posa non cambia)`])])}</span>
     <span class="sep"></span>
     <span class="g"><span class="l"><b>${esc(slotName(d, op, c.slots.length, c))}</b></span>
       ${op === 2 || op === 3 ? `<label title="Larghezza solo di questa parete, dal fondo verso il davanti">Larg.<input type="number" min="20" max="1500" step="1" data-bk="P${op}" value="${b['P' + op]}" onchange="setBoxSide(${op}, this.value)"></label> cm

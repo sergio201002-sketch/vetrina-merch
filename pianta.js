@@ -1444,7 +1444,7 @@ function plStaticSVG(W, H) {
 function plBoxSVG(c, m, sel, name, s) {
   const was = LITE3D; let b, Pm; LITE3D = true;
   try { b = boxOf(c); Pm = boxDeep(c, b); } finally { LITE3D = was; }
-  const t = BOX_T, wl = boxHas(c, 2), wr = boxHas(c, 3), x0 = wl ? -t : 0, x1 = b.L + (wr ? t : 0), cx = (x0 + x1) / 2, cz = (Pm - t) / 2;
+  const t = BOX_T, wl = boxHas(c, 2), wr = boxHas(c, 3), [x0, x1] = boxWallX(c, b), cx = (x0 + x1) / 2, cz = (Pm - t) / 2;
   const X = x => (x - cx).toFixed(1), Z = z => (z - cz).toFixed(1), tint = i => { const sm = SAMPLE[c.slots[i]], tt = sm && backTint(sm); return tt ? `rgb(${tt})` : null; };
   const wc = sel ? '#c0102a' : '#4a4a50', fs = Math.min(b.P * 0.22, b.L / (0.62 * Math.max(3, name.length)));
   let h = `<rect x="${X(0)}" y="${Z(0)}" width="${b.L}" height="${b.P}" fill="${tint(1) || '#ebe7df'}"/>`;

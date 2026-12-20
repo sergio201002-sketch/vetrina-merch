@@ -118,7 +118,7 @@ function misPopHTML(it, m0) {
   if (d.mode === 'box' && comp) {
     const m = m0 || roomModels[it.id] || roomModel(it), b = boxOf(comp);
     s = { L: m.L, P: m.P, H: m.H };
-    extra = r('Dentro (la posa)', `${misFmt(b.L)} × ${misFmt(b.P)} × ${misFmt(b.H)}`)
+    extra = r('Dentro (la posa)', `${misFmt(b.L)} × ${misFmt(b.P)} × ${misFmt(b.H)}`) + (b.LW > b.L ? r('Muro di fondo', misFmt(b.LW) + ' cm') : '')
       + (b.P2 !== b.P || b.P3 !== b.P ? r('Pareti di lato', `sx ${misFmt(b.P2)} · dx ${misFmt(b.P3)}`) : '');
   } else {
     s = misSize(it, m0); const c = misCat(d);

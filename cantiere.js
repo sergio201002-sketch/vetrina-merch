@@ -190,7 +190,7 @@ window.addEventListener('keydown', e => {
 /* ── il box nella stanza: zoccolo, pavimento tagliato, muri, superfici da posare ── */
 async function ctBuild(c, el) {
   const T3 = window.THREE, b = boxOf(c), { L, P, H, P2, P3 } = b, t = BOX_T, has = i => boxHas(c, i);
-  const wl = has(2), wr = has(3), x0 = wl ? -t : 0, x1 = L + (wr ? t : 0), zf = Math.max(P, wl ? P2 : 0, wr ? P3 : 0);
+  const wl = has(2), wr = has(3), [x0, x1] = boxWallX(c, b), zf = Math.max(P, wl ? P2 : 0, wr ? P3 : 0);
   const yb = has(1) ? CT_GLUE + CT_TILE : 0, WH = H + BOX_BAND + yb;   // le pareti si posano sopra il pavimento finito
   const fresh = !CT.rdr0;
   const rdr = CT.rdr = CT.rdr0 || (CT.rdr0 = new T3.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' }));
