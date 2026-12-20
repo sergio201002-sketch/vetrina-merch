@@ -166,7 +166,9 @@ function ambCeilUff(W, D, store, aniso, max = 2048) {
     cells.forEach(([a, b]) => { x.fillStyle = '#dcdcda'; x.fillRect(a * k, b * k, 60 * k, 60 * k); x.fillStyle = '#ffffff'; x.fillRect((a + 1.8) * k, (b + 1.8) * k, 56.4 * k, 56.4 * k); });
   });
   const glow = ctCanvas(cw, ch, (x) => {
-    x.fillStyle = 'rgb(40,40,40)'; x.fillRect(0, 0, cw, ch);
+    const gr = x.createRadialGradient(cw / 2, ch / 2, 0, cw / 2, ch / 2, Math.hypot(cw, ch) / 2);   // la luce che rimbalza arriva meno vicino ai muri e negli angoli
+    gr.addColorStop(0, 'rgb(44,44,44)'); gr.addColorStop(0.6, 'rgb(38,38,38)'); gr.addColorStop(1, 'rgb(27,27,27)');
+    x.fillStyle = gr; x.fillRect(0, 0, cw, ch);
     grid(x, 'rgb(26,26,26)', 2.4);
     cells.forEach(([a, b]) => { x.fillStyle = '#ffffff'; x.fillRect((a + 1.8) * k, (b + 1.8) * k, 56.4 * k, 56.4 * k); });
   });
@@ -281,17 +283,19 @@ function ambLights(T3, key, b) {
   const UL = (b.user || []).filter(o => o.k !== 'bin'), user = UL.length > 0, A = b.amb != null ? b.amb : 1;   // i binari non fanno luce: ci stanno i faretti
   let exp = 1, shadow = null;
   if (key === 'uff') {
-    // pannelli LED a soffitto, luce uniforme e fredda; la luce diffusa della stanza; poca luce diretta per le ombre
-    add(new T3.HemisphereLight(0xf2f5ff, 0x9a978f, 0.55 * A * (user ? 0.8 : 1)));
+    // pannelli LED a soffitto, luce uniforme e fredda; la luce diffusa della stanza; poca luce diretta per le ombre.
+    // Coi faretti messi nel negozio come in una sala vera: pannelli e luce diffusa più bassi e di luce naturale (4000K),
+    // così i faretti fanno le loro macchie di luce e il soffitto non è tutto bianco
+    add(new T3.HemisphereLight(user ? 0xfff2e4 : 0xf2f5ff, 0x9a978f, 0.55 * A * (user ? 0.7 : 1)));
     const nx = Math.max(1, Math.min(3, Math.round(W / 320))), nz = Math.max(1, Math.min(2, Math.round(D / 320)));
     const pw = Math.min(180, W / nx * 0.5), pd = Math.min(180, D / nz * 0.5);
     // i pannelli restano accesi anche coi faretti (nelle sale vere sono la luce di fondo), un po' più bassi
     for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
       const x = b.x0 + W * (i + 0.5) / nx, z = b.z0 + D * (j + 0.5) / nz;
-      rect(0xf3f6ff, user ? 2.2 : 3.5, pw, pd, V(x, b.top - 1, z), V(x, b.fy, z));
+      rect(user ? 0xffefdc : 0xf3f6ff, user ? 1.9 : 3.5, pw, pd, V(x, b.top - 1, z), V(x, b.fy, z));
     }
-    shadow = add(new T3.DirectionalLight(0xf4f7ff, 0.35), V(cx - R * 0.3, b.top + R * 2, cz + R * 0.9), V(cx, b.fy, cz));
-    exp = 0.9;
+    shadow = add(new T3.DirectionalLight(user ? 0xfff4e8 : 0xf4f7ff, user ? 0.25 : 0.35), V(cx - R * 0.3, b.top + R * 2, cz + R * 0.9), V(cx, b.fy, cz));
+    exp = user ? 1 : 0.9;
   } else if (key === 'cal') {
     // sera: faretti caldi sui prodotti, una luce calda diffusa dal soffitto, poco intorno
     add(new T3.HemisphereLight(0xffe0c0, 0x3a2e25, 0.2 * A));
@@ -322,8 +326,9 @@ function ambLights(T3, key, b) {
       const tg = o.tx != null ? V(o.tx, o.ty != null ? o.ty : b.fy, o.tz) : V(o.x, b.fy, o.z);
       // faretto orientabile (pianta.js plSpot3D): la luce parte dalla lente, 9 cm sotto il binario e 9 cm avanti verso dove punta
       const P0 = V(o.x, h, o.z); if (o.tx != null) { P0.y -= 9; P0.addScaledVector(tg.clone().sub(P0).normalize(), 9.5); }
-      // fascio come i faretti veri: stretto 34°, largo 56°, bordo netto (si vede la macchia di luce)
-      const sp = add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw], 0, o.a === 'str' ? 0.3 : 0.49, 0.35, 1), P0, tg);
+      // fascio come i faretti veri: stretto 34°, largo 56°, bordo sfumato (la macchia di luce si vede, senza il cerchio netto);
+      // con la luce Ufficio più bassi: sulle lastre chiare la macchia bruciava il bianco e non si vedeva più il disegno
+      const sp = add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw] * (key === 'uff' ? 0.65 : 1), 0, o.a === 'str' ? 0.3 : 0.49, 0.55, 1), P0, tg);
       sp.userData.us = (o.a === 'str' ? 0 : 10) + pw;
       // puntato: quanto è lontano il punto dove punta e il pavimento sotto di lui (roomgl: senza ombra la luce finisce lì, non passa le pareti)
       if (o.tx != null) { sp.userData.td = P0.distanceTo(tg); sp.userData.cut = P0.distanceTo(V(tg.x, b.fy, tg.z)); }   // chi fa ombra per primo nel render realistico: i fasci larghi, poi i più forti

@@ -147,7 +147,7 @@ const RoomGL = {
     // nitido dove l'espositore tocca terra, più sfocato (cm di sfocatura per cm di altezza) e più debole salendo (cm)
     const tf = real && A.f === 'pt' && this.AM.floor.fin, tn = tf && tf.name;   // pavimento con una mattonella: riflette come la sua finitura
     const RF = real && (tf ? (tn === 'lucido' || tn === 'lappato' ? [0.85, 0.14, 0.45, 0.05, 220] : tn === 'satinato' ? [0.5, 0.06, 1.2, 0.08, 130] : [0.3, 0.04, 2, 0.12, 80])
-      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.7, 0.07, 1.5, 0.09, 110], rsc: [0.8, 0.08, 1.3, 0.08, 130], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);
+      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.8, 0.08, 1.3, 0.08, 130], rsc: [0.9, 0.09, 1.1, 0.07, 150], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);   // legno: verniciato, riflette
     this.reflOn = !!RF && (!RGL_PHONE || hd); this.flat = []; this.floors = []; this.aoSig = null;
     if (real) {
       this.rglU();
@@ -172,7 +172,8 @@ const RoomGL = {
       // davanti delle piastrelle: la foto com'è (niente luci che la scuriscono o la sbiadiscono); nella pianta realistica
       // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
       const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp'), glassEl = real && cs.backgroundColor === RGL_GLASS;
-      const logoEl = el.classList.contains('plogo');   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
+      const logoEl = el.classList.contains('plogo');
+      const mirEl = real && !url0 && /^(#dfe7ea|#f4f7f8|rgb\(223, 231, 234\)|rgb\(244, 247, 248\))$/i.test(firstColor(bi) || '');   // specchio del lavabo (box.js BXF_MIR, bxfRound)   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
       const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
         : glassEl ? new T.MeshBasicMaterial({ map: this.sky(A.l), side: T.DoubleSide, toneMapped: false })
         : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
@@ -214,6 +215,8 @@ const RoomGL = {
         if (isRetro && ccol) { const c2 = ccol.c.clone(); c2.lerp(new T.Color(1, 1, 1), 0.45); mat.color = c2; }
         if (!face) { mat.roughness = 0.45; mat.envMapIntensity = 0.22; }
         if (logoEl) mat.alphaTest = 0.4;
+      } else if (mirEl) {   // specchio: riflette la sala (come il metallo, la stanza chiara dei riflessi), non un disco bianco
+        mat.color = new T.Color(0xd5dadc).convertSRGBToLinear(); mat.metalness = 1; mat.roughness = 0.04; mat.envMapIntensity = 0.45; mat.userData.metal = true;   // (la stanza dei riflessi è chiara: un po' meno, come la sala vista nello specchio)
       } else {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
@@ -240,7 +243,9 @@ const RoomGL = {
       if (real) {
         mesh.receiveShadow = true; mesh.castShadow = shadows && (logoEl || (!face && !floor && !glassEl && w * h > (metal ? 150 : 1500)));   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
         if (lampEl) this.glow(mesh, w, h, ccol);
-        if (!fin && !floor && !plaster && !metal && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
+        if (mirEl && g.type !== 'PlaneGeometry') this.mirHalo(mesh, w, h);   // specchio tondo: la luce LED dietro
+        if (fin) mat.userData.fin = fin;
+        if (!fin && !floor && !plaster && !metal && !mirEl && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
         if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : rglShO;
         if (floor) this.floors.push(mesh);
         if (floor || el.closest('[data-wall="pbg"]')) this.flat.push(mesh);   // a terra: non si riflettono
@@ -262,7 +267,8 @@ const RoomGL = {
           this.ceilUff = Object.assign(ambCeilUff(room.w, room.d, null, Math.min(8, this.rdr.capabilities.getMaxAnisotropy()), RGL_PHONE ? 1024 : 1600), { k: ck });
         }
         const cu = this.ceilUff;
-        cm = new T.MeshStandardMaterial({ map: cu.map, roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.2, emissive: new T.Color(0xffffff), emissiveMap: cu.glow, emissiveIntensity: 3.2 });
+        const us = (room.plan.lights || []).some(o => o.k !== 'bin');   // coi faretti i pannelli sono più bassi: il soffitto non resta tutto bianco
+        cm = new T.MeshStandardMaterial({ map: cu.map, roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.2, emissive: new T.Color(us ? 0xfff3e6 : 0xffffff), emissiveMap: cu.glow, emissiveIntensity: us ? 1.6 : 3.2 });
       } else {
         for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * room.w / Wt.rep, uv.getY(i) * room.d / Wt.rep);
         cm = new T.MeshStandardMaterial({ map: Wt.map, normalMap: Wt.normalMap, normalScale: new T.Vector2(0.5, 0.5), roughness: 0.95, side: T.DoubleSide, envMapIntensity: 0.27,
@@ -280,7 +286,41 @@ const RoomGL = {
       this.scene.environment = this.envTex;
     }
     this.updateMatrices(true);
+    if (real && this.reflOn) this.floorLevel();
     this.poke(2500);
+  },
+  /* quello che sta a terra negli espositori e nei box (pedane, pavimenti posati: alti meno di 3 cm) non si riflette nel
+     pavimento (lo coprirebbe da sotto); i pavimenti posati lucidi e lappati riflettono come il pavimento, ma più netti */
+  floorLevel() {
+    const T = this.T, v = new T.Vector3(), nz = new T.Vector3();
+    for (const m of this.meshes) {
+      if (!m.userData.item || this.floors.includes(m)) continue;
+      const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox(); const bb = g.boundingBox;
+      let top = -Infinity;
+      for (const x of [bb.min.x, bb.max.x]) for (const y of [bb.min.y, bb.max.y]) for (const z of [bb.min.z, bb.max.z]) { v.set(x, y, z).applyMatrix4(m.matrix); top = Math.max(top, -v.y); }
+      if (top > 3) continue;
+      this.flat.push(m);
+      const t = m.material, f = t.userData && t.userData.fin;
+      if (!f || (f.name !== 'lucido' && f.name !== 'lappato') || !t.isMeshStandardMaterial) continue;
+      nz.set(0, 0, 1).transformDirection(m.matrix); if (Math.abs(nz.y) < 0.9) continue;   // solo le facce in piano
+      t.userData.refl = [new T.Vector3(1, 0.16, 0.3), new T.Vector2(0.045, 230)]; t.onBeforeCompile = rglShP; t.needsUpdate = true;
+    }
+  },
+  /* specchio tondo retroilluminato: l'anello di luce LED sul muro intorno al bordo */
+  mirHalo(mesh, w, h) {
+    const T = this.T;
+    if (!this.haloTex) {
+      const cv = ctCanvas(256, 256, (x, W, H) => {
+        const r0 = 1 / 1.5, g = x.createRadialGradient(W / 2, H / 2, 0, W / 2, H / 2, W / 2);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(r0 - 0.015, 'rgba(255,255,255,0)'); g.addColorStop(r0, 'rgba(255,255,255,1)');
+        g.addColorStop(r0 + 0.03, 'rgba(255,255,255,.42)'); g.addColorStop(r0 + 0.11, 'rgba(255,255,255,.1)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g; x.fillRect(0, 0, W, H);
+      });
+      this.haloTex = ambTex(cv, false, true, null, 1);
+    }
+    const S = Math.max(w, h) * 1.5, hm = new T.Mesh(new T.PlaneGeometry(S, S), new T.MeshBasicMaterial({ map: this.haloTex, color: new T.Color(0xffd9a6),
+      blending: T.AdditiveBlending, transparent: true, depthWrite: false, toneMapped: false, side: T.DoubleSide }));
+    hm.position.set(w / 2, h / 2, -2.2); mesh.add(hm); (this.sprites || (this.sprites = [])).push(hm);
   },
   /* posizione di ogni pezzo: (antenato che si muove, ricalcolato) × (parte fissa calcolata una volta) */
   updateMatrices(all) {
@@ -771,7 +811,7 @@ const RoomGL = {
       this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();
     }
     // la media, poi la curva (contrasto, caldo) e gli angoli
-    const g = o.grade || 0, lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = [1.012, 1, 0.982][ch];
+    const g = o.grade || 0, lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = [1.02, 1, 0.97][ch];
       for (let i = 0; i < 256; i++) { const x = i / 255, y = x + g * (x * x * (3 - 2 * x) - x); t[i] = Math.round(255 * Math.min(1, y * (g && o.warm !== false ? m : 1))); } return t; });
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const cx = cv.getContext('2d'), im = cx.createImageData(w, h), d = im.data, inv = 1 / n, vg = g ? (o.vig != null ? o.vig : 0.1) : 0;
@@ -784,6 +824,7 @@ const RoomGL = {
       }
     }
     cx.putImageData(im, 0, 0);
+    if (g && o.bloom !== false) { const bl = rglBloom(acc, w, h, n); if (bl) { cx.globalCompositeOperation = 'lighter'; cx.imageSmoothingEnabled = true; cx.imageSmoothingQuality = 'high'; cx.drawImage(bl, 0, 0, w, h); cx.globalCompositeOperation = 'source-over'; bl.width = bl.height = 0; } }
     const url = cv.toDataURL('image/jpeg', 0.9); cv.width = cv.height = 0;
     c.updateMatrixWorld();
     return { url, w, h, pts: pts.map(([x, y, z]) => { const v = new T.Vector3(x, y, z).applyMatrix4(this.view.matrix).project(c); return [(v.x + 1) / 2, (1 - v.y) / 2]; }) };
@@ -913,6 +954,43 @@ reflectedLight.directDiffuse *= mix(1.0, sAO, 0.85); reflectedLight.directSpecul
 function rglShO(s) { rglPatch(s, 'o'); }
 function rglShF(s) { rglPatch(s, 'f'); }
 function rglShR(s) { rglPatch(s, 'r'); }
+function rglShP(s) { rglPatch(s, 'r'); const r = this.userData.refl; s.uniforms.uRefl = { value: r[0] }; s.uniforms.uRefl2 = { value: r[1] }; }   // pavimento posato lucido: i suoi valori
+/* alone delle luci nelle foto realistiche, come l'obiettivo di una macchina fotografica: quello che è quasi bianco (lenti
+   dei faretti, pannelli LED, riflessi forti) si allarga in un alone morbido, stretto e chiaro più uno largo e leggero.
+   Calcolato a un quarto della misura e poi ingrandito e sommato all'immagine (canvas 'lighter') */
+let RGL_BLOOM = 1.1;
+function rglBloom(acc, w, h, n) {
+  const BL = RGL_BLOOM / 16, k = 4, W = Math.ceil(w / k), H = Math.ceil(h / k), N = W * H, TH = 243, inv = 1 / n;
+  const C = [new Float32Array(N), new Float32Array(N), new Float32Array(N)];
+  let any = false;
+  for (let y = 0; y < h; y++) {
+    const src = (h - 1 - y) * w * 3, row = ((y / k) | 0) * W;
+    for (let x = 0; x < w; x++) {
+      const s = src + x * 3, r = acc[s] * inv, g = acc[s + 1] * inv, b = acc[s + 2] * inv, m = Math.max(r, g, b);
+      if (m <= TH) continue;
+      const e = (m - TH) / (255 - TH), q = e * e / 255, i = row + ((x / k) | 0);
+      C[0][i] += r * q; C[1][i] += g * q; C[2][i] += b * q; any = true;
+    }
+  }
+  if (!any) return null;
+  const tmp = new Float32Array(N), box = (a, o, r) => {   // sfocatura a scatola, in orizzontale poi in verticale
+    const d = 1 / (2 * r + 1);
+    for (let y = 0; y < H; y++) { const b = y * W; let s = 0; for (let i = -r; i <= r; i++) s += a[b + Math.min(W - 1, Math.max(0, i))];
+      for (let x = 0; x < W; x++) { tmp[b + x] = s * d; s += a[b + Math.min(W - 1, x + r + 1)] - a[b + Math.max(0, x - r)]; } }
+    for (let x = 0; x < W; x++) { let s = 0; for (let i = -r; i <= r; i++) s += tmp[Math.min(H - 1, Math.max(0, i)) * W + x];
+      for (let y = 0; y < H; y++) { o[y * W + x] = s * d; s += tmp[Math.min(H - 1, y + r + 1) * W + x] - tmp[Math.max(0, y - r) * W + x]; } }
+  };
+  const r1 = Math.max(1, Math.round(W / 260)), r2 = r1 * 6, sm = new Float32Array(N), wd = new Float32Array(N), out = [];
+  for (const a of C) {
+    sm.set(a); for (let p = 0; p < 3; p++) box(sm, sm, r1);
+    wd.set(a); for (let p = 0; p < 3; p++) box(wd, wd, r2);
+    const o = new Float32Array(N); for (let i = 0; i < N; i++) o[i] = (sm[i] * 0.55 + wd[i] * 0.45) * BL; out.push(o);
+  }
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const cx = cv.getContext('2d'), im = cx.createImageData(W, H), d = im.data;
+  for (let i = 0, t = 0; i < N; i++, t += 4) { d[t] = Math.min(255, out[0][i] * 255); d[t + 1] = Math.min(255, out[1][i] * 255); d[t + 2] = Math.min(255, out[2][i] * 255); d[t + 3] = 255; }
+  cx.putImageData(im, 0, 0); return cv;
+}
 function rglShM(s) { rglPatch(s, 'm'); s.uniforms.uSz = { value: (this && this.userData && this.userData.sz) || new RoomGL.T.Vector2(10, 10) }; }
 
 /* forma con gli angoli tondi (border-radius) nelle coordinate del piano: x 0..w, y 0..h verso il basso come nella pagina;
