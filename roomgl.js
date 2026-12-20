@@ -608,6 +608,66 @@ const RoomGL = {
      delle ombre spostata di poco (o.soft), poi la media: bordi lisci e ombre morbide come quelle delle luci grandi.
      o.ceil = soffitto anche con la telecamera fuori dal negozio fino a o.ceil cm; o.exp = esposizione; o.bg = fondo;
      o.grade = come una foto: un po' di contrasto, appena più caldo (o.warm false: no, per il fondo bianco), gli angoli appena più scuri (o.vig); o.tick(k, n) a ogni giro */
+  /* ── ombre di contatto nelle foto realistiche (occlusione ambientale dallo schermo): la luce morbida (cielo, pannelli,
+     riflessi dell'ambiente) non fa ombra, così tra una piastrella e l'altra, tra i carrelli e la struttura, negli angoli
+     tutto restava chiaro come le facce libere e sembrava piatto. Dalla profondità di ogni punto si guarda quanto ha
+     intorno, entro ~10 cm, e lì si scurisce. A ogni passata i campioni sono girati in un altro modo: la media li liscia ── */
+  ssao(w, h, seed, ns, rcm, str) {
+    const T = this.T, rdr = this.rdr, c = this.camera, sc = this.scene;
+    if (!this.aoRT || this.aoRT.width !== w || this.aoRT.height !== h) {
+      this.ssaoFree();
+      const dt = new T.DepthTexture(w, h); dt.type = T.UnsignedIntType;
+      this.aoRT = new T.WebGLRenderTarget(w, h, { depthTexture: dt, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false });
+    }
+    if (!this.aoQ) {
+      const mat = new T.ShaderMaterial({
+        uniforms: { tD: { value: null }, uP: { value: new T.Matrix4() }, uPi: { value: new T.Matrix4() }, uRes: { value: new T.Vector2() }, uLF: { value: 1 }, uR: { value: 1 }, uSeed: { value: 0 }, uN: { value: 12 }, uK: { value: 0.72 } },
+        vertexShader: 'varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+        fragmentShader: `uniform sampler2D tD; uniform mat4 uP, uPi; uniform vec2 uRes; uniform float uLF, uR, uSeed, uK; uniform int uN; varying vec2 vUv;
+          float vz(vec2 uv) { return -(exp2(texture2D(tD, uv).x * uLF) - 1.0); }   // profondità logaritmica → z della vista
+          vec3 pos(vec2 uv) { vec4 p = uPi * vec4(uv * 2.0 - 1.0, -1.0, 1.0); p.xyz /= p.w; return p.xyz * (vz(uv) / p.z); }
+          float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233)) + uSeed * 17.31) * 43758.5453); }
+          void main() {
+            if (texture2D(tD, vUv).x >= 1.0) { gl_FragColor = vec4(1.0); return; }
+            vec2 px = 1.0 / uRes; vec3 P = pos(vUv);
+            vec3 l = pos(vUv - vec2(px.x, 0.0)), r = pos(vUv + vec2(px.x, 0.0)), b = pos(vUv - vec2(0.0, px.y)), t = pos(vUv + vec2(0.0, px.y));
+            vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l, dy = abs(t.z - P.z) < abs(P.z - b.z) ? t - P : P - b;
+            vec3 N = normalize(cross(dx, dy)); if (dot(N, P) > 0.0) N = -N;
+            float a0 = hash(gl_FragCoord.xy) * 6.2832, r0 = hash(gl_FragCoord.yx + 3.7);
+            vec3 rv = vec3(cos(a0), sin(a0), 0.3), Ta = normalize(rv - N * dot(rv, N)), Bi = cross(N, Ta);
+            P += N * uR * 0.02;
+            float occ = 0.0, n = float(uN);
+            for (int i = 0; i < 32; i++) {
+              if (i >= uN) break;
+              float u1 = (float(i) + 0.5) / n, ph = 6.2832 * fract(float(i) * 0.618034 + r0), st = sqrt(u1);
+              vec3 d = Ta * cos(ph) * st + Bi * sin(ph) * st + N * sqrt(1.0 - u1);
+              float k = fract(float(i) * 0.7548777 + r0 * 0.37); k = mix(0.12, 1.0, k * k);
+              vec3 S = P + d * uR * k; vec4 q = uP * vec4(S, 1.0); vec2 su = q.xy / q.w * 0.5 + 0.5;
+              if (su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0) continue;
+              float sz = vz(su);
+              occ += (sz > S.z + uR * 0.03 ? 1.0 : 0.0) * smoothstep(0.0, 1.0, uR / abs(P.z - sz));
+            }
+            float o = occ / n; gl_FragColor = vec4(vec3(1.0 - uK * o * (0.45 + 0.55 * o)), 1.0);   // poco chiuso: quasi niente; molto chiuso: scuro
+          }`,
+        depthTest: false, depthWrite: false, toneMapped: false,
+        blending: T.CustomBlending, blendEquation: T.AddEquation, blendSrc: T.ZeroFactor, blendDst: T.SrcColorFactor, blendSrcAlpha: T.ZeroFactor, blendDstAlpha: T.OneFactor
+      });
+      const q = new T.Mesh(new T.PlaneGeometry(2, 2), mat); q.frustumCulled = false;
+      const s2 = new T.Scene(); s2.add(q);
+      this.aoQ = { scene: s2, mat, cam: new T.OrthographicCamera(-1, 1, 1, -1, 0, 1), zmat: new T.MeshBasicMaterial({ colorWrite: false, side: T.DoubleSide }) };
+    }
+    // profondità di tutto quello che c'è, tranne vetri e aloni (l'ombra si prende da quello che c'è dietro)
+    const hid = []; sc.traverse(x => { if (x.visible && (x.isSprite || (x.material && x.material.transparent))) { x.visible = false; hid.push(x); } });
+    const bg = sc.background, au = rdr.shadowMap.autoUpdate, ac = rdr.autoClear;
+    sc.overrideMaterial = this.aoQ.zmat; sc.background = null; rdr.shadowMap.autoUpdate = false;
+    try { rdr.setRenderTarget(this.aoRT); rdr.clear(); rdr.render(sc, c); }
+    finally { rdr.setRenderTarget(null); sc.overrideMaterial = null; sc.background = bg; rdr.shadowMap.autoUpdate = au; hid.forEach(x => { x.visible = true; }); }
+    const U = this.aoQ.mat.uniforms, cm = new T.Vector3().setFromMatrixColumn(this.U.uW2S.value, 0).length() || 1;   // cm per unità del 3D
+    U.tD.value = this.aoRT.depthTexture; U.uP.value.copy(c.projectionMatrix); U.uPi.value.copy(c.projectionMatrix).invert();
+    U.uRes.value.set(w, h); U.uLF.value = Math.log2(c.far + 1); U.uR.value = rcm / cm; U.uK.value = str; U.uSeed.value = seed; U.uN.value = ns;
+    rdr.autoClear = false; try { rdr.render(this.aoQ.scene, this.aoQ.cam); } finally { rdr.autoClear = ac; }
+  },
+  ssaoFree() { if (this.aoRT) { this.aoRT.depthTexture.dispose(); this.aoRT.dispose(); this.aoRT = null; } },
   async shotHQ(pr, pts = [], hide = null, o = {}) {
     if (!this.on || !this.rdr || !this.updateCamera()) return null;
     const T = this.T, W = this._w, H = this._h, bg = this.scene.background, c = this.camera, n = Math.max(1, Math.min(255, o.n || 12));
@@ -620,6 +680,7 @@ const RoomGL = {
     const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };   // punti ben sparsi
     if (o.exp) this.rdr.toneMappingExposure = e0 * o.exp;
     this.ceilAll = +o.ceil || 0;
+    const ao = this.real && this.U && o.ao !== false && !this.noSSAO && (this.rdr.capabilities.isWebGL2 || !!this.rdr.extensions.get('WEBGL_depth_texture')), ns = n >= 8 ? 12 : n >= 4 ? 20 : 32;   // ombre di contatto: con poche passate più campioni
     try {
       for (let k = 0; k < n; k++) {
         this.updateVisibility(); if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
@@ -634,6 +695,7 @@ const RoomGL = {
           l.position.copy(P0[i]).addScaledVector(u, Math.cos(a) * r * L).addScaledVector(v, Math.sin(a) * r * L); l.updateMatrixWorld();
         });
         this.draw();
+        if (ao) try { this.ssao(w, h, k + 1, ns, o.aoR || 10, o.aoK != null ? o.aoK : 0.55); } catch (e) { console.warn('ombre di contatto', e); this.noSSAO = true; this.rdr.setRenderTarget(null); }
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let p = 0, q = 0; p < px.length; p += 4, q += 3) { acc[q] += px[p]; acc[q + 1] += px[p + 1]; acc[q + 2] += px[p + 2]; }
         if (o.tick) o.tick(k + 1, n);
@@ -642,7 +704,7 @@ const RoomGL = {
     } finally {
       sh.forEach((l, i) => { l.position.copy(P0[i]); l.updateMatrixWorld(); });
       c.projectionMatrix.copy(pm); c.projectionMatrixInverse.copy(pm).invert();
-      this.rdr.toneMappingExposure = e0; this.ceilAll = 0; this.scene.background = bg;
+      this.rdr.toneMappingExposure = e0; this.ceilAll = 0; this.scene.background = bg; this.ssaoFree();
       this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();
     }
     // la media, poi la curva (contrasto, caldo) e gli angoli
