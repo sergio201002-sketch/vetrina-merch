@@ -14,6 +14,7 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 const RGL_PHONE = (() => { try { return matchMedia('(pointer: coarse)').matches; } catch (e) { return false; } })();   // telefono: ombre e riflessi solo in HD
 const RGL_PLASTER = new Set(['rgb(235, 233, 227)', 'rgb(220, 217, 209)']), RGL_JAMB = 'rgb(220, 217, 209)';   // muri della pianta (PL_C.face, PL_C.jamb)
 const RGL_GLASS = 'rgba(150, 190, 215, 0.3)';   // vetri delle finestre della pianta (PL_C.glass)
+const RGL_CHROME = new Set(['rgb(143, 149, 154)', 'rgb(226, 228, 230)', 'rgb(138, 144, 149)', 'rgb(154, 160, 165)', 'rgb(216, 219, 222)', 'rgb(142, 147, 152)', 'rgb(141, 147, 152)']);   // cromo (box.js BXF_CHR, BXF_FIN.cromo, piletta)
 const RoomGL = {
   ok: null, on: false, T: null, rdr: null, scene: null, camera: null, view: null, meshes: [], dyn: new Map(), canvas: null,
   until: 0, raf: 0, texCache: {}, imgCache: {}, rev: null, floorTex: null, sharpMeshes: [], bigTex: new Set(),
@@ -146,8 +147,9 @@ const RoomGL = {
     // pavimento lucido: quanto riflette, quanto di fronte (di sbieco di più), sfocatura di base; poi come un pavimento vero:
     // nitido dove l'espositore tocca terra, più sfocato (cm di sfocatura per cm di altezza) e più debole salendo (cm)
     const tf = real && A.f === 'pt' && this.AM.floor.fin, tn = tf && tf.name;   // pavimento con una mattonella: riflette come la sua finitura
-    const RF = real && (tf ? (tn === 'lucido' || tn === 'lappato' ? [0.85, 0.14, 0.45, 0.05, 220] : tn === 'satinato' ? [0.5, 0.06, 1.2, 0.08, 130] : [0.3, 0.04, 2, 0.12, 80])
-      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.8, 0.08, 1.3, 0.08, 130], rsc: [0.9, 0.09, 1.1, 0.07, 150], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);   // legno: verniciato, riflette
+    // lucido netto e brillante, lappato a metà e un po' sfocato, satinato e opaco appena un velo; legno: riflesso diffuso, naturale (niente lucido finto)
+    const RF = real && (tf ? (tn === 'lucido' ? [0.85, 0.14, 0.4, 0.05, 220] : tn === 'lappato' ? [0.6, 0.1, 1, 0.07, 160] : tn === 'satinato' ? [0.35, 0.05, 1.6, 0.1, 110] : [0.15, 0.04, 2.4, 0.14, 60])
+      : { res: [1, 0.2, 0.3, 0.04, 260], gre: [0.6, 0.07, 1.1, 0.075, 140], rov: [0.5, 0.05, 1.9, 0.11, 90], rsc: [0.55, 0.05, 1.8, 0.1, 100], cem: [0.5, 0.05, 2.1, 0.12, 80] }[A.f]);
     this.reflOn = !!RF && (!RGL_PHONE || hd); this.flat = []; this.floors = []; this.aoSig = null;
     if (real) {
       this.rglU();
@@ -173,7 +175,10 @@ const RoomGL = {
       // la luce vera e la finitura del prodotto (lucido, lappato, opaco, strutturato)
       const fin = face && real ? ctFinish(this.sampleOf(el)) : null, lampEl = real && el.classList.contains('plamp'), glassEl = real && cs.backgroundColor === RGL_GLASS;
       const logoEl = el.classList.contains('plogo');
-      const mirEl = real && !url0 && /^(#dfe7ea|#f4f7f8|rgb\(223, 231, 234\)|rgb\(244, 247, 248\))$/i.test(firstColor(bi) || '');   // specchio del lavabo (box.js BXF_MIR, bxfRound)   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
+      const mirEl = real && !url0 && /^(#dfe7ea|#f4f7f8|rgb\(223, 231, 234\)|rgb\(244, 247, 248\))$/i.test(firstColor(bi) || '');   // specchio del lavabo (box.js BXF_MIR, bxfRound)
+      const c0 = !url0 && (bi && bi !== 'none' ? firstColor(bi) : cs.backgroundColor) || '';
+      const chromeEl = real && !mirEl && RGL_CHROME.has(c0);   // rubinetti, soffione, piletta, scaldasalviette cromo (box.js BXF_CHR)
+      const vetroEl = real && !glassEl && !url0 && !!ccol && ccol.a > 0 && ccol.a < 0.5 && ccol.c.r + ccol.c.g + ccol.c.b > 2;   // vetro della doccia   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
       const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
         : glassEl ? new T.MeshBasicMaterial({ map: this.sky(A.l), side: T.DoubleSide, toneMapped: false })
         : fin ? ambTileMat(T, null, fin, T.DoubleSide) : face ? new T.MeshBasicMaterial({ color: 0xffffff, side: T.DoubleSide, toneMapped: false })
@@ -215,8 +220,12 @@ const RoomGL = {
         if (isRetro && ccol) { const c2 = ccol.c.clone(); c2.lerp(new T.Color(1, 1, 1), 0.45); mat.color = c2; }
         if (!face) { mat.roughness = 0.45; mat.envMapIntensity = 0.22; }
         if (logoEl) mat.alphaTest = 0.4;
+      } else if (chromeEl) {   // cromo: metallo lucido, riflessi netti della sala
+        mat.color = new T.Color(0xdde1e4).convertSRGBToLinear(); mat.metalness = 1; mat.roughness = 0.12; mat.envMapIntensity = 1; mat.userData.metal = true;
+      } else if (vetroEl) {   // vetro: quasi trasparente di fronte, riflette di più di sbieco (Fresnel), appena verde
+        mat.color = new T.Color(0xe4eeee).convertSRGBToLinear(); mat.roughness = 0.03; mat.metalness = 0; mat.envMapIntensity = 1; mat.transparent = true; mat.opacity = 0.1; mat.depthWrite = false; mat.userData.glass = true;
       } else if (mirEl) {   // specchio: riflette la sala (come il metallo, la stanza chiara dei riflessi), non un disco bianco
-        mat.color = new T.Color(0xd5dadc).convertSRGBToLinear(); mat.metalness = 1; mat.roughness = 0.04; mat.envMapIntensity = 0.45; mat.userData.metal = true;   // (la stanza dei riflessi è chiara: un po' meno, come la sala vista nello specchio)
+        mat.color = new T.Color(0xd5dadc).convertSRGBToLinear(); mat.metalness = 1; mat.roughness = 0.04; mat.envMapIntensity = 0.45; mat.userData.metal = true; mat.userData.mir = true;   // (la stanza dei riflessi è chiara: un po' meno, come la sala vista nello specchio)
       } else {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
@@ -241,12 +250,12 @@ const RoomGL = {
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
       if (real) {
-        mesh.receiveShadow = true; mesh.castShadow = shadows && (logoEl || (!face && !floor && !glassEl && w * h > (metal ? 150 : 1500)));   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
+        mesh.receiveShadow = true; mesh.castShadow = shadows && !vetroEl && (logoEl || (!face && !floor && !glassEl && w * h > (metal ? 150 : 1500)));   // anche i montanti: la loro ombra sulle lastre   // ombre: muri, box, pannelli grandi (il vetro lascia passare il sole)
         if (lampEl) this.glow(mesh, w, h, ccol);
         if (mirEl && g.type !== 'PlaneGeometry') this.mirHalo(mesh, w, h);   // specchio tondo: la luce LED dietro
         if (fin) mat.userData.fin = fin;
-        if (!fin && !floor && !plaster && !metal && !mirEl && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
-        if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : rglShO;
+        if (!fin && !floor && !plaster && !metal && !mirEl && !chromeEl && !vetroEl && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
+        if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : vetroEl ? rglShG : rglShO;
         if (floor) this.floors.push(mesh);
         if (floor || el.closest('[data-wall="pbg"]')) this.flat.push(mesh);   // a terra: non si riflettono
       }
@@ -303,7 +312,7 @@ const RoomGL = {
       const t = m.material, f = t.userData && t.userData.fin;
       if (!f || (f.name !== 'lucido' && f.name !== 'lappato') || !t.isMeshStandardMaterial) continue;
       nz.set(0, 0, 1).transformDirection(m.matrix); if (Math.abs(nz.y) < 0.9) continue;   // solo le facce in piano
-      t.userData.refl = [new T.Vector3(1, 0.16, 0.3), new T.Vector2(0.045, 230)]; t.onBeforeCompile = rglShP; t.needsUpdate = true;
+      t.userData.refl = f.name === 'lucido' ? [new T.Vector3(1, 0.16, 0.3), new T.Vector2(0.045, 230)] : [new T.Vector3(0.7, 0.1, 1), new T.Vector2(0.07, 160)]; t.onBeforeCompile = rglShP; t.needsUpdate = true;
     }
   },
   /* specchio tondo retroilluminato: l'anello di luce LED sul muro intorno al bordo */
@@ -408,7 +417,8 @@ const RoomGL = {
     const white = new T.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, T.RGBAFormat); white.needsUpdate = true;
     this.U = { uW2S: { value: new T.Matrix4() }, uAOMap: { value: white }, uAOBox: { value: new T.Vector4(0, 0, 1, 1) }, uAOOn: { value: 0 },
       tRefl: { value: null }, uTexMat: { value: new T.Matrix4() }, uRefl: { value: new T.Vector3() },
-      tReflH: { value: white }, uRefl2: { value: new T.Vector2(0, 1e6) }, uReflS: { value: new T.Vector2() } };
+      tReflH: { value: white }, uRefl2: { value: new T.Vector2(0, 1e6) }, uReflS: { value: new T.Vector2() }, uEnvD: { value: 1 },
+      uGI: { value: 0 }, tGI: { value: white }, uGIBox: { value: new T.Vector4(0, 0, 1, 1) }, uGIN: { value: new T.Vector2(1, 1) } };
   },
   /* ── ombre di contatto (occlusione ambientale): il negozio visto dall'alto, con muri, colonne, scale ed espositori a
      terra che fanno buio intorno a sé (di più negli angoli, dove si sommano). Il pavimento la prende così com'è, pareti
@@ -587,10 +597,13 @@ const RoomGL = {
       pick.forEach(({ l }) => { l.castShadow = true; l.shadow.mapSize.set(ms, ms); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.8; l.shadow.radius = 4; });
     }
     // i faretti puntati che non fanno ombra passerebbero attraverso le pareti dei box (macchie di luce sul pavimento dietro):
-    // la loro luce finisce poco oltre il pavimento sotto il punto dove puntano, e dove puntano resta forte come prima
+    // la loro luce finisce poco oltre il pavimento sotto il punto dove puntano, e dove puntano resta forte come prima.
+    // Gli altri: la luce cala piano con la distanza (dove puntano uguale a prima, un po' più forte vicino, più debole lontano;
+    // non tanto da bruciare una lastra chiara vicina)
     res.items.forEach(({ l }) => {
-      const u = l.userData; if (!l.isSpotLight || l.castShadow || !u.cut || u.cut <= u.td) return;
-      const D = u.cut * 1.08, w = (1 - (u.td / D) ** 4) ** 2; l.distance = D; l.intensity /= Math.max(0.35, w);
+      const u = l.userData; if (!l.isSpotLight || !u.td) return;
+      if (!l.castShadow && u.cut && u.cut > u.td) { const D = u.cut * 1.08, w = (1 - (u.td / D) ** 4) ** 2; l.distance = D; l.decay = 1; l.intensity /= Math.max(0.35, w); }
+      else { l.distance = 5 * u.td; l.decay = 1; l.intensity *= 1.25; }
     });
     this.rdr.toneMappingExposure = res.exp;
     const ek = A.l + '|' + A.w + '|' + A.f; this.ambEnvs = this.ambEnvs || {};
@@ -737,16 +750,157 @@ const RoomGL = {
     rdr.setRenderTarget(rt || null); rdr.autoClear = !!rt;
     try { rdr.render(this.aoQ.scene, this.aoQ.cam); } finally { rdr.autoClear = ac; rdr.setRenderTarget(null); }
   },
-  ssao(w, h, seed, ns, rcm, str) {
+  ssao(w, h, seed, ns, rcm, str, same) {   // same: la profondità è quella della chiamata prima
     const T = this.T;
     if (!this.aoRT || this.aoRT.width !== w || this.aoRT.height !== h) {
-      this.ssaoFree();
+      this.ssaoFree(); same = false;
       const dt = new T.DepthTexture(w, h); dt.type = T.UnsignedIntType;
       this.aoRT = new T.WebGLRenderTarget(w, h, { depthTexture: dt, depthBuffer: true, minFilter: T.NearestFilter, magFilter: T.NearestFilter, generateMipmaps: false });
     }
-    this.ssaoDepth(this.aoRT);
+    if (!same) this.ssaoDepth(this.aoRT);
     this.ssaoSet(this.aoRT.depthTexture, w, h, seed, ns, rcm, str, false);
     this.ssaoQuad(this.aoQ.mat, null);
+  },
+  /* luce rimbalzata (illuminazione globale) per le foto: la sala illuminata ripresa in tutte le direzioni da un punto davanti
+     alla camera (due volte: la seconda con il primo rimbalzo già acceso). Da lì la luce che arriva dalle pareti, dal soffitto,
+     dal pavimento (anche il caldo del legno, il rosso di un box: armoniche sferiche, come una sonda di luce) al posto della luce
+     finta uguale dappertutto; e i riflessi veri della sala (pannelli, faretti, box, espositori) su lucidi, lappati, specchio,
+     vetro, metallo. In più, dove la scheda video ce la fa, più faretti fanno ombra */
+  giOn() {
+    const T = this.T, r = this.rdr, S = this.scene, c = this.camera, U = this.U;
+    // (sul telefono no: altri programmi della scheda video da preparare, e la memoria finiva già)
+    if (RGL_PHONE || !U || !T.LightProbe || !T.PMREMGenerator.prototype.fromCubemap || !r.capabilities.isWebGL2 || !r.extensions.get('EXT_color_buffer_float')) return null;
+    const ph = false, st = { hemi: [], env0: S.environment, env: null, mats: [], sp: [], lp: null, tm: r.toneMapping, gt: null, t0: U.tGI.value };
+    const S2W = U.uW2S.value.clone().invert(), W2S3 = new T.Matrix3().setFromMatrix4(U.uW2S.value);
+    // il punto dei riflessi: dove sta chi guarda, all'altezza degli occhi, al massimo 1 m più avanti se lì è libero (mai dentro un
+    // espositore: vedrebbe solo il suo interno nero). La camera sopra il soffitto (viste dall'alto): niente
+    const cp = c.position.clone().applyMatrix4(U.uW2S.value), fw = new T.Vector3(0, 0, -1).transformDirection(c.matrixWorld).applyMatrix3(W2S3);
+    if (cp.y < -room.h) return null;
+    const p = cp.clone(); p.x = Math.max(30, Math.min(room.w - 30, p.x)); p.z = Math.max(30, Math.min(room.d - 30, p.z)); p.y = -Math.min(170, Math.max(110, -cp.y));
+    this.updateVisibility(); S.updateMatrixWorld(true);
+    const vis = this.meshes.filter(m => m.visible), sides = vis.map(m => m.material && m.material.side);
+    vis.forEach(m => { if (m.material) m.material.side = T.DoubleSide; });   // i raggi: anche dall'interno di un mobile
+    const free = (q, dirs) => { const o = q.clone().applyMatrix4(S2W); let mn = 1e9;
+      dirs.forEach(d => { const h = new T.Raycaster(o, d.clone().applyMatrix4(new T.Matrix4().extractRotation(S2W)).normalize(), 0, 1e4).intersectObjects(vis, false)[0]; if (h) mn = Math.min(mn, h.distance); });
+      return mn; };
+    const D8 = [0, 1, 2, 3, 4, 5, 6, 7].map(k => new T.Vector3(Math.cos(k * Math.PI / 4), 0, Math.sin(k * Math.PI / 4))).concat([new T.Vector3(0, 1, 0), new T.Vector3(0, -1, 0)]);
+    let grid = null;
+    try {
+      fw.y = 0; if (fw.lengthSq() > 1e-6) p.addScaledVector(fw.normalize(), Math.max(0, Math.min(100, free(p, [fw]) - 80)));
+      // le sonde della luce rimbalzata: una griglia nel negozio all'altezza di 1,2 m (sul telefono una sola, quella dei riflessi);
+      // una sonda dentro un mobile o attaccata a una parete si sposta un poco, se no prende la media delle vicine
+      if (!ph) {
+        const nx = Math.max(2, Math.min(5, Math.round(room.w / 230))), nz = Math.max(2, Math.min(5, Math.round(room.d / 230)));
+        const dx = room.w / nx, dz = room.d / nz, P = [], ok = [];
+        for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) {
+          const c0 = new T.Vector3(dx * (ix + 0.5), -120, dz * (iz + 0.5)); let best = null, bd = -1;
+          for (const [ox, oy, oz] of [[0, 0, 0], [0, 50, 0], [0, -40, 0], [45, 0, 0], [-45, 0, 0], [0, 0, 45], [0, 0, -45]]) {
+            const q = c0.clone().add(new T.Vector3(ox, -oy, oz)), d = free(q, D8); if (d > bd) { bd = d; best = q; } if (d >= 40) break;
+          }
+          P.push(best); ok.push(bd >= 25);
+        }
+        grid = { nx, nz, dx, dz, P, ok, sh: new Float32Array(nx * nz * 9 * 4) };
+      }
+    } finally { vis.forEach((m, i) => { if (m.material) m.material.side = sides[i]; }); }
+    const fl = r.extensions.get('OES_texture_float_linear') ? T.LinearFilter : T.NearestFilter, opt = f => ({ type: T.FloatType, format: T.RGBAFormat, generateMipmaps: false, minFilter: f, magFilter: f });
+    const rt = new T.WebGLCubeRenderTarget(ph ? 128 : 256, opt(fl)), cc = new T.CubeCamera(1, 1e5, rt); cc.position.copy(p).applyMatrix4(S2W); cc.updateMatrixWorld(true);
+    const rs = grid && new T.WebGLCubeRenderTarget(32, opt(T.NearestFilter)), cs = rs && new T.CubeCamera(1, 1e5, rs);
+    (this.lights || []).forEach(q => { if (q.l.isHemisphereLight) { st.hemi.push([q.l, q.l.intensity]); q.l.intensity = 0; } });
+    U.uEnvD.value = 0; r.toneMapping = T.NoToneMapping;
+    const bgc = S.background, au = r.shadowMap.autoUpdate; S.background = new T.Color(0.5, 0.5, 0.5);
+    // per le sonde contano le cose grandi (muri, box, mobili, lastre): le piccole si saltano, così si fa prima
+    const sc = new T.Vector3(), small = grid ? this.meshes.filter(m => {
+      if (!m.visible || !m.geometry) return false; if (!m.geometry.boundingSphere) m.geometry.computeBoundingSphere();
+      m.matrixWorld.decompose(new T.Vector3(), new T.Quaternion(), sc); return m.geometry.boundingSphere.radius * Math.max(Math.abs(sc.x), Math.abs(sc.y), Math.abs(sc.z)) < 20;
+    }) : [];
+    try {
+      cc.update(r, S); r.shadowMap.autoUpdate = false;   // le ombre non cambiano tra una ripresa e l'altra
+      if (grid) {
+        const { nx, nz, P, ok, sh } = grid, gt = new T.DataTexture(sh, 9 * nx, nz, T.RGBAFormat, T.FloatType);
+        gt.minFilter = gt.magFilter = T.NearestFilter; st.gt = gt;
+        U.uGIBox.value.set(grid.dx / 2, grid.dz / 2, 1 / grid.dx, 1 / grid.dz); U.uGIN.value.set(nx, nz);
+        small.forEach(m => { m.visible = false; });
+        for (let it = 0; it < 2; it++) {   // due volte: la seconda con il primo rimbalzo già acceso
+          const out = new Float32Array(sh.length);
+          P.forEach((q, i) => { cs.position.copy(q).applyMatrix4(S2W); cs.updateMatrixWorld(true); cs.update(r, S); this.giSH(rs, W2S3, out, i * 36); });
+          P.forEach((q, i) => {   // le sonde non buone: la media delle buone vicine (o di tutte)
+            if (ok[i]) return; const ix = i % nx, iz = (i / nx) | 0; let nb = [];
+            for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const x = ix + a, z = iz + b; if (x >= 0 && z >= 0 && x < nx && z < nz && ok[z * nx + x]) nb.push(z * nx + x); }
+            if (!nb.length) nb = ok.map((v, k) => v ? k : -1).filter(k => k >= 0); if (!nb.length) return;
+            for (let k = 0; k < 36; k++) out[i * 36 + k] = nb.reduce((t, j) => t + out[j * 36 + k], 0) / nb.length;
+          });
+          sh.set(out); gt.needsUpdate = true; U.tGI.value = gt; U.uGI.value = 1;
+        }
+        small.forEach(m => { m.visible = true; });
+      } else {
+        const lp = new T.LightProbe(); S.add(lp); st.lp = lp;
+        const out = new Float32Array(36);
+        for (let it = 0; it < 2; it++) { cc.update(r, S); this.giSH(rt, null, out, 0); lp.sh.coefficients.forEach((v, j) => v.set(out[j * 4], out[j * 4 + 1], out[j * 4 + 2])); }
+      }
+      cc.update(r, S);   // i riflessi: la sala con la luce rimbalzata
+      // gli specchi: ognuno la sala vista da 25 cm davanti a lui (riflesso nitido e giusto, non quello visto da chi guarda)
+      const mirs = new Map();
+      this.meshes.forEach(m => { const t = m.material; if (m.visible && t && t.userData && t.userData.mir) { const k = m.userData.item || m; if (!mirs.has(k)) mirs.set(k, []); mirs.get(k).push(m); } });
+      st.mir = [];
+      for (const ms of mirs.values()) {
+        if (st.mir.length >= 4) break;
+        const bb = new T.Box3(); ms.forEach(m => { if (!m.geometry.boundingBox) m.geometry.computeBoundingBox(); bb.union(m.geometry.boundingBox.clone().applyMatrix4(m.matrixWorld)); });
+        const ctr = bb.getCenter(new T.Vector3()), n = new T.Vector3(0, 0, 1).transformDirection(ms[0].matrixWorld);
+        ms.forEach(m => { m.visible = false; });
+        const vv = this.meshes.filter(m => m.visible), far = d => { const h = new T.Raycaster(ctr.clone().addScaledVector(d, 2), d, 0, 1e4).intersectObjects(vv, false)[0]; return h ? h.distance : 1e4; };
+        if (far(n.clone().negate()) > far(n)) n.negate();   // davanti: dove c'è spazio (dietro c'è la parete del box)
+        const rm = new T.WebGLCubeRenderTarget(256, opt(fl)), cm = new T.CubeCamera(1, 1e5, rm);
+        cm.position.copy(ctr).addScaledVector(n, 25); cm.updateMatrixWorld(true); cm.update(r, S);
+        ms.forEach(m => { m.visible = true; });
+        st.mir.push([rm, ms]);
+      }
+    } finally { small.forEach(m => { m.visible = true; }); r.toneMapping = st.tm; S.background = bgc; r.shadowMap.autoUpdate = au; r.setRenderTarget(null); if (rs) rs.dispose(); }
+    // la luce finta uguale dappertutto resta un poco (gli altri rimbalzi)
+    st.hemi.forEach(([l, i]) => { l.intensity = i * 0.3; });
+    const pm = new T.PMREMGenerator(r), env = pm.fromCubemap(rt.texture).texture; pm.dispose(); rt.dispose();
+    S.environment = env; st.env = env;
+    // specchio e metalli: la sala vera; lo specchio riflette quasi tutto
+    this.meshes.forEach(m => { const t = m.material; if (t && t.userData && t.userData.metal && t.envMap) { st.mats.push([t, t.envMap, t.envMapIntensity]); t.envMap = env; if (t.userData.mir) t.envMapIntensity = 0.85; } });
+    (st.mir || []).forEach(([rm, ms]) => ms.forEach(m => { m.material.envMap = rm.texture; }));
+    // più faretti con l'ombra (uno per ogni campionatore libero nella scheda video, al massimo 8)
+    if (!ph) {
+      const max = Math.min(8, r.capabilities.maxTextures - 11), sp = (this.lights || []).map(q => q.l).filter(l => l.isSpotLight && l.userData.us != null);
+      let have = sp.filter(l => l.castShadow).length;
+      sp.filter(l => !l.castShadow).sort((a, b) => b.userData.us - a.userData.us).forEach(l => {
+        if (have >= max) return; have++; st.sp.push(l);
+        l.castShadow = true; l.shadow.mapSize.set(2048, 2048); l.shadow.bias = -0.0005; l.shadow.normalBias = 0.8; l.shadow.radius = 4;
+      });
+    }
+    return st;
+  },
+  giOff(st) {
+    const U = this.U, S = this.scene;
+    st.hemi.forEach(([l, i]) => { l.intensity = i; });
+    st.mats.forEach(([t, e, k]) => { t.envMap = e; t.envMapIntensity = k; });
+    st.sp.forEach(l => { l.castShadow = false; if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } });
+    if (st.lp) S.remove(st.lp);
+    S.environment = st.env0; if (st.env) st.env.dispose(); (st.mir || []).forEach(([rm]) => rm.dispose());
+    U.uEnvD.value = 1; U.uGI.value = 0; U.tGI.value = st.t0; if (st.gt) st.gt.dispose();
+  },
+  /* la luce che arriva in un punto da tutte le direzioni (cubo ripreso dalla CubeCamera) → armoniche sferiche del 2° ordine
+     (9 coefficienti rgb in out da o, a passi di 4); m3: le direzioni nel sistema del negozio */
+  giSH(rt, m3, out, o) {
+    const T = this.T, w = rt.width, buf = new Float32Array(w * w * 4), B = new Array(9).fill(0), co = new T.Vector3(), d = new T.Vector3(), ps = 2 / w, C = new Float32Array(27);
+    let tw = 0;
+    for (let f = 0; f < 6; f++) {
+      this.rdr.readRenderTargetPixels(rt, 0, 0, w, w, buf, f);
+      for (let i = 0; i < buf.length; i += 4) {
+        const pi = i / 4, col = -1 + (pi % w + 0.5) * ps, row = 1 - (Math.floor(pi / w) + 0.5) * ps;
+        switch (f) { case 0: co.set(1, row, -col); break; case 1: co.set(-1, row, col); break; case 2: co.set(col, 1, -row); break;
+          case 3: co.set(col, -1, row); break; case 4: co.set(col, row, 1); break; default: co.set(-col, row, -1); }
+        const l2 = co.lengthSq(), wt = 4 / (Math.sqrt(l2) * l2); tw += wt;
+        d.copy(co); if (m3) d.applyMatrix3(m3); T.SphericalHarmonics3.getBasisAt(d.normalize(), B);
+        const R = Math.min(buf[i], 20) * wt, G = Math.min(buf[i + 1], 20) * wt, Bl = Math.min(buf[i + 2], 20) * wt;
+        for (let j = 0; j < 9; j++) { C[j * 3] += B[j] * R; C[j * 3 + 1] += B[j] * G; C[j * 3 + 2] += B[j] * Bl; }
+      }
+    }
+    const k = 4 * Math.PI / tw;
+    for (let j = 0; j < 9; j++) { out[o + j * 4] = C[j * 3] * k; out[o + j * 4 + 1] = C[j * 3 + 1] * k; out[o + j * 4 + 2] = C[j * 3 + 2] * k; out[o + j * 4 + 3] = 1; }
   },
   ssaoFree() { if (this.aoRT) { this.aoRT.depthTexture.dispose(); this.aoRT.dispose(); this.aoRT = null; } },
   /* ── le stesse ombre di contatto nel 3D che giri: a metà strada tra leggere e belle. Profondità e ombra alla
@@ -783,8 +937,27 @@ const RoomGL = {
     const hal = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };   // punti ben sparsi
     if (o.exp) this.rdr.toneMappingExposure = e0 * o.exp;
     this.ceilAll = +o.ceil || 0;
+    let gi = null;
     const ao = this.real && this.U && o.ao !== false && !this.noSSAO && (this.rdr.capabilities.isWebGL2 || !!this.rdr.extensions.get('WEBGL_depth_texture')), ns = n >= 8 ? 12 : n >= 4 ? 20 : 32;   // ombre di contatto: con poche passate più campioni
     try {
+    if (this.real && o.gi !== false && !this.noGI) try { gi = this.giOn(); } catch (e) { console.warn('luce rimbalzata', e); this.noGI = true; gi = null; this.rdr.setRenderTarget(null); }
+    // le ombre dei faretti: chi la fa adesso, poi quelli che la fanno ora
+    sh.length = 0; P0.length = 0; T0.length = 0;
+    (this.lights || []).map(q => q.l).filter(l => l.castShadow).forEach(l => { sh.push(l); P0.push(l.position.clone()); T0.push(l.target ? l.target.position.clone() : new T.Vector3()); });
+    // esposizione come un fotografo: se più del 3% dell'immagine è bruciato (bianco pieno) si chiude un po', se è tutta scura
+    // (mediana bassa, senza zone chiare) si apre un po'; le lenti dei faretti e i pannelli LED (pochi pixel) non contano
+    if (o.grade && o.ae !== false) for (let it = 0; it < 4; it++) {
+      this.updateVisibility(); if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
+      this.scene.background = bgc; this.draw(false);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      const hm = new Uint32Array(256), hl = new Uint32Array(256); let N = 0;
+      for (let p = 0; p < px.length; p += 28) { const r = px[p], gg = px[p + 1], bb = px[p + 2]; hm[Math.max(r, gg, bb)]++; hl[(0.2126 * r + 0.7152 * gg + 0.0722 * bb) | 0]++; N++; }
+      const pct = (hh, q) => { let t = 0; for (let i = 0; i < 256; i++) { t += hh[i]; if (t >= q * N) return i; } return 255; };
+      const hi = pct(hm, 0.97), med = pct(hl, 0.5);
+      if (it < 3 && hi >= 250) this.rdr.toneMappingExposure *= 0.86;
+      else if (it < 3 && med < 70 && hi < 232) this.rdr.toneMappingExposure *= 1.12;
+      else break;
+    }
       for (let k = 0; k < n; k++) {
         this.updateVisibility(); if (hide) this.meshes.forEach(m => { if (hide(m.userData)) m.visible = false; });
         this.scene.background = bgc;
@@ -798,7 +971,10 @@ const RoomGL = {
           l.position.copy(P0[i]).addScaledVector(u, Math.cos(a) * r * L).addScaledVector(v, Math.sin(a) * r * L); l.updateMatrixWorld();
         });
         this.draw(false);
-        if (ao) try { this.ssao(w, h, k + 1, ns, o.aoR || 10, o.aoK != null ? o.aoK : 0.55); } catch (e) { console.warn('ombre di contatto', e); this.noSSAO = true; this.rdr.setRenderTarget(null); }
+        if (ao) try {   // vicino (fughe, carrelli, basi) e più largo e leggero (i volumi: sotto i mobili, negli angoli, tra espositore e box)
+          this.ssao(w, h, k + 1, ns, o.aoR || 10, o.aoK != null ? o.aoK : 0.55);
+          if (o.ao2 !== false) this.ssao(w, h, k + 7, ns, 45, 0.24, true);
+        } catch (e) { console.warn('ombre di contatto', e); this.noSSAO = true; this.rdr.setRenderTarget(null); }
         gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
         for (let p = 0, q = 0; p < px.length; p += 4, q += 3) { acc[q] += px[p]; acc[q + 1] += px[p + 1]; acc[q + 2] += px[p + 2]; }
         if (o.tick) o.tick(k + 1, n);
@@ -806,12 +982,24 @@ const RoomGL = {
       }
     } finally {
       sh.forEach((l, i) => { l.position.copy(P0[i]); l.updateMatrixWorld(); });
+      if (gi) this.giOff(gi);
       c.projectionMatrix.copy(pm); c.projectionMatrixInverse.copy(pm).invert();
       this.rdr.toneMappingExposure = e0; this.ceilAll = 0; this.scene.background = bg; this.ssaoFree();
       this._pr = this.fixPR === pr ? pr : 0; this.updateVisibility();
     }
+    // bilanciamento del bianco come in foto: le zone chiare quasi neutre (muri, soffitto, lastre bianche) vanno a un bianco appena
+    // caldo; al massimo ±6% per canale, così le pareti colorate restano del loro colore
+    const g = o.grade || 0, wb = [1.02, 1, 0.97];
+    if (g && o.warm !== false && o.wb !== false) {
+      let sr = 0, sg = 0, sb = 0, N = 0;
+      for (let q = 0; q < acc.length; q += 3 * 13) {
+        const r = acc[q] / n, gg = acc[q + 1] / n, b = acc[q + 2] / n, mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+        if (mx > 120 && mx < 246 && mx - mn < 0.14 * mx) { sr += r; sg += gg; sb += b; N++; }
+      }
+      if (N > acc.length / 39 * 0.04) { const cl = v => Math.max(0.94, Math.min(1.06, v)); wb[0] = cl(1.03 * sg / sr); wb[2] = cl(0.95 * sg / sb); }
+    }
     // la media, poi la curva (contrasto, caldo) e gli angoli
-    const g = o.grade || 0, lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = [1.02, 1, 0.97][ch];
+    const lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = wb[ch];
       for (let i = 0; i < 256; i++) { const x = i / 255, y = x + g * (x * x * (3 - 2 * x) - x); t[i] = Math.round(255 * Math.min(1, y * (g && o.warm !== false ? m : 1))); } return t; });
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const cx = cv.getContext('2d'), im = cx.createImageData(w, h), d = im.data, inv = 1 / n, vg = g ? (o.vig != null ? o.vig : 0.1) : 0;
@@ -898,7 +1086,7 @@ function crashGuard3d() {
    k: 'o' tutto il resto, 'f' pavimento, 'r' pavimento che riflette. vShop: il punto nelle misure del negozio (cm, y in giù) */
 function rglPatch(s, k) {
   const U = RoomGL.U, r = k === 'r', m = k === 'm';
-  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS'] : []).forEach(n => { s.uniforms[n] = U[n]; });
+  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn', 'uEnvD', 'uGI', 'tGI', 'uGIBox', 'uGIN'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS'] : []).forEach(n => { s.uniforms[n] = U[n]; });
   s.vertexShader = s.vertexShader
     .replace('#include <common>', '#include <common>\nuniform mat4 uW2S;\nvarying vec3 vShop;\nvarying vec3 vShopN;' + (r ? '\nuniform mat4 uTexMat;\nvarying vec4 vRefl;' : '')
       + (m ? '\nattribute vec2 aE;\nvarying vec2 vE;\nvarying vec3 vEX;\nvarying vec3 vEY;' : ''))
@@ -916,8 +1104,19 @@ function rglPatch(s, k) {
 }`);
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', `#include <common>
-uniform sampler2D uAOMap; uniform vec4 uAOBox; uniform float uAOOn;
+uniform sampler2D uAOMap; uniform vec4 uAOBox; uniform float uAOOn; uniform float uEnvD;
+uniform float uGI; uniform sampler2D tGI; uniform vec4 uGIBox; uniform vec2 uGIN;
 varying vec3 vShop; varying vec3 vShopN;
+vec3 rglSHc(float j, vec2 g) { return texture2D(tGI, vec2((j + 9.0 * g.x + 0.5) / (9.0 * uGIN.x), (g.y + 0.5) / uGIN.y)).rgb; }
+vec3 rglGIat(vec2 g, vec3 n) {   // luce che arriva (irradianza) dalla sonda g, armoniche sferiche (come three shGetIrradianceAt)
+  return rglSHc(0.0, g) * 0.886227 + 1.023328 * (rglSHc(1.0, g) * n.y + rglSHc(2.0, g) * n.z + rglSHc(3.0, g) * n.x)
+    + 0.858086 * (rglSHc(4.0, g) * n.x * n.y + rglSHc(5.0, g) * n.y * n.z + rglSHc(7.0, g) * n.x * n.z)
+    + rglSHc(6.0, g) * (0.743125 * n.z * n.z - 0.247708) + rglSHc(8.0, g) * 0.429043 * (n.x * n.x - n.y * n.y);
+}
+vec3 rglGI(vec3 n) {   // tra le 4 sonde intorno
+  vec2 q = clamp((vShop.xz - uGIBox.xy) * uGIBox.zw, vec2(0.0), uGIN - 1.0), i0 = floor(q), f = q - i0, i1 = min(i0 + 1.0, uGIN - 1.0);
+  return max(mix(mix(rglGIat(i0, n), rglGIat(vec2(i1.x, i0.y), n), f.x), mix(rglGIat(vec2(i0.x, i1.y), n), rglGIat(i1, n), f.x), f.y), vec3(0.0));
+}
 ${r ? 'uniform sampler2D tRefl; uniform vec3 uRefl; varying vec4 vRefl; uniform sampler2D tReflH; uniform vec2 uRefl2; uniform vec2 uReflS;' : ''}
 float rglAO(float fd) {
   vec3 n = normalize(vShopN) * fd; float h = -vShop.y, fade = 1.0; vec2 p = vShop.xz;
@@ -927,6 +1126,9 @@ float rglAO(float fd) {
   float a = abs(n.y) > 0.7 && h < 0.6 ? a4.g : a4.r;   // il pavimento della stanza: anche l'ombra delle pedane dei box
   return mix(1.0, a, fade * uAOOn);
 }`)
+    // con la luce rimbalzata (giOn) la luce diffusa viene dalla sonda della sala, la stanza dei riflessi dà solo i riflessi
+    .replace('#include <lights_fragment_maps>', '#if defined( RE_IndirectDiffuse )\nif (uGI > 0.5) irradiance += rglGI(normalize(vShopN) * faceDirection);\n#endif\n'
+      + RoomGL.T.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getLightProbe', 'iblIrradiance += uEnvD * getLightProbe'))
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 float sAO = rglAO(faceDirection);
 reflectedLight.indirectDiffuse *= sAO; reflectedLight.indirectSpecular *= sAO;
@@ -954,6 +1156,11 @@ reflectedLight.directDiffuse *= mix(1.0, sAO, 0.85); reflectedLight.directSpecul
 function rglShO(s) { rglPatch(s, 'o'); }
 function rglShF(s) { rglPatch(s, 'f'); }
 function rglShR(s) { rglPatch(s, 'r'); }
+function rglShG(s) {   // vetro: più riflesso e meno trasparente di sbieco (Fresnel)
+  rglPatch(s, 'o');
+  s.fragmentShader = s.fragmentShader.replace('#include <output_fragment>', `#include <output_fragment>
+{ float gF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 5.0); gl_FragColor.a = mix(diffuseColor.a, 1.0, 0.04 + 0.86 * gF); }`);
+}
 function rglShP(s) { rglPatch(s, 'r'); const r = this.userData.refl; s.uniforms.uRefl = { value: r[0] }; s.uniforms.uRefl2 = { value: r[1] }; }   // pavimento posato lucido: i suoi valori
 /* alone delle luci nelle foto realistiche, come l'obiettivo di una macchina fotografica: quello che è quasi bianco (lenti
    dei faretti, pannelli LED, riflessi forti) si allarga in un alone morbido, stretto e chiaro più uno largo e leggero.

@@ -243,11 +243,12 @@ function ambWall(k, store, aniso) { return Object.assign(ambPair(ctPlasterCanvas
 /* la finitura del prodotto decide la superficie: r ruvidità, cc vetrificato (lucido sopra), n rilievo, env riflessi */
 function ctFinish(s) {
   const f = String((s && s.f && s.f[0]) || '').toLowerCase();
+  // lucido: riflessi netti e brillanti; lappato: a metà, appena satinati; satinato e opaco: diffusi e morbidi, niente effetto plastica
   if (/lux|lucid|levigat|polish|gloss|brillant/.test(f)) return { r: 0.02, cc: 1, ccr: 0.01, n: 0, env: 1, name: 'lucido' };
-  if (/lappat/.test(f)) return { r: 0.05, cc: 1, ccr: 0.03, n: 0, env: 0.9, name: 'lappato' };
-  if (/struttur|bocciard|tecnica|grip|r11|r12/.test(f)) return { r: 0.85, cc: 0, n: 1.6, env: 0.3, name: 'strutturato' };
-  if (/silk/.test(f)) return { r: 0.45, cc: 0, n: 0.45, env: 0.5, name: 'satinato' };
-  return { r: 0.72, cc: 0, n: 0.6, env: 0.35, name: 'opaco' };
+  if (/lappat/.test(f)) return { r: 0.1, cc: 0.8, ccr: 0.07, n: 0, env: 0.85, name: 'lappato' };
+  if (/struttur|bocciard|tecnica|grip|r11|r12/.test(f)) return { r: 0.9, cc: 0, n: 1.6, env: 0.2, name: 'strutturato' };
+  if (/silk/.test(f)) return { r: 0.52, cc: 0, n: 0.45, env: 0.4, name: 'satinato' };
+  return { r: 0.82, cc: 0, n: 0.6, env: 0.25, name: 'opaco' };
 }
 /* materiale di una piastrella con la foto: lucidi e lappati con lo strato vetrificato (riflessi netti) */
 function ambTileMat(T3, map, fin, side) {
@@ -331,7 +332,7 @@ function ambLights(T3, key, b) {
       const sp = add(new T3.SpotLight(col, [1.4, 2.4, 3.5][pw] * (key === 'uff' ? 0.65 : 1), 0, o.a === 'str' ? 0.3 : 0.49, 0.55, 1), P0, tg);
       sp.userData.us = (o.a === 'str' ? 0 : 10) + pw;
       // puntato: quanto è lontano il punto dove punta e il pavimento sotto di lui (roomgl: senza ombra la luce finisce lì, non passa le pareti)
-      if (o.tx != null) { sp.userData.td = P0.distanceTo(tg); sp.userData.cut = P0.distanceTo(V(tg.x, b.fy, tg.z)); }   // chi fa ombra per primo nel render realistico: i fasci larghi, poi i più forti
+      if (o.tx != null) { sp.userData.td = P0.distanceTo(tg); sp.userData.cut = P0.distanceTo(V(tg.x, b.fy, tg.z)); } else sp.userData.td = Math.max(30, h - b.fy);   // chi fa ombra per primo nel render realistico: i fasci larghi, poi i più forti
     }
   });
   return { exp, items: out, shadow, R };
