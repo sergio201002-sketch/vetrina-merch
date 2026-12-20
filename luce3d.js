@@ -59,11 +59,11 @@ function ctFloorCanvas(k) {
       let y = -Math.random() * 160 * px;
       while (y < H) {
         const len = (dk ? 120 + Math.random() * 60 : 150 + Math.random() * 90) * px, j = Math.random() * 16 - 8;
-        const base = dk ? [60 + j, 47 + j * 0.85, 36 + j * 0.75] : [182 + j, 148 + j * 0.85, 108 + j * 0.7];
+        const base = dk ? [78 + j, 61 + j * 0.85, 47 + j * 0.75] : [182 + j, 148 + j * 0.85, 108 + j * 0.7];
         x.fillStyle = `rgb(${base.map(Math.round).join(',')})`; x.fillRect(c * pw, y, pw, len);
         for (let g = 0; g < 26; g++) {   // venature
           const gx = c * pw + Math.random() * pw, ph = Math.random() * 6, a = 0.03 + Math.random() * 0.06;
-          x.strokeStyle = `rgba(${Math.random() < 0.5 ? (dk ? '28,19,13' : '90,58,30') : (dk ? '112,92,74' : '235,205,160')},${dk ? a * 1.6 : a})`; x.lineWidth = 0.6 + Math.random() * 1.6; x.beginPath();
+          x.strokeStyle = `rgba(${Math.random() < 0.5 ? (dk ? '28,19,13' : '90,58,30') : (dk ? '140,118,96' : '235,205,160')},${dk ? a * 1.6 : a})`; x.lineWidth = 0.6 + Math.random() * 1.6; x.beginPath();
           for (let t = 0; t <= len; t += 8) x.lineTo(gx + Math.sin(t / (30 + g * 3) + ph) * 2.2, y + t);
           x.stroke();
         }
