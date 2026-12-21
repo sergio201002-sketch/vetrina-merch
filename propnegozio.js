@@ -1511,7 +1511,10 @@ const lxStyle = fonts => D => {
 function ppPageDivider(D, pt, i) {
   D.divider({ num: i + 1, name: pt.name, count: ppCountTxt(pt.k), models: pt.models, hero: pt.img.hero, alias: pt.img.heroA });
 }
-const ppSig = c => JSON.stringify(Object.assign({}, c, { id: 0, upd: 0, client: 0, explicit: 0 }));
+/* firma del box senza id e date: i campi in ordine alfabetico, perché i dati salvati online tornano con l'ordine cambiato */
+const ppStable = v => Array.isArray(v) ? '[' + v.map(x => x === undefined ? 'null' : ppStable(x)).join(',') + ']'
+  : v && typeof v === 'object' ? '{' + Object.keys(v).filter(k => v[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + ppStable(v[k])).join(',') + '}' : JSON.stringify(v);
+const ppSig = c => ppStable(Object.assign({}, c, { id: 0, upd: 0, client: 0, explicit: 0 }));
 async function plPropExport(o) {
   const box = document.getElementById('room3d'); if (!room || !room.plan || !box) return;
   if (window.TOUR && TOUR.on) tourEnd();
