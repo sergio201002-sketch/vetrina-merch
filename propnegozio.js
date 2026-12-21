@@ -966,8 +966,10 @@ function ppLabelItems(N) {
     const d = DISP[it.disp], c = comps[it.comp], st = [it, ...stackedAbove(it)];
     let lines;
     if (d.mode === 'box') {
-      const keys = c ? propProducts(c) : [], t = c ? (keys.length ? propBoxTitle(c, keys).title : c.name.toUpperCase()) : '';
-      lines = ['BOX', t.replace(/^BOX\b\s*/, '')].filter(Boolean);
+      // nella proposta del negozio: BOX 1, BOX 2… (lo stesso numero della pagina del box)
+      const k = c ? ppBoxNo(c) : 0, keys = c && !k ? propProducts(c) : [], t = c && !k ? (keys.length ? propBoxTitle(c, keys).title : c.name.toUpperCase()) : '';
+      lines = k ? ['BOX ' + k] : ['BOX', t.replace(/^BOX\b\s*/, '')].filter(Boolean);
+      if (k && N && N.get(it.id) === k) return { lines, p: [it.x, 0, it.z] };   // «BOX 3», non «3. BOX 3»
     } else {
       lines = st.map(o => { const dd = DISP[o.disp]; return (dd.name + (st.length > 1 && dd.system ? (isUpper(o) ? ' superiore' : ' inferiore') : '')).toUpperCase(); });
       if (lines.length > 1) lines = lines.map(l => '-' + l);
@@ -1164,11 +1166,19 @@ function ppPageTop(D, s) {
 }
 
 /* ── numeri, elenco degli espositori, prodotti esposti, confronto tra le proposte ── */
-/* numero di ogni espositore e box a terra: nello stesso ordine delle tappe del tour (dall'ingresso, il più vicino dopo l'altro) */
+/* numero di ogni espositore e box a terra, in fila per tipo: prima i box, poi gli espositori uguali uno dopo l'altro
+   (i modelli nell'ordine in cui si incontrano), i mobili alla fine; dentro ogni tipo l'ordine delle tappe del tour */
 function ppNums() {
-  const order = window.tourStops ? tourStops().map(s => s.it) : ppMain(), m = new Map();
-  order.forEach(it => { if (!m.has(it.id)) m.set(it.id, m.size + 1); });
-  ppMain().forEach(it => { if (!m.has(it.id)) m.set(it.id, m.size + 1); });
+  const order = window.tourStops ? tourStops().map(s => s.it) : ppMain(), seen = new Set(), list = [];
+  [...order, ...ppMain()].forEach(it => { if (it && !seen.has(it.id)) { seen.add(it.id); list.push(it); } });
+  const rank = it => { const d = DISP[it.disp]; return !d ? 1 : d.mode === 'box' ? 0 : /^mobili/i.test(d.family || '') ? 2 : 1; };
+  const grp = it => { const d = DISP[it.disp]; return d ? d.name.replace(/\s*\(.*\)\s*$/, '').replace(/\s+(DX|SX)$/i, '') : ''; };
+  const first = new Map(), pos = new Map(list.map((it, i) => [it.id, i]));
+  list.forEach((it, i) => { const g = grp(it); if (!first.has(g)) first.set(g, i); });
+  // i box già numerati (BOX 1, BOX 2… anche da una proposta prima) vanno in quell'ordine
+  const bn = it => { const c = comps[it.comp]; return (PP_BXN && c && rank(it) === 0 && PP_BXN.get(ppSig(c))) || 1e9; };
+  list.sort((a, b) => rank(a) - rank(b) || bn(a) - bn(b) || first.get(grp(a)) - first.get(grp(b)) || pos.get(a.id) - pos.get(b.id));
+  const m = new Map(); list.forEach(it => m.set(it.id, m.size + 1));
   return m;
 }
 /* i numeri nella pianta: un punto al centro di ogni espositore, il pallino lo disegna la pagina */
@@ -1177,7 +1187,19 @@ function ppWithNums(mk, N) {
   ppMain().forEach(it => { const n = N.get(it.id); if (n) mk.nums.push({ i: mk.pts.push([it.x, 0, it.z]) - 1, n }); });
   return mk;
 }
-const ppBoxName = c => { const t = propBoxTitle(c); return /^box\s*\d*$/i.test(c.name.trim()) && t.ser.length ? 'Box ' + t.ser.join(' - ') : c.name; };
+/* i box nella proposta del negozio: numerati BOX 1, BOX 2… in tutto il PDF (un box uguale in più proposte ha lo stesso numero) */
+let PP_BXN = null;
+const ppBoxNo = c => { if (!PP_BXN || !c) return 0; const s = ppSig(c); if (!PP_BXN.has(s)) PP_BXN.set(s, PP_BXN.size + 1); return PP_BXN.get(s); };
+/* serie e colori del box: «Tele di Marmo Lumia Golden Ambra, Ivory Gioiello + Nòrdea Dorato» */
+function ppBoxDesc(c) {
+  const G = new Map(), cap = t => glTitle(t).replace(/ (Di|De|Del|Della|Delle|Dei|E) /g, m => m.toLowerCase());
+  propProducts(c).forEach(k => {
+    const s = SAMPLE[k], t = cap(s.s), col = String(s.c || '').trim(), cc = /[a-zà-ÿ]/.test(col) ? col : cap(col);
+    if (!G.has(t)) G.set(t, []); if (cc && !G.get(t).includes(cc)) G.get(t).push(cc);
+  });
+  return [...G].map(([t, cs]) => [t, cs.join(', ')].filter(Boolean).join(' ')).join(' + ');
+}
+const ppBoxName = c => { const k = ppBoxNo(c), d = ppBoxDesc(c); return d ? (k ? 'Box ' + k : 'Box') + ' · ' + d : c.name; };
 const ppDims = s => s ? `${misFmt(s.L)} × ${misFmt(s.P)} × ${misFmt(s.H)}` + (s.openP || s.openL ? ` · aperto ${misFmt(s.openP || s.openL)}` : '') : '';
 /* righe dell'elenco: ogni espositore col suo numero; i mobili agganciati sopra sotto al loro, senza numero */
 function ppListRows(N) {
@@ -1276,20 +1298,29 @@ function ppTable(D, pg, cols, rows) {
     let x = X; cols.forEach(([t, w, al]) => { ppCell(D, t, x, w, pg.y + 5.5, 8, true, al); x += w; }); pg.y += HH;
   };
   pg.need(HH + RH); head();
+  const FS = D.lux ? 8.8 : 9, LH = 3.9, bold = j => j === 0 || (D.lux && j === 1);
   rows.forEach(r => {
-    if (pg.need(RH)) head();
-    if (r.shade) { pdf.setFillColor(...(D.lux ? [248, 246, 243] : [246, 244, 240])); pdf.rect(X, pg.y, W, RH, 'F'); }
-    pdf.setDrawColor(...(D.lux ? LX.hair : [222, 218, 210])); pdf.setLineWidth(0.15); pdf.line(X, pg.y + RH, X + W, pg.y + RH);
-    D.ink(); let x = X;
+    // colonne 'w': un testo lungo va su due righe e la riga della tabella si alza
+    const wr = {}; let rh = RH;
+    cols.forEach(([, w, , kind], j) => {
+      if (kind !== 'w' || r.c[j] == null || r.c[j] === '') return;
+      D.font(FS, bold(j)); const ls = pdf.splitTextToSize(String(r.c[j]), w - 2.4);
+      if (ls.length > 1) { wr[j] = [ls[0], ls.slice(1).join(' ')]; rh = RH + LH; }
+    });
+    if (pg.need(rh)) head();
+    if (r.shade) { pdf.setFillColor(...(D.lux ? [248, 246, 243] : [246, 244, 240])); pdf.rect(X, pg.y, W, rh, 'F'); }
+    pdf.setDrawColor(...(D.lux ? LX.hair : [222, 218, 210])); pdf.setLineWidth(0.15); pdf.line(X, pg.y + rh, X + W, pg.y + rh);
+    D.ink(); let x = X; const ty = pg.y + (D.lux ? 5.4 : 4.95);
     cols.forEach(([, w, al, kind], j) => {
       const v = r.c[j];
       if (D.lux && kind === 'n' && v !== '' && v != null) {   // il numero nel pallino, come sulla pianta
-        const cx = x + w / 2, cy = pg.y + RH / 2; pdf.setFillColor(...LX.ink); pdf.circle(cx, cy, 2.75, 'F');
+        const cx = x + w / 2, cy = pg.y + rh / 2; pdf.setFillColor(...LX.ink); pdf.circle(cx, cy, 2.75, 'F');
         pdf.setTextColor(255, 255, 255); D.font(String(v).length > 2 ? 6 : 7.6, true); pdf.text(String(v), cx, cy + 0.95, { align: 'center' }); D.ink();
-      } else ppCell(D, v, x, w, pg.y + (D.lux ? 5.4 : 4.95), D.lux ? 8.8 : 9, j === 0 || (D.lux && j === 1), al);
+      } else if (wr[j]) wr[j].forEach((l, i) => ppCell(D, l, x, w, ty + i * LH, FS, bold(j), al));
+      else ppCell(D, v, x, w, ty + (rh - RH) / 2, FS, bold(j), al);
       x += w;
     });
-    pg.y += RH;
+    pg.y += rh;
   });
   pg.y += 7;
 }
@@ -1302,7 +1333,7 @@ function ppSub(D, t, y) {
 /* elenco degli espositori con i numeri della pianta, poi il riepilogo per codice (quanti di ognuno) */
 function ppPageList(D, pt) {
   const { pdf } = D, pg = ppPager(D, 'ELENCO ESPOSITORI'); pg.page();
-  ppTable(D, pg, [['N.', 14, 'center', 'n'], ['ESPOSITORE', 92], ['MODELLO', 100], ['CODICE', 54], ['MISURE L × P × H (CM)', 80], ['CONTENUTO', D.lux ? 44 : 47.6]], pt.rows);
+  ppTable(D, pg, [['N.', 14, 'center', 'n'], ['ESPOSITORE', 92, null, 'w'], ['MODELLO', 100], ['CODICE', 54], ['MISURE L × P × H (CM)', 80], ['CONTENUTO', D.lux ? 44 : 47.6]], pt.rows);
   const sum = new Map();
   pt.rows.forEach(r => { const e = sum.get(r.key); if (e) e.q++; else sum.set(r.key, { q: 1, c: r.box ? ['Box in posa', '', r.c[4]] : [r.c[2], r.c[3], r.c[4]] }); });
   pg.need(8.2 + 7.4 + 10); ppSub(D, 'RIEPILOGO PER CODICE', pg.y); pg.y += 7;
@@ -1532,7 +1563,7 @@ async function plPropExport(o) {
   const phone = RGL_PHONE && window.RoomGL && RoomGL.release, gl0 = ui.roomGL; let relGL = false;
   if (phone) box.classList.add('ppbusy');
   const orig = room.propCur, parts = [], cmp = [];
-  let gl = false;
+  let gl = false; PP_BXN = new Map();
   try {
     await loadPdfLibs();
     const [[logo, mark], fonts] = await Promise.all([propMarks(), lxFonts()]);
@@ -1551,6 +1582,7 @@ async function plPropExport(o) {
         if (id && id !== room.propCur) { ppPropSwap(id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
         const pt = { name: id ? ppPropCur().name : '', k: ppCountOf(room.items), sw: o.swing ? ppSwings() : [], bx: o.box ? ppBoxes() : [], img: {} }, img = pt.img;
         parts.push(pt); pt.models = ppCmpData().models;
+        ppBoxes().forEach(ppBoxNo);   // BOX 1, BOX 2… nell'ordine delle pagine dei box
         const N = ppNums(), num = mk => o.list ? ppWithNums(mk, N) : mk;
         if (o.list) pt.rows = ppListRows(N);
         if (o.prod) pt.prod = ppProdData(N);
@@ -1596,6 +1628,8 @@ async function plPropExport(o) {
     const all = [], seen = new Map();
     parts.forEach(pt => { pt.bi = []; pt.bx.forEach(c => { const s = ppSig(c); if (!seen.has(s)) { seen.set(s, all.length); pt.bi.push(all.length); all.push(c); } }); });
     const bshots = all.length ? await propBoxShots(all, step, !!o.full, !!o.sint) : [];
+    // nelle pagine dei box il titolo è «BOX 1 · serie e colori», come nell'elenco e nella vista dall'alto
+    const allN = all.map(c => { const d = ppBoxDesc(c), k = ppBoxNo(c); return d && k ? Object.assign({}, c, { name: `Box ${k} · ${d}` }) : c; });
     const photos = parts.some(pt => pt.prod && pt.prod.length) ? await ppProdPhotos(parts, step) : new Map();
     step.textContent = 'Creo il PDF…';
     const cl = clients[room.client], who = o.who || (cl ? cl.name : room.name);
@@ -1616,7 +1650,7 @@ async function plPropExport(o) {
       if (pt.prod && pt.prod.length) ppPageProd(D, pt, photos, !!o.list);
       (pt.img.views || []).forEach((s, j) => D.photo(s, `${named ? pt.name + '  ·  ' : ''}Vista ${j + 1}`, `vw${pi}_${j}`));
       if (pt.img.swing) ppPagePlan(D, pt.img.swing, pt.sw.length > 1 ? 'PIANTA CON ESPOSITORI GIREVOLI APERTI' : 'PIANTA CON ESPOSITORE GIREVOLE APERTO');
-      if (pt.bi.length) (o.sint ? ppBoxMini : propBoxPages)(D, pt.bi.map(i => all[i]), pt.bi.map(i => bshots[i]), !!o.full);
+      if (pt.bi.length) (o.sint ? ppBoxMini : propBoxPages)(D, pt.bi.map(i => allN[i]), pt.bi.map(i => bshots[i]), !!o.full);
     });
     D.kick = ''; const pages = D.pn - 1 - divs;
     step.textContent = 'Preparo il file PDF…'; wait.remove();
@@ -1626,7 +1660,7 @@ async function plPropExport(o) {
     return schDeliver(D.pdf, `${D.ymd}_${who.replace(/[^\w]+/g, '') || 'Negozio'}_${fn}.pdf`, o.cmpOnly ? 'Il confronto è pronto' : ids.length > 1 ? 'Le proposte sono pronte' : named ? parts[0].name + ' è pronta' : 'La proposta è pronta');
   } catch (e) { console.error(e); done(); say('Non riesco a creare la proposta (serve internet per il motore 3D e il PDF). Riprova.'); }
   finally {
-    done();
+    done(); PP_BXN = null;
     if (phone) {
       box.classList.remove('ppbusy');
       if (relGL) { ui.roomGL = gl0; if (room && document.getElementById('room3d')) RoomGL.attach().then(() => { applyCam(); RoomGL.poke(800); }); }
