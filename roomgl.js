@@ -99,6 +99,7 @@ const RoomGL = {
       if (this.rdr) { this.rdr.dispose(); this.rdr.forceContextLoss(); }
     } catch (e) { console.warn(e); }
     if (this.U) { this.U.tRefl.value = null; this.U.tReflH.value = null; }
+    this.faoFree();
     if (this.rtH) { this.rtH.dispose(); this.rtH = null; }
     try { this.aoLFree(); this.ssaoFree(); } catch (e) {}
     if (this.aoQ) { ['mat', 'blur', 'mul', 'zmat'].forEach(k => this.aoQ[k].dispose()); this.aoQ.q.geometry.dispose(); this.aoQ = null; }
@@ -138,6 +139,7 @@ const RoomGL = {
     this.scene = new T.Scene(); this.scene.background = new T.Color(window.TOUR && TOUR.on ? TOUR_BG : 0xf3f2ef);   // tour del negozio: fondo scuro
     this.view = new T.Group(); this.view.matrixAutoUpdate = false; this.scene.add(this.view);
     this.meshes = []; this.dyn = new Map(); this.sharpMeshes = []; this.sprites = [];
+    this.faoFree();
     // pianta del negozio: luce, pavimento, pareti e finiture veri (room.plan.amb, luce3d.js); le altre stanze come prima
     const hd = typeof roomHD !== 'function' || roomHD();
     const real = this.real = this.realOn(), A = real ? Object.assign({}, AMB_DEF, room.plan.amb || {}) : null, shadows = real && (!RGL_PHONE || hd);
@@ -257,8 +259,9 @@ const RoomGL = {
       }
       // la foto sta sullo stesso piano del pannello sotto: la stacco appena verso chi guarda, così non si mescolano a puntini
       if (photo) g.translate(0, 0, 0.08);
+      if (real && g.type === 'PlaneGeometry' && mat.isMeshStandardMaterial) { g.setAttribute('aF', g.attributes.uv.clone()); mat.userData.fao = new T.Vector4(0, 0, 0, 0); }   // ombre tra i pezzi (faoBake): dove sta il punto sulla faccia
       const bevel = metal && real && g.type === 'PlaneGeometry';
-      if (bevel) { g.setAttribute('aE', g.attributes.uv.clone()); mat.userData.sz = new T.Vector2(w, h); }   // per gli spigoli: dove è il bordo (0..1) e la misura
+      if (bevel) { g.setAttribute('aE', g.attributes.uv.clone()); mat.userData.sz = new T.Vector2(w, h); mat.userData.be = new T.Vector4(1, 1, 1, 1); }   // per gli spigoli: dove è il bordo (0..1), la misura e quali bordi smussare (bevEdges)
       if (metal) { const k = real ? 8 : 18, uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / k, uv.getY(i) * h / k); }   // grana sempre della stessa misura (k cm per ripetizione)
       if (woodEl) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 120, uv.getY(i) * h / 60); }   // la tela del legno: 120 × 60 cm
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
@@ -311,6 +314,7 @@ const RoomGL = {
     }
     this.updateMatrices(true);
     if (real) try { this.smoothStrips(); } catch (e) { console.warn('spicchi', e); }
+    if (real) try { this.bevEdges(); } catch (e) { console.warn('spigoli', e); }
     if (real && this.reflOn) this.floorLevel();
     this.poke(2500);
   },
@@ -384,6 +388,113 @@ const RoomGL = {
       const loc = N.map(v => v.clone().applyMatrix3(a.M3.clone().transpose()).normalize()), p = a.m.geometry.attributes.position, nr = a.m.geometry.attributes.normal;
       for (let i = 0; i < p.count; i++) { const v = Math.abs(p.getX(i) - a.x0) < Math.abs(p.getX(i) - a.x1) ? loc[0] : loc[1]; nr.setXYZ(i, v.x, v.y, v.z); }
       nr.needsUpdate = true;
+    });
+  },
+  /* spigoli del metallo nero: smussati solo quelli veri. Niente smusso dove il pezzo continua in un altro sullo stesso piano (una
+     traversa o un binario che passa sui montanti, due pezzi uno sopra l'altro: si vedevano come tagli), né sulla base a terra degli
+     espositori a carrelli (la vasca: dritta; i carrelli che scorrono sì). Due facce sullo stesso piano che si sovrappongono: la più
+     piccola un filo indietro, così vince sempre la grande (prima si alternavano e il bordo della piccola tagliava la grande) */
+  /* ombre tra i pezzi degli espositori, per le foto: per ogni faccia una griglia di punti (~3,5 cm) e da ognuno 16 raggi nella
+     mezza sfera davanti; quanto sono chiusi entro 35 cm dai pezzi dello stesso espositore (il ripiano sopra, il tozzetto accanto,
+     i fianchi della teca, la lastra vicina) = quanta luce della sala arriva lì. Nello shader moltiplica la luce rimbalzata e, come
+     le ombre di contatto, quella dei pannelli del soffitto (che nel 3D non sanno fare ombra e passavano attraverso i ripiani).
+     Una volta per costruzione della scena (le foto delle viste la riusano) */
+  faoBake() {
+    this.updateVisibility();
+    // rifatta se qualcosa si è mosso o è sparito (un carrello aperto, la pagina col girevole aperto)
+    let sig = 0; this.meshes.forEach((m, i) => { if (m.visible && m.userData.item) { const e = m.matrix.elements; sig += (i % 97 + 1) * (e[12] + 3 * e[13] + 7 * e[14] + e[0] + e[5]); } });
+    sig = Math.round(sig * 10);
+    if (this.fao && this.fao.sig === sig) return this.fao;
+    this.faoFree();
+    const T = this.T, V = T.Vector3, RM = 35, NR = 12, t0 = performance.now();
+    const ms = this.meshes.filter(m => m.visible && m.userData.item && m.geometry && m.geometry.attributes.aF && m.material && m.material.userData && m.material.userData.fao
+      && !m.material.userData.glass && !m.material.userData.mir && !m.material.transparent);
+    const F = ms.map(m => { const g = m.geometry; if (!g.boundingBox) g.computeBoundingBox(); const b = g.boundingBox, z = (b.min.z + b.max.z) / 2, M = m.matrix;
+      const o = new V(b.min.x, b.min.y, z).applyMatrix4(M), ex = new V(b.max.x, b.min.y, z).applyMatrix4(M).sub(o), ey = new V(b.min.x, b.max.y, z).applyMatrix4(M).sub(o);
+      const n = ex.clone().cross(ey).normalize(), no = new V(0, 0, 1).applyMatrix3(new T.Matrix3().setFromMatrix4(M).invert().transpose()).normalize();
+      return { m, o, ex, ey, n, no, c: o.clone().addScaledVector(ex, 0.5).addScaledVector(ey, 0.5), r: 0.5 * Math.hypot(ex.length(), ey.length()), lx: ex.length(), ly: ey.length(), it: m.userData.item }; });
+    const byIt = new Map(); F.forEach(f => { if (!byIt.has(f.it)) byIt.set(f.it, []); byIt.get(f.it).push(f); });
+    // direzioni (coseno) ben sparse, girate per ogni punto
+    const D = []; for (let i = 0; i < NR; i++) { let x = 0, f = 1, k = i + 1; while (k > 0) { f /= 2; x += f * (k % 2); k >>= 1; } const a = 2 * Math.PI * (i + 0.5) / NR, r = Math.sqrt(x); D.push([r * Math.cos(a), r * Math.sin(a), Math.sqrt(1 - x)]); }
+    const tiles = []; let total = 0;
+    byIt.forEach(L => L.forEach(A => {
+      if (A.lx < 0.5 || A.ly < 0.5) return;
+      // chi fa ombra: i pezzi vicini, non le strisce sottili (bordi delle piastrelle e dei tozzetti: quasi niente), divisi per lato
+      const N0 = A.no, C = L.filter(B => B !== A && Math.min(B.lx, B.ly) >= 1.2 && B.c.distanceTo(A.c) < A.r + B.r + RM);
+      const res = L0 => Math.max(2, Math.min(40, Math.round(L0 / Math.min(4, Math.max(2, L0 / 32))) + 1)), rx = res(A.lx), ry = res(A.ly);
+      const out = new Uint8Array(rx * ry * 2);
+      const side = sg => { const S = C.filter(B => [[0, 0], [1, 0], [0, 1], [1, 1]].some(([a, b]) => B.o.clone().addScaledVector(B.ex, a).addScaledVector(B.ey, b).sub(A.c).dot(N0) * sg > 0.05));
+        const cb = new Float64Array(S.length * 12); S.forEach((B, k) => { const q = k * 12; cb[q] = B.o.x; cb[q + 1] = B.o.y; cb[q + 2] = B.o.z; cb[q + 3] = B.n.x; cb[q + 4] = B.n.y; cb[q + 5] = B.n.z;
+          const ex2 = B.ex.lengthSq(), ey2 = B.ey.lengthSq(); cb[q + 6] = B.ex.x / ex2; cb[q + 7] = B.ex.y / ex2; cb[q + 8] = B.ex.z / ex2; cb[q + 9] = B.ey.x / ey2; cb[q + 10] = B.ey.y / ey2; cb[q + 11] = B.ey.z / ey2; });
+        return cb; };
+      const CB = [side(1), side(-1)];
+      if (!CB[0].length && !CB[1].length) { out.fill(255); tiles.push({ A, rx, ry, out }); total += rx * ry; return; }
+      const N = A.no, tu = A.ex.clone().normalize(), tv = N.clone().cross(tu).normalize(), ix = Math.min(0.45, 0.4 / A.lx), iy = Math.min(0.45, 0.4 / A.ly);
+      for (let j = 0; j < ry; j++) for (let i = 0; i < rx; i++) {
+        const u = Math.min(1 - ix, Math.max(ix, i / (rx - 1))), v = Math.min(1 - iy, Math.max(iy, j / (ry - 1)));
+        const rot = (i * 0.618 + j * 0.382) * Math.PI * 2, cr = Math.cos(rot), sr = Math.sin(rot);
+        for (let sd = 0; sd < 2; sd++) {   // i due lati della faccia (lo shader prende quello che si vede)
+        const cb = CB[sd]; if (!cb.length) { out[(j * rx + i) * 2 + sd] = 255; continue; }
+        const sg = sd ? -1 : 1, px = A.o.x + A.ex.x * u + A.ey.x * (1 - v) + N.x * 0.15 * sg, py = A.o.y + A.ex.y * u + A.ey.y * (1 - v) + N.y * 0.15 * sg, pz = A.o.z + A.ex.z * u + A.ey.z * (1 - v) + N.z * 0.15 * sg;
+        let occ = 0;
+        for (const [a0, b0, cz] of D) {
+          const a = a0 * cr - b0 * sr, b = a0 * sr + b0 * cr, c = cz * sg, dx = tu.x * a + tv.x * b + N.x * c, dy = tu.y * a + tv.y * b + N.y * c, dz = tu.z * a + tv.z * b + N.z * c;
+          let tm = RM;
+          for (let q = 0; q < cb.length; q += 12) {
+            const den = dx * cb[q + 3] + dy * cb[q + 4] + dz * cb[q + 5]; if (den > -1e-6 && den < 1e-6) continue;
+            const t = ((cb[q] - px) * cb[q + 3] + (cb[q + 1] - py) * cb[q + 4] + (cb[q + 2] - pz) * cb[q + 5]) / den; if (t <= 0.05 || t >= tm) continue;
+            const qx = px + dx * t - cb[q], qy = py + dy * t - cb[q + 1], qz = pz + dz * t - cb[q + 2], s1 = qx * cb[q + 6] + qy * cb[q + 7] + qz * cb[q + 8]; if (s1 < 0 || s1 > 1) continue;
+            const s2 = qx * cb[q + 9] + qy * cb[q + 10] + qz * cb[q + 11]; if (s2 < 0 || s2 > 1) continue;
+            tm = t;
+          }
+          if (tm < RM) { const k = tm / RM; occ += 1 - k * k; }
+        }
+        out[(j * rx + i) * 2 + sd] = Math.round(255 * (1 - occ / NR));
+        }
+      }
+      // pochi raggi per punto: una sfumatura 3×3 toglie le macchie (dentro la faccia)
+      const sm = new Uint8Array(out.length);
+      for (let j = 0; j < ry; j++) for (let i = 0; i < rx; i++) for (let sd = 0; sd < 2; sd++) { let t = 0, w = 0;
+        for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const x = i + a, y = j + b; if (x < 0 || y < 0 || x >= rx || y >= ry) continue; const k = (a ? 1 : 2) * (b ? 1 : 2); t += out[(y * rx + x) * 2 + sd] * k; w += k; }
+        sm[(j * rx + i) * 2 + sd] = Math.round(t / w); }
+      tiles.push({ A, rx, ry, out: sm }); total += rx * ry;
+    }));
+    if (!tiles.length) return null;
+    // tutte le griglie in una texture (a righe)
+    const W = 2048; let x = 0, y = 0, rh = 0; tiles.forEach(t => { if (x + t.rx > W) { x = 0; y += rh; rh = 0; } t.x = x; t.y = y; x += t.rx; rh = Math.max(rh, t.ry); });
+    const H = y + rh, data = new Uint8Array(W * H * 4).fill(255);
+    tiles.forEach(t => { for (let j = 0; j < t.ry; j++) for (let i = 0; i < t.rx; i++) { const p = ((t.y + j) * W + t.x + i) * 4; const q = (j * t.rx + i) * 2; data[p] = t.out[q]; data[p + 1] = t.out[q + 1]; }
+      t.A.m.material.userData.fao.set(t.x, t.y, t.rx, t.ry); });
+    const tex = new T.DataTexture(data, W, H, T.RGBAFormat); tex.minFilter = tex.magFilter = T.LinearFilter; tex.generateMipmaps = false; tex.needsUpdate = true;
+    this.fao = { tex, W, H, sig, n: tiles.length, ms: Math.round(performance.now() - t0) };
+    return this.fao;
+  },
+  faoFree() {
+    if (this.fao) { this.fao.tex.dispose(); this.fao = null; }
+    if (this.U) { this.U.uFAOn.value = 0; this.U.tFAO.value = this.U.white; }
+  },
+  bevEdges() {
+    const T = this.T, G = new Map();
+    this.meshes.forEach(m => { const t = m.material; if (!t || !t.userData || !t.userData.be || !t.userData.sz) return;
+      const it = m.userData.item, D = m.userData.D;
+      if (it && D === it && it.querySelector('.holder')) { t.userData.be.set(0, 0, 0, 0); return; }   // la base a terra dei carrelli
+      const k = D || it || this; if (!G.has(k)) G.set(k, []); G.get(k).push(m); });
+    const v = new T.Vector3();
+    G.forEach(L => {
+      if (L.length < 2) return;
+      const I = L.map(m => { const sz = m.material.userData.sz, inv = m.matrix.clone().invert();
+        return { m, w: sz.x, h: sz.y, inv, n: new T.Vector3(0, 0, 1).applyMatrix3(new T.Matrix3().setFromMatrix4(m.matrix).invert().transpose()).normalize() }; });
+      const cov = (a, b, x, y) => { v.set(x, y, 0).applyMatrix4(a.m.matrix).applyMatrix4(b.inv); return Math.abs(v.z) < 0.25 && v.x > -0.02 && v.x < b.w + 0.02 && v.y > -0.02 && v.y < b.h + 0.02; };
+      I.forEach(a => {
+        const P = I.filter(b => b !== a && Math.abs(b.n.dot(a.n)) > 0.99);
+        if (!P.length) return;
+        const E = [t => [-0.3, t * a.h], t => [a.w + 0.3, t * a.h], t => [t * a.w, -0.3], t => [t * a.w, a.h + 0.3]], be = a.m.material.userData.be;
+        E.forEach((f, e) => { let c = 0; for (let i = 0; i < 9; i++) { const [x, y] = f(0.1 + 0.1 * i); if (P.some(b => cov(a, b, x, y))) c++; } be.setComponent(e, c >= 5 ? 0 : 1); });
+        // sovrapposta a una più grande sullo stesso piano: un filo indietro
+        const A = a.w * a.h; let back = false;
+        for (const b of P) { if (b.w * b.h <= A) continue; let hit = 0; for (let i = 1; i < 5 && !hit; i++) for (let j = 1; j < 5; j++) if (cov(a, b, a.w * i / 5, a.h * j / 5)) { hit = 1; break; } if (hit) { back = true; break; } }
+        if (back) { a.m.geometry.translate(0, 0, -0.06); a.m.geometry.computeBoundingSphere(); }
+      });
     });
   },
   updateVisibility() {
@@ -539,7 +650,9 @@ const RoomGL = {
     this.U = { uW2S: { value: new T.Matrix4() }, uAOMap: { value: white }, uAOBox: { value: new T.Vector4(0, 0, 1, 1) }, uAOOn: { value: 0 },
       tRefl: { value: null }, uTexMat: { value: new T.Matrix4() }, uRefl: { value: new T.Vector3() },
       tReflH: { value: white }, uRefl2: { value: new T.Vector2(0, 1e6) }, uReflS: { value: new T.Vector2() }, uEnvD: { value: 1 },
-      uGI: { value: 0 }, tGI: { value: white }, uGIBox: { value: new T.Vector4(0, 0, 1, 1) }, uGIN: { value: new T.Vector2(1, 1) }, uReflHDR: { value: 0 }, uBev: { value: 0.45 } };
+      uGI: { value: 0 }, tGI: { value: white }, uGIBox: { value: new T.Vector4(0, 0, 1, 1) }, uGIN: { value: new T.Vector2(1, 1) }, uReflHDR: { value: 0 }, uBev: { value: 0.45 },
+      tFAO: { value: white }, uFAOn: { value: 0 }, uFAOs: { value: new T.Vector2(1, 1) } };
+    Object.defineProperty(this.U, 'white', { value: white });
   },
   /* ── ombre di contatto (occlusione ambientale): il negozio visto dall'alto, con muri, colonne, scale ed espositori a
      terra che fanno buio intorno a sé (di più negli angoli, dove si sommano). Il pavimento la prende così com'è, pareti
@@ -1008,7 +1121,7 @@ const RoomGL = {
     U.uBev.value = 0.6;
     // più faretti con l'ombra (uno per ogni campionatore libero nella scheda video, al massimo 8)
     if (!ph) {
-      const max = Math.min(8, r.capabilities.maxTextures - 11), sp = (this.lights || []).map(q => q.l).filter(l => l.isSpotLight && l.userData.us != null);
+      const max = Math.min(8, r.capabilities.maxTextures - 12), sp = (this.lights || []).map(q => q.l).filter(l => l.isSpotLight && l.userData.us != null);
       let have = sp.filter(l => l.castShadow).length;
       sp.filter(l => !l.castShadow).sort((a, b) => b.userData.us - a.userData.us).forEach(l => {
         if (have >= max) return; have++; st.sp.push(l);
@@ -1086,6 +1199,8 @@ const RoomGL = {
     let gi = null, gls = [];
     const ao = this.real && this.U && o.ao !== false && !this.noSSAO && (this.rdr.capabilities.isWebGL2 || !!this.rdr.extensions.get('WEBGL_depth_texture')), ns = n >= 8 ? 12 : n >= 4 ? 20 : 32;   // ombre di contatto: con poche passate più campioni
     try {
+    let fao = null;
+    if (this.real && this.U && o.fao !== false && !this.noFAO) try { fao = this.faoBake(); if (fao) { this.U.tFAO.value = fao.tex; this.U.uFAOs.value.set(1 / fao.W, 1 / fao.H); this.U.uFAOn.value = 1; } } catch (e) { console.warn('ombre tra i pezzi', e); this.noFAO = true; }
     if (this.real && o.gi !== false && !this.noGI) try { gi = this.giOn(); } catch (e) { console.warn('luce rimbalzata', e); this.noGI = true; gi = null; this.rdr.setRenderTarget(null); }
     // le foto delle viste: riflessi delle luci veri (pavimenti in luce vera, punti di luce sulle lastre in piedi)
     if (this.real && (o.grade || 0) >= 0.3 && !RGL_PHONE && this.rdr.capabilities.isWebGL2 && this.rdr.extensions.get('EXT_color_buffer_float')) {
@@ -1134,6 +1249,7 @@ const RoomGL = {
     } finally {
       sh.forEach((l, i) => { l.position.copy(P0[i]); l.updateMatrixWorld(); });
       if (gi) this.giOff(gi);
+      if (this.U) this.U.uFAOn.value = 0;
       this.hdrR = false; gls.forEach(sp => { this.scene.remove(sp); sp.material.dispose(); });
       if (this.U && this.U.uReflHDR) { this.U.uReflHDR.value = 0; if (this.rt) this.U.tRefl.value = this.rt.texture; }   // il 3D che si gira: di nuovo il suo riflesso
       if (this.rtF) { this.rtF.dispose(); this.rtF = null; }
@@ -1242,25 +1358,27 @@ function crashGuard3d() {
    k: 'o' tutto il resto, 'f' pavimento, 'r' pavimento che riflette. vShop: il punto nelle misure del negozio (cm, y in giù) */
 function rglPatch(s, k) {
   const U = RoomGL.U, r = k === 'r', m = k === 'm';
-  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn', 'uEnvD', 'uGI', 'tGI', 'uGIBox', 'uGIN'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS', 'uReflHDR'] : []).concat(m ? ['uBev'] : []).forEach(n => { s.uniforms[n] = U[n]; });
+  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn', 'uEnvD', 'uGI', 'tGI', 'uGIBox', 'uGIN', 'tFAO', 'uFAOn', 'uFAOs'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS', 'uReflHDR'] : []).concat(m ? ['uBev'] : []).forEach(n => { s.uniforms[n] = U[n]; });
+  s.uniforms.uFAO = { value: (this && this.userData && this.userData.fao) || new RoomGL.T.Vector4(0, 0, 0, 0) };
   s.vertexShader = s.vertexShader
-    .replace('#include <common>', '#include <common>\nuniform mat4 uW2S;\nvarying vec3 vShop;\nvarying vec3 vShopN;' + (r ? '\nuniform mat4 uTexMat;\nvarying vec4 vRefl;' : '')
+    .replace('#include <common>', '#include <common>\nuniform mat4 uW2S;\nvarying vec3 vShop;\nvarying vec3 vShopN;\nattribute vec2 aF;\nvarying vec2 vF;' + (r ? '\nuniform mat4 uTexMat;\nvarying vec4 vRefl;' : '')
       + (m ? '\nattribute vec2 aE;\nvarying vec2 vE;\nvarying vec3 vEX;\nvarying vec3 vEY;' : ''))
-    .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 sWp = modelMatrix * vec4(transformed, 1.0);\nvShop = (uW2S * sWp).xyz;\nvShopN = mat3(uW2S) * (mat3(modelMatrix) * objectNormal);' + (r ? '\nvRefl = uTexMat * sWp;' : '')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvF = aF;\nvec4 sWp = modelMatrix * vec4(transformed, 1.0);\nvShop = (uW2S * sWp).xyz;\nvShopN = mat3(uW2S) * (mat3(modelMatrix) * objectNormal);' + (r ? '\nvRefl = uTexMat * sWp;' : '')
       + (m ? '\nvE = aE; vEX = normalize((modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz); vEY = normalize((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);' : ''));
   // metallo: spigoli appena tondi (uBev: 0,45 cm, nelle foto 0,6): vicino al bordo la normale piega verso fuori e lo spigolo prende la luce
   if (m) s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform vec2 uSz; uniform float uBev; varying vec2 vE; varying vec3 vEX; varying vec3 vEY;')
+    .replace('#include <common>', '#include <common>\nuniform vec2 uSz; uniform vec4 uBE; uniform float uBev; varying vec2 vE; varying vec3 vEX; varying vec3 vEY;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
   float R = min(uBev, 0.3 * min(uSz.x, uSz.y));
   float dl = vE.x * uSz.x, dr = (1.0 - vE.x) * uSz.x, dt = (1.0 - vE.y) * uSz.y, db = vE.y * uSz.y;
-  vec3 b = vEX * ((1.0 - smoothstep(0.0, R, dr)) - (1.0 - smoothstep(0.0, R, dl))) + vEY * ((1.0 - smoothstep(0.0, R, db)) - (1.0 - smoothstep(0.0, R, dt)));
+  vec3 b = vEX * (uBE.y * (1.0 - smoothstep(0.0, R, dr)) - uBE.x * (1.0 - smoothstep(0.0, R, dl))) + vEY * (uBE.w * (1.0 - smoothstep(0.0, R, db)) - uBE.z * (1.0 - smoothstep(0.0, R, dt)));
   normal = normalize(normal + b * 0.85);
 }`);
   s.fragmentShader = s.fragmentShader
     .replace('#include <common>', `#include <common>
 uniform sampler2D uAOMap; uniform vec4 uAOBox; uniform float uAOOn; uniform float uEnvD;
+uniform sampler2D tFAO; uniform float uFAOn; uniform vec2 uFAOs; uniform vec4 uFAO; varying vec2 vF;
 uniform float uGI; uniform sampler2D tGI; uniform vec4 uGIBox; uniform vec2 uGIN;
 varying vec3 vShop; varying vec3 vShopN;
 vec3 rglSHc(float j, vec2 g) { return texture2D(tGI, vec2((j + 9.0 * g.x + 0.5) / (9.0 * uGIN.x), (g.y + 0.5) / uGIN.y)).rgb; }
@@ -1287,6 +1405,11 @@ float rglAO(float fd) {
       + RoomGL.T.ShaderChunk.lights_fragment_maps.replace('iblIrradiance += getLightProbe', 'iblIrradiance += uEnvD * getLightProbe'))
     .replace('#include <aomap_fragment>', `#include <aomap_fragment>
 float sAO = rglAO(faceDirection);
+if (uFAOn > 0.5 && uFAO.z > 0.5) {   // ombre tra i pezzi (faoBake): il lato che si vede; i pezzi chiari si rischiarano tra loro (più rimbalzi, Jimenez 2016)
+  vec2 fo = texture2D(tFAO, (uFAO.xy + vec2(0.5) + clamp(vF, 0.0, 1.0) * (uFAO.zw - 1.0)) * uFAOs).rg;
+  float fa = faceDirection > 0.0 ? fo.r : fo.g, al = dot(material.diffuseColor, vec3(0.3333));
+  sAO *= max(fa, ((fa * (2.0404 * al - 0.3324) + (0.6417 - 4.7951 * al)) * fa + (2.7552 * al + 0.6903)) * fa);
+}
 reflectedLight.indirectDiffuse *= sAO; reflectedLight.indirectSpecular *= sAO;
 reflectedLight.directDiffuse *= mix(1.0, sAO, 0.85); reflectedLight.directSpecular *= mix(1.0, sAO, 0.85);`);
   // il riflesso del pavimento: nelle foto (uReflHDR) la sala riflessa è in luce vera (le lenti dei faretti e i pannelli LED molto
@@ -1321,22 +1444,22 @@ reflectedLight.directDiffuse *= mix(1.0, sAO, 0.85); reflectedLight.directSpecul
 #include <tonemapping_fragment>
 if (uReflHDR < 0.5) ${RB(false)}`);
 }
-function rglShO(s) { rglPatch(s, 'o'); }
-function rglShF(s) { rglPatch(s, 'f'); }
-function rglShR(s) { rglPatch(s, 'r'); }
+function rglShO(s) { rglPatch.call(this, s, 'o'); }
+function rglShF(s) { rglPatch.call(this, s, 'f'); }
+function rglShR(s) { rglPatch.call(this, s, 'r'); }
 function rglShG(s) {   // vetro: più riflesso e meno trasparente di sbieco (Fresnel)
-  rglPatch(s, 'o');
+  rglPatch.call(this, s, 'o');
   s.fragmentShader = s.fragmentShader.replace('#include <output_fragment>', `#include <output_fragment>
 { float gF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 5.0); gl_FragColor.a = mix(diffuseColor.a, 1.0, 0.04 + 0.86 * gF); }`);
 }
 function rglShMir(s) {   // specchio: nelle foto il riflesso è la ripresa dalla camera specchiata (giOn), al posto della stanza dei riflessi
-  rglPatch(s, 'o'); Object.assign(s.uniforms, this.userData.mU);
+  rglPatch.call(this, s, 'o'); Object.assign(s.uniforms, this.userData.mU);
   s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uMirM;\nvarying vec4 vMir;')
     .replace('#include <project_vertex>', '#include <project_vertex>\nvMir = uMirM * modelMatrix * vec4(transformed, 1.0);');
   s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tMir; uniform float uMirOn; varying vec4 vMir;')
     .replace('#include <lights_fragment_end>', '#if defined( RE_IndirectSpecular )\nif (uMirOn > 0.5) radiance = texture2DProj(tMir, vMir).rgb * 1.25;\n#endif\n#include <lights_fragment_end>');
 }
-function rglShP(s) { rglPatch(s, 'r'); const r = this.userData.refl; s.uniforms.uRefl = { value: r[0] }; s.uniforms.uRefl2 = { value: r[1] }; }   // pavimento posato lucido: i suoi valori
+function rglShP(s) { rglPatch.call(this, s, 'r'); const r = this.userData.refl; s.uniforms.uRefl = { value: r[0] }; s.uniforms.uRefl2 = { value: r[1] }; }   // pavimento posato lucido: i suoi valori
 /* alone delle luci nelle foto realistiche, come l'obiettivo di una macchina fotografica: quello che è quasi bianco (lenti
    dei faretti, pannelli LED, riflessi forti) si allarga in un alone morbido, stretto e chiaro più uno largo e leggero.
    Calcolato a un quarto della misura e poi ingrandito e sommato all'immagine (canvas 'lighter') */
@@ -1373,7 +1496,7 @@ function rglBloom(acc, w, h, n) {
   for (let i = 0, t = 0; i < N; i++, t += 4) { d[t] = Math.min(255, out[0][i] * 255); d[t + 1] = Math.min(255, out[1][i] * 255); d[t + 2] = Math.min(255, out[2][i] * 255); d[t + 3] = 255; }
   cx.putImageData(im, 0, 0); return cv;
 }
-function rglShM(s) { rglPatch(s, 'm'); s.uniforms.uSz = { value: (this && this.userData && this.userData.sz) || new RoomGL.T.Vector2(10, 10) }; }
+function rglShM(s) { rglPatch.call(this, s, 'm'); const u = (this && this.userData) || {}; s.uniforms.uSz = { value: u.sz || new RoomGL.T.Vector2(10, 10) }; s.uniforms.uBE = { value: u.be || new RoomGL.T.Vector4(1, 1, 1, 1) }; }
 
 /* forma con gli angoli tondi (border-radius) nelle coordinate del piano: x 0..w, y 0..h verso il basso come nella pagina;
    null se gli angoli sono dritti */
