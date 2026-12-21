@@ -962,6 +962,7 @@ async function ppShotPlan(box, mk = ppPlanMarks()) {
 }
 /* i nomi: box (BOX + nome o serie) ed espositori (quelli impilati insieme, come nei progetti) */
 function ppLabelItems(N) {
+  const NM = ppNames(N || ppNums());   // «ESPOSITORE GIREVOLE 120×120 2», come nell'elenco
   return ppMain().map(it => {
     const d = DISP[it.disp], c = comps[it.comp], st = [it, ...stackedAbove(it)];
     let lines;
@@ -970,7 +971,8 @@ function ppLabelItems(N) {
       const k = c ? ppBoxNo(c) : 0, keys = c && !k ? propProducts(c) : [], t = c && !k ? (keys.length ? propBoxTitle(c, keys).title : c.name.toUpperCase()) : '';
       lines = k ? ['BOX ' + k] : ['BOX', t.replace(/^BOX\b\s*/, '')].filter(Boolean);
       if (k && N && N.get(it.id) === k) return { lines, p: [it.x, 0, it.z] };   // «BOX 3», non «3. BOX 3»
-    } else {
+    } else if (st.length === 1 && NM.get(it.id)) lines = [NM.get(it.id).toUpperCase()];
+    else {
       lines = st.map(o => { const dd = DISP[o.disp]; return (dd.name + (st.length > 1 && dd.system ? (isUpper(o) ? ' superiore' : ' inferiore') : '')).toUpperCase(); });
       if (lines.length > 1) lines = lines.map(l => '-' + l);
     }
@@ -1065,9 +1067,9 @@ async function ppPlanSVG(mk) {   // mk: le quote da mettere sopra nel PDF (allor
   try {
     const w = Math.max(100, room.w), d = Math.max(100, room.d), s = Math.min(W * 0.84 / w, H * 0.84 / d);
     plV = { s, ox: (W - w * s) / 2, oy: (H - d * s) / 2 }; PLS.sel = null; roomSel = null; PLS.quote = !mk; if (bg) bg.hide = true;
-    const pts = mk ? mk.pts.map(([x, , z]) => [(plV.ox + x * s) / W, (plV.oy + z * s) / H]) : [];
+    const pts = mk ? mk.pts.map(([x, , z]) => [(plV.ox + x * s) / W, (plV.oy + z * s) / H]) : [], NM = ppNames();
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${plStaticSVG(W, H,
-      { noShots: 1, name: (it, c, d) => d && d.mode === 'box' && c && ppBoxNo(c) ? 'Box ' + ppBoxNo(c) : '' })}</svg>`;   // nel PDF niente telecamere; i box «Box 1», «Box 2»…
+      { noShots: 1, name: (it, c, d) => d && d.mode === 'box' ? (c && ppBoxNo(c) ? 'Box ' + ppBoxNo(c) : '') : NM.get(it.id) || '' })}</svg>`;   // nel PDF niente telecamere; «Box 1», «Espositore girevole 120×120 2»…
     const im = await schLoadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)); if (!im) return null;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(im, 0, 0, W, H);
     return { url: cv.toDataURL('image/jpeg', 0.9), w: W, h: H, pts, marks: mk || { pts: [], dims: [], notes: [], open: [] } };
@@ -1202,9 +1204,18 @@ function ppBoxDesc(c) {
 }
 const ppBoxName = c => { const k = ppBoxNo(c), d = ppBoxDesc(c); return d ? (k ? 'Box ' + k : 'Box') + ' · ' + d : c.name; };
 const ppDims = s => s ? `${misFmt(s.L)} × ${misFmt(s.P)} × ${misFmt(s.H)}` + (s.openP || s.openL ? ` · aperto ${misFmt(s.openP || s.openL)}` : '') : '';
+/* nomi degli espositori nel PDF: il modello, con 1, 2, 3… se nella proposta ce n'è più d'uno uguale (nell'ordine dei numeri
+   della pianta), es. «Espositore girevole 120×120 2», «Mobile teca DX 1»; i box hanno «Box k» (ppBoxName) */
+function ppNames(N = ppNums()) {
+  const its = [...N.entries()].sort((a, b) => a[1] - b[1]).map(([id]) => room.items.find(i => i.id === id)).filter(it => it && DISP[it.disp] && DISP[it.disp].mode !== 'box');
+  const base = it => DISP[it.disp].name.replace(/\s*\(.*\)\s*$/, ''), cnt = new Map(), k = new Map(), m = new Map();
+  its.forEach(it => cnt.set(base(it), (cnt.get(base(it)) || 0) + 1));
+  its.forEach(it => { const b = base(it); if (cnt.get(b) > 1) k.set(b, (k.get(b) || 0) + 1); m.set(it.id, cnt.get(b) > 1 ? b + ' ' + k.get(b) : b); });
+  return m;
+}
 /* righe dell'elenco: ogni espositore col suo numero; i mobili agganciati sopra sotto al loro, senza numero */
 function ppListRows(N) {
-  const rows = [];
+  const rows = [], NM = ppNames(N);
   [...N.entries()].sort((a, b) => a[1] - b[1]).forEach(([id, n], gi) => {
     const it = room.items.find(i => i.id === id); if (!it) return;
     [it, ...stackedAbove(it)].forEach((o, j) => {
@@ -1213,7 +1224,7 @@ function ppListRows(N) {
       const cat = typeof misCat === 'function' ? misCat(d) : {};
       if (cat.perMod) { const k = cullaMods(d, (c && c.slots || []).length || defVariant(d)); model += ` · ${k} modul${k > 1 ? 'i' : 'o'}`; }
       const what = box ? (c ? propProducts(c).length + ' prodotti' : '') : d.slots ? (c ? filledOf(c) + ' campioni' : 'vuoto') : '';
-      rows.push({ c: [j ? '' : String(n), (j ? '- ' : '') + (box ? (c ? ppBoxName(c) : 'Box') : c ? c.name : d.name), model, box ? '' : itemCode(o) || d.code || '', ppDims(s), what],
+      rows.push({ c: [j ? '' : String(n), (j ? '- ' : '') + (box ? (c ? ppBoxName(c) : 'Box') : NM.get(o.id) || (j ? itemLabel(o) : c ? c.name : d.name)), model, box ? '' : itemCode(o) || d.code || '', ppDims(s), what],
         shade: gi % 2 === 1, box, key: box ? 'Box in posa|' + ppDims(s) : [model, itemCode(o) || d.code || '', ppDims(s)].join('|') });
     });
   });
@@ -1222,10 +1233,10 @@ function ppListRows(N) {
 /* tutti i prodotti dei campioni e dei box, una volta sola, per serie; in quali espositori stanno */
 function ppProdData(N) {
   const base = new Map(); ppMain().forEach(it => [it, ...stackedAbove(it)].forEach(o => base.set(o.id, it.id)));
-  const by = new Map();
+  const by = new Map(), NM = ppNames(N);
   room.items.forEach(o => {
     const c = comps[o.comp], d = DISP[o.disp]; if (!c || !d || !c.slots) return;
-    const n = N.get(base.get(o.id) || o.id), nm = d.mode === 'box' ? ppBoxName(c) : c.name;
+    const n = N.get(base.get(o.id) || o.id), nm = d.mode === 'box' ? ppBoxName(c) : NM.get(o.id) || c.name;
     c.slots.forEach(k => { const sm = k && SAMPLE[k]; if (!sm) return; let e = by.get(k); if (!e) by.set(k, e = { k, s: sm, n: new Set(), names: new Set() }); if (n) e.n.add(n); e.names.add(nm); });
   });
   // pavimento e pareti del negozio con una mattonella (Luce e pavimento del 3D)
