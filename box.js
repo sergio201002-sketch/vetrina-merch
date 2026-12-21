@@ -447,6 +447,8 @@ const BXF_CER = { front: '#fbfbfa', top: '#ffffff', side: '#e5e4e0' }, BXF_CER_N
 const BXF_CHR = { front: 'linear-gradient(90deg,#8f959a,#f1f3f4 50%,#9ba1a6)', top: '#e2e4e6', side: '#8a9095' };
 const BXF_MIR = { front: 'linear-gradient(155deg,#dfe7ea 0%,#c9d4d8 36%,#f2f6f7 50%,#c4cfd3 100%)', top: '#c2c8cb', side: '#a9afb2' };
 const bxB = (x, y, z, w, h, d, col) => box3d(rn(x), rn(y), rn(z), rn(w), rn(h), rn(d), col);
+/* involucro senza misura: dice al render realistico (roomgl, --m) di che materiale sono i pezzi dentro (ceramica, legno) */
+const bxM = (m, h) => `<div class="bx" style="transform-style:preserve-3d;--m:${m}">${h}</div>`;
 const bxP = (x, y, z, w, h, css, tf) => `<div class="bx" style="width:${rn(w)}px;height:${rn(h)}px;${css};transform:translate3d(${rn(x)}px,${rn(y)}px,${rn(z)}px)${tf ? ' ' + tf : ''}"></div>`;
 /* il box come lo disegna boxModel: centro, filo del pavimento, altezza dei muri */
 function bxfFrame(c) {
@@ -512,15 +514,16 @@ function bxfParts(it, WH, sd) {
     const bw = Math.min(w - 16, 56), mt = Math.min(190, WH - 6), mw = Math.round(w * 0.9);
     const R = it.rc ? Math.min(16, w / 4, d / 2.5) : 0;   // angoli stondati: mobile e top col raggio
     const grooves = 'linear-gradient(180deg,rgba(0,0,0,.2) 0,rgba(0,0,0,.2) 1.6px,transparent 1.6px,transparent 20px,rgba(0,0,0,.32) 20px,rgba(0,0,0,.32) 20.6px,transparent 20.6px)';
-    return (R ? bxRB(0.5, -73, d - 1.5, w - 1, 41, d - 2, R - 1, fin, grooves) : bxB(0.5, -73, d - 1.5, w - 1, 41, d - 2, fin)
+    const wood = it.f === 'rovere' || it.f === 'noce';
+    return bxM(wood ? 'wood;--wf:' + it.f : 'mob', R ? bxRB(0.5, -73, d - 1.5, w - 1, 41, d - 2, R - 1, fin, grooves) : bxB(0.5, -73, d - 1.5, w - 1, 41, d - 2, fin)
       + bxP(1.5, -53, d - 1.45, w - 3, 0.6, 'background:rgba(0,0,0,.32)') + bxP(1.5, -72.6, d - 1.45, w - 3, 1.6, 'background:rgba(0,0,0,.2)'))
-      + (R ? bxRB(0, -85, d, w, 12, d, R, BXF_CER) : bxB(0, -85, d, w, 12, d, BXF_CER))
-      + bxP((w - bw) / 2, -85.05, d - 6, bw, 31, 'background:radial-gradient(ellipse at 50% 45%,#c3c9cc,#dce0e2 55%,#eceeef);border-radius:8px', 'rotateX(-90deg)')
+      + bxM('cer', (R ? bxRB(0, -85, d, w, 12, d, R, BXF_CER) : bxB(0, -85, d, w, 12, d, BXF_CER))
+      + bxP((w - bw) / 2, -85.05, d - 6, bw, 31, 'background:radial-gradient(ellipse at 50% 45%,#c3c9cc,#dce0e2 55%,#eceeef);border-radius:8px', 'rotateX(-90deg)'))
       + bxB(w / 2 - 1.3, -100, 7, 2.6, 15, 2.6, BXF_CHR) + bxB(w / 2 - 1, -100, 16, 2, 2, 9, BXF_CHR)
       + (it.mir === 'o' ? bxfRound(w, WH) : it.mir !== false && mt - 98 >= 25 ? bxB((w - mw) / 2, -mt, 2.5, mw, mt - 98, 2, BXF_MIR) : '');
   }
-  if (it.t === 'vasca') return bxB(0, -56, d, w, 56, d, BXF_CER)
-    + bxP(7, -56.05, d - 7, w - 14, d - 14, 'background:linear-gradient(180deg,#cdd2d5,#e4e7e9 55%,#dbdfe1);border-radius:18px', 'rotateX(-90deg)')
+  if (it.t === 'vasca') return bxM('cer', bxB(0, -56, d, w, 56, d, BXF_CER)
+    + bxP(7, -56.05, d - 7, w - 14, d - 14, 'background:linear-gradient(180deg,#cdd2d5,#e4e7e9 55%,#dbdfe1);border-radius:18px', 'rotateX(-90deg)'))
     + bxB(w / 2 - 4, -74, 1.6, 8, 8, 1.6, BXF_CHR) + bxB(w / 2 - 1.2, -71, 15, 2.4, 2.4, 13.4, BXF_CHR);
   if (it.t === 'doccia') {           // piatto e box doccia in vetro a misura del piatto: davanti il vetro fisso e la porta scorrevole,
                                      // sui lati il vetro dove non c'è un muro (sd); profili neri, piletta, miscelatore e soffione
@@ -528,7 +531,7 @@ function bxfParts(it, WH, sd) {
     const gh = Math.min(200, WH - 8), top = -4 - gh, hh = Math.min(205, WH - 14), [wl, wr] = sd || [false, false], m = w / 2, dl = it.side === 'l';
     // vetro: non prende i tocchi, così si tocca quello che c'è dietro
     const GL = 'background:linear-gradient(115deg,rgba(210,230,236,.30),rgba(255,255,255,.10) 42%,rgba(200,222,230,.32));border:1px solid rgba(120,140,148,.5);box-sizing:border-box;pointer-events:none';
-    let h = bxB(0, -4, d, w, 4, d, tray)
+    let h = tray === BXF_CER || tray === BXF_CER_N ? bxM('cer', bxB(0, -4, d, w, 4, d, tray)) : bxB(0, -4, d, w, 4, d, tray)
       + bxP(m - 14, -4.05, 13, 28, 2.6, 'background:linear-gradient(90deg,#8d9398,#c9cdd1,#8d9398)', 'rotateX(-90deg)')
       + bxB(m - 4.5, -112, 2.2, 9, 9, 2.2, BXF_CHR)
       + bxB(m - 1, -hh, 32, 2, 2, 32, BXF_CHR) + bxB(m - 13, -hh + 2, 45, 26, 1.2, 26, BXF_CHR);
@@ -544,14 +547,14 @@ function bxfParts(it, WH, sd) {
     return h;
   }
   if (it.t === 'wc' || it.t === 'bidet') {
-    const h = bxB(0, -40, d, w, 15, d, cer) + bxB(5, -25, d - 8, w - 10, 7, d - 14, cer);
+    const h = bxM('cer', bxB(0, -40, d, w, 15, d, cer) + bxB(5, -25, d - 8, w - 10, 7, d - 14, cer));
     if (it.t === 'wc') {
       const pt = Math.min(110, WH - 22);
-      return h + bxB(0.3, -41.6, d - 0.3, w - 0.6, 1.6, d - 3, it.f === 'nero' ? { front: '#3a3a3d', top: '#454548', side: '#2c2c2e' } : { front: '#fdfdfc', top: '#ffffff', side: '#eceae6' })
+      return h + bxM('cer', bxB(0.3, -41.6, d - 0.3, w - 0.6, 1.6, d - 3, it.f === 'nero' ? { front: '#3a3a3d', top: '#454548', side: '#2c2c2e' } : { front: '#fdfdfc', top: '#ffffff', side: '#eceae6' }))
         + bxP(w / 2 - 11, -pt, 0.7, 22, 15, `background:${it.f === 'nero' ? '#2c2c2e' : 'linear-gradient(180deg,#fafafa,#e6e6e6)'};box-shadow:inset 0 0 0 1px rgba(0,0,0,.14);border-radius:1.5px`)
         + bxP(w / 2 - 0.3, -pt + 2, 0.75, 0.6, 11, 'background:rgba(120,120,120,.5)');
     }
-    return h + bxP(5, -40.05, d - 5, w - 10, d - 18, `background:${it.f === 'nero' ? 'radial-gradient(ellipse at 50% 55%,#1b1b1d,#2a2a2c 70%)' : 'radial-gradient(ellipse at 50% 55%,#c4c9cc,#dce0e2 60%,#eceeef)'};border-radius:10px`, 'rotateX(-90deg)')
+    return h + bxM('cer', bxP(5, -40.05, d - 5, w - 10, d - 18, `background:${it.f === 'nero' ? 'radial-gradient(ellipse at 50% 55%,#1b1b1d,#2a2a2c 70%)' : 'radial-gradient(ellipse at 50% 55%,#c4c9cc,#dce0e2 60%,#eceeef)'};border-radius:10px`, 'rotateX(-90deg)'))
       + bxB(w / 2 - 1.2, -48, 7, 2.4, 8, 2.4, BXF_CHR) + bxB(w / 2 - 1, -48, 12, 2, 2, 5, BXF_CHR);
   }
   const th = Math.max(40, Math.min(120, WH - 40)), y0 = -20 - th;     // scaldasalviette: due montanti e i tubi

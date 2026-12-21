@@ -178,6 +178,8 @@ const RoomGL = {
       const mirEl = real && !url0 && /^(#dfe7ea|#f4f7f8|rgb\(223, 231, 234\)|rgb\(244, 247, 248\))$/i.test(firstColor(bi) || '');   // specchio del lavabo (box.js BXF_MIR, bxfRound)
       const c0 = !url0 && (bi && bi !== 'none' ? firstColor(bi) : cs.backgroundColor) || '';
       const chromeEl = real && !mirEl && RGL_CHROME.has(c0);   // rubinetti, soffione, piletta, scaldasalviette cromo (box.js BXF_CHR)
+      const mk = real && !url0 && !mirEl && !chromeEl && ccol && ccol.a === 1 ? cs.getPropertyValue('--m').trim() : '';
+      const cerEl = mk === 'cer', woodEl = mk === 'wood';   // sanitari (box.js bxM): ceramica smaltata, mobile in legno
       const vetroEl = real && !glassEl && !url0 && !!ccol && ccol.a > 0 && ccol.a < 0.5 && ccol.c.r + ccol.c.g + ccol.c.b > 2;   // vetro della doccia   // logo sul muro (pianta.js): resta solo la scritta, il trasparente del PNG è muro
       const mat = lampEl ? new T.MeshBasicMaterial({ color: ccol ? ccol.c.clone().multiplyScalar(1.6) : 0xffffff, side: T.DoubleSide, toneMapped: false })
         : glassEl ? new T.MeshBasicMaterial({ map: this.sky(A.l), side: T.DoubleSide, toneMapped: false })
@@ -226,6 +228,17 @@ const RoomGL = {
         mat.color = new T.Color(0xe4eeee).convertSRGBToLinear(); mat.roughness = 0.03; mat.metalness = 0; mat.envMapIntensity = 1; mat.transparent = true; mat.opacity = 0.1; mat.depthWrite = false; mat.userData.glass = true;
       } else if (mirEl) {   // specchio: riflette la sala (come il metallo, la stanza chiara dei riflessi), non un disco bianco
         mat.color = new T.Color(0xd5dadc).convertSRGBToLinear(); mat.metalness = 1; mat.roughness = 0.04; mat.envMapIntensity = 0.45; mat.userData.metal = true; mat.userData.mir = true;   // (la stanza dei riflessi è chiara: un po' meno, come la sala vista nello specchio)
+        mat.userData.mU = { tMir: { value: null }, uMirM: { value: new T.Matrix4() }, uMirOn: { value: 0 } };   // nelle foto: la sala vista dallo specchio (giOn)
+      } else if (cerEl) {   // ceramica smaltata: un bianco (o nero) solo, lucido; i colori a spicchi del CSS facevano le facce
+        const l = ccol.c.r + ccol.c.g + ccol.c.b;
+        mat.color = l > 2.2 ? new T.Color(0xf7f7f5).convertSRGBToLinear() : l < 0.3 ? new T.Color(0x2c2c2e).convertSRGBToLinear() : ccol.c;
+        const gt = /gradient/.test(bi) && w > 6 ? rglGradTex(T, bi, w, h) : null;   // catino, interno della vasca e del wc: la loro sfumatura (la conca)
+        if (gt) { mat.map = gt; mat.color = new T.Color(1, 1, 1); }
+        mat.roughness = 0.07; mat.envMapIntensity = 0.9;
+      } else if (woodEl) {   // mobile in legno: la venatura dell'impiallacciato sul colore della finitura, satinato
+        const W = woodMaps(T), wf = cs.getPropertyValue('--wf').trim();
+        mat.color = new T.Color(wf === 'noce' ? 0x8a6747 : 0xd2b083).convertSRGBToLinear(); mat.map = W.map; mat.normalMap = W.normal; mat.normalScale = new T.Vector2(0.3, 0.3);
+        mat.roughness = 0.5; mat.roughnessMap = W.rough; mat.envMapIntensity = 0.45;
       } else {
         mat.color = ccol.c; const l = ccol.c.r + ccol.c.g + ccol.c.b;
         if (l < 0.5) {   // metallo nero degli espositori: verniciato a polvere, opaco, con la grana "a buccia d'arancia"
@@ -247,6 +260,7 @@ const RoomGL = {
       const bevel = metal && real && g.type === 'PlaneGeometry';
       if (bevel) { g.setAttribute('aE', g.attributes.uv.clone()); mat.userData.sz = new T.Vector2(w, h); }   // per gli spigoli: dove è il bordo (0..1) e la misura
       if (metal) { const k = real ? 8 : 18, uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / k, uv.getY(i) * h / k); }   // grana sempre della stessa misura (k cm per ripetizione)
+      if (woodEl) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * w / 120, uv.getY(i) * h / 60); }   // la tela del legno: 120 × 60 cm
       if (uvMap) { const uv = g.attributes.uv; for (let i = 0; i < uv.count; i++) { const q = uvMap(uv.getX(i), uv.getY(i)); uv.setXY(i, q[0], q[1]); } }
       const mesh = new T.Mesh(g, mat); mesh.matrixAutoUpdate = false;
       if (real) {
@@ -254,14 +268,15 @@ const RoomGL = {
         if (lampEl) { this.glow(mesh, w, h, ccol); mat.userData.lamp = true; }
         if (mirEl && g.type !== 'PlaneGeometry') this.mirHalo(mesh, w, h);   // specchio tondo: la luce LED dietro
         if (fin) mat.userData.fin = fin;
-        if (!fin && !floor && !plaster && !metal && !mirEl && !chromeEl && !vetroEl && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
-        if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : vetroEl ? rglShG : rglShO;
+        if (!fin && !floor && !plaster && !metal && !mirEl && !chromeEl && !vetroEl && !cerEl && !woodEl && mat.envMapIntensity > 0.27) mat.envMapIntensity = 0.27;
+        if (mat.isMeshStandardMaterial) mat.onBeforeCompile = floor ? (this.reflOn ? rglShR : rglShF) : bevel ? rglShM : vetroEl ? rglShG : mirEl ? rglShMir : rglShO;
         if (floor) this.floors.push(mesh);
         if (floor || el.closest('[data-wall="pbg"]')) this.flat.push(mesh);   // a terra: non si riflettono
       }
       const D = this.isDyn(el) ? el : findDyn(el);
       const staticM = D === el ? new DOMMatrix() : relTo(el, D);   // senza antenato mobile: fino alla stanza
-      mesh.userData = { el, D, staticM, self: D === el, item: el.closest('.ritem'), wall: el.closest('[data-wall]'), photo };
+      mesh.userData = { el, D, staticM, self: D === el, item: el.closest('.ritem'), wall: el.closest('[data-wall]'), photo,
+        strip: (cerEl || woodEl) && g.type === 'PlaneGeometry' && w <= 6 && h > w };   // spicchio di un angolo tondo (bxRB): normali lisce
       this.view.add(mesh); this.meshes.push(mesh);
       if (D && !this.dyn.has(D)) this.dyn.set(D, null);
     }
@@ -295,6 +310,7 @@ const RoomGL = {
       this.scene.environment = this.envTex;
     }
     this.updateMatrices(true);
+    if (real) try { this.smoothStrips(); } catch (e) { console.warn('spicchi', e); }
     if (real && this.reflOn) this.floorLevel();
     this.poke(2500);
   },
@@ -345,6 +361,30 @@ const RoomGL = {
       const m = u.D ? (u.self ? rel(u.D) : rel(u.D).multiply(u.staticM)) : u.staticM;
       mesh.matrix.fromArray(m.toFloat32Array()); mesh.matrixWorldNeedsUpdate = true;
     }
+  },
+  /* angoli tondi dei sanitari (bxRB: spicchi piani uno accanto all'altro): su ogni bordo la normale a metà tra i due spicchi,
+     ai bordi esterni quella che continua la curva. La luce e i riflessi scorrono sulla curva senza le facce */
+  smoothStrips() {
+    const T = this.T, S = this.meshes.filter(m => m.userData.strip);
+    if (S.length < 2) return;
+    const I = S.map(m => {
+      const p = m.geometry.attributes.position; let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (let i = 0; i < p.count; i++) { x0 = Math.min(x0, p.getX(i)); x1 = Math.max(x1, p.getX(i)); y0 = Math.min(y0, p.getY(i)); y1 = Math.max(y1, p.getY(i)); }
+      const ym = (y0 + y1) / 2, M3 = new T.Matrix3().setFromMatrix4(m.matrix);
+      return { m, x0, x1, E: [new T.Vector3(x0, ym, 0).applyMatrix4(m.matrix), new T.Vector3(x1, ym, 0).applyMatrix4(m.matrix)],
+        n: new T.Vector3(0, 0, 1).applyMatrix3(M3.clone().invert().transpose()).normalize(), M3 };
+    });
+    const nb = (a, e) => { let best = null, bd = 1.3;
+      I.forEach(b => { if (b === a || b.n.dot(a.n) < 0.82 || b.n.dot(a.n) > 0.9999) return; b.E.forEach(q => { const d = q.distanceTo(a.E[e]); if (d < bd) { bd = d; best = b; } }); });
+      return best; };
+    I.forEach(a => {
+      const B = [nb(a, 0), nb(a, 1)]; if (!B[0] && !B[1]) return;
+      const N = B.map(b => b ? a.n.clone().add(b.n).normalize() : null);
+      for (let e = 0; e < 2; e++) if (!N[e]) N[e] = a.n.clone().multiplyScalar(2).sub(N[1 - e]).normalize();   // fine della curva: continua
+      const loc = N.map(v => v.clone().applyMatrix3(a.M3.clone().transpose()).normalize()), p = a.m.geometry.attributes.position, nr = a.m.geometry.attributes.normal;
+      for (let i = 0; i < p.count; i++) { const v = Math.abs(p.getX(i) - a.x0) < Math.abs(p.getX(i) - a.x1) ? loc[0] : loc[1]; nr.setXYZ(i, v.x, v.y, v.z); }
+      nr.needsUpdate = true;
+    });
   },
   updateVisibility() {
     for (const mesh of this.meshes) {
@@ -925,8 +965,10 @@ const RoomGL = {
         for (let it = 0; it < 2; it++) { cc.update(r, S); this.giSH(rt, null, out, 0); lp.sh.coefficients.forEach((v, j) => v.set(out[j * 4], out[j * 4 + 1], out[j * 4 + 2])); }
       }
       { const hl = this.hdrLights(true, 6, false); try { cc.update(r, S); } finally { this.hdrLights(hl); } }   // i riflessi: la sala con la luce rimbalzata e i pannelli in luce vera
-      // gli specchi: ognuno la sala vista da 25 cm davanti a lui (riflesso nitido e giusto, non quello visto da chi guarda)
-      const mirs = new Map();
+      // gli specchi: la sala vista da dove si specchia chi guarda (la camera ribaltata oltre lo specchio): esatto e nitido.
+      // Ripresa piana stretta sullo specchio (1024 px), quello che sta dietro lo specchio tagliato dal piano (obliquo, come Reflector)
+      const mirs = new Map(), Cw = new T.Vector3().setFromMatrixPosition(c.matrixWorld);
+      const fru = new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse));
       this.meshes.forEach(m => { const t = m.material; if (m.visible && t && t.userData && t.userData.mir) { const k = m.userData.item || m; if (!mirs.has(k)) mirs.set(k, []); mirs.get(k).push(m); } });
       st.mir = [];
       for (const ms of mirs.values()) {
@@ -936,10 +978,19 @@ const RoomGL = {
         ms.forEach(m => { m.visible = false; });
         const vv = this.meshes.filter(m => m.visible), far = d => { const h = new T.Raycaster(ctr.clone().addScaledVector(d, 2), d, 0, 1e4).intersectObjects(vv, false)[0]; return h ? h.distance : 1e4; };
         if (far(n.clone().negate()) > far(n)) n.negate();   // davanti: dove c'è spazio (dietro c'è la parete del box)
-        const rm = new T.WebGLCubeRenderTarget(256, opt(fl)), cm = new T.CubeCamera(1, 1e5, rm);
-        cm.position.copy(ctr).addScaledVector(n, 25); cm.updateMatrixWorld(true);
-        { const hl = this.hdrLights(true, 12); try { cm.update(r, S); } finally { this.hdrLights(hl); } }
-        ms.forEach(m => { m.visible = true; });
+        const dC = Cw.clone().sub(ctr).dot(n);
+        if (dC < 2 || !fru.intersectsBox(bb)) { ms.forEach(m => { m.visible = true; }); continue; }   // di spalle o fuori dall'inquadratura
+        const Cm = Cw.clone().addScaledVector(n, -2 * dC), rad = bb.getBoundingSphere(new T.Sphere()).radius, dist = Cm.distanceTo(ctr);
+        const mc = new T.PerspectiveCamera(2 * Math.asin(Math.min(0.95, rad * 1.04 / dist)) * 180 / Math.PI, 1, 1, c.far || 1e5);
+        mc.position.copy(Cm); mc.up.set(0, 1, 0).applyMatrix3(new T.Matrix3().setFromMatrix4(S2W)).normalize(); if (Math.abs(mc.up.dot(ctr.clone().sub(Cm).normalize())) > 0.99) mc.up.set(0, 0, 1);
+        mc.lookAt(ctr); mc.updateMatrixWorld(true); mc.updateProjectionMatrix();
+        const M = new T.Matrix4().set(0.5, 0, 0, 0.5, 0, 0.5, 0, 0.5, 0, 0, 0.5, 0.5, 0, 0, 0, 1).multiply(mc.projectionMatrix).multiply(mc.matrixWorldInverse);
+        const pl = new T.Plane().setFromNormalAndCoplanarPoint(n, ctr).applyMatrix4(mc.matrixWorldInverse), cp = new T.Vector4(pl.normal.x, pl.normal.y, pl.normal.z, pl.constant), P = mc.projectionMatrix.elements;
+        const q = new T.Vector4((Math.sign(cp.x) + P[8]) / P[0], (Math.sign(cp.y) + P[9]) / P[5], -1, (1 + P[10]) / P[14]);
+        cp.multiplyScalar(2 / cp.dot(q)); P[2] = cp.x; P[6] = cp.y; P[10] = cp.z + 1; P[14] = cp.w; mc.projectionMatrixInverse.copy(mc.projectionMatrix).invert();
+        const rm = new T.WebGLRenderTarget(1024, 1024, { type: T.HalfFloatType, format: T.RGBAFormat, minFilter: T.LinearFilter, magFilter: T.LinearFilter, generateMipmaps: false });
+        { const hl = this.hdrLights(true, 12); try { r.setRenderTarget(rm); r.clear(); r.render(S, mc); } finally { this.hdrLights(hl); r.setRenderTarget(null); } }
+        ms.forEach(m => { m.visible = true; const u = m.material.userData.mU; if (u) { u.tMir.value = rm.texture; u.uMirM.value.copy(M); u.uMirOn.value = 1; } });
         st.mir.push([rm, ms]);
       }
     } finally { small.forEach(m => { m.visible = true; }); r.toneMapping = st.tm; S.background = bgc; r.shadowMap.autoUpdate = au; r.setRenderTarget(null); if (rs) rs.dispose(); }
@@ -949,7 +1000,6 @@ const RoomGL = {
     S.environment = env; st.env = env;
     // specchio e metalli: la sala vera; lo specchio riflette quasi tutto
     this.meshes.forEach(m => { const t = m.material; if (t && t.userData && t.userData.metal && t.envMap) { st.mats.push([t, t.envMap, t.envMapIntensity]); t.envMap = env; if (t.userData.mir) t.envMapIntensity = 0.85; } });
-    (st.mir || []).forEach(([rm, ms]) => ms.forEach(m => { m.material.envMap = rm.texture; }));
     // più faretti con l'ombra (uno per ogni campionatore libero nella scheda video, al massimo 8)
     if (!ph) {
       const max = Math.min(8, r.capabilities.maxTextures - 11), sp = (this.lights || []).map(q => q.l).filter(l => l.isSpotLight && l.userData.us != null);
@@ -967,7 +1017,8 @@ const RoomGL = {
     st.mats.forEach(([t, e, k]) => { t.envMap = e; t.envMapIntensity = k; });
     st.sp.forEach(l => { l.castShadow = false; if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } });
     if (st.lp) S.remove(st.lp);
-    S.environment = st.env0; if (st.env) st.env.dispose(); (st.mir || []).forEach(([rm]) => rm.dispose());
+    S.environment = st.env0; if (st.env) st.env.dispose();
+    (st.mir || []).forEach(([rm, ms]) => { ms.forEach(m => { const u = m.material.userData.mU; if (u) { u.uMirOn.value = 0; u.tMir.value = null; } }); rm.dispose(); });
     U.uEnvD.value = 1; U.uGI.value = 0; U.tGI.value = st.t0; if (st.gt) st.gt.dispose();
   },
   /* la luce che arriva in un punto da tutte le direzioni (cubo ripreso dalla CubeCamera) → armoniche sferiche del 2° ordine
@@ -1269,6 +1320,13 @@ function rglShG(s) {   // vetro: più riflesso e meno trasparente di sbieco (Fre
   s.fragmentShader = s.fragmentShader.replace('#include <output_fragment>', `#include <output_fragment>
 { float gF = pow(1.0 - clamp(abs(dot(normalize(normal), normalize(vViewPosition))), 0.0, 1.0), 5.0); gl_FragColor.a = mix(diffuseColor.a, 1.0, 0.04 + 0.86 * gF); }`);
 }
+function rglShMir(s) {   // specchio: nelle foto il riflesso è la ripresa dalla camera specchiata (giOn), al posto della stanza dei riflessi
+  rglPatch(s, 'o'); Object.assign(s.uniforms, this.userData.mU);
+  s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform mat4 uMirM;\nvarying vec4 vMir;')
+    .replace('#include <project_vertex>', '#include <project_vertex>\nvMir = uMirM * modelMatrix * vec4(transformed, 1.0);');
+  s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nuniform sampler2D tMir; uniform float uMirOn; varying vec4 vMir;')
+    .replace('#include <lights_fragment_end>', '#if defined( RE_IndirectSpecular )\nif (uMirOn > 0.5) radiance = texture2DProj(tMir, vMir).rgb * 1.25;\n#endif\n#include <lights_fragment_end>');
+}
 function rglShP(s) { rglPatch(s, 'r'); const r = this.userData.refl; s.uniforms.uRefl = { value: r[0] }; s.uniforms.uRefl2 = { value: r[1] }; }   // pavimento posato lucido: i suoi valori
 /* alone delle luci nelle foto realistiche, come l'obiettivo di una macchina fotografica: quello che è quasi bianco (lenti
    dei faretti, pannelli LED, riflessi forti) si allarga in un alone morbido, stretto e chiaro più uno largo e leggero.
@@ -1324,6 +1382,61 @@ function roundShape(T, cs, w, h) {
   const g = new T.ShapeGeometry(s, 12), pos = g.attributes.position, uv = g.attributes.uv;
   for (let i = 0; i < pos.count; i++) uv.setXY(i, pos.getX(i) / w, 1 - pos.getY(i) / h);   // foto e grana come sul piano
   return g;
+}
+/* sfumatura del CSS (linear-/radial-gradient con colori # o rgb) disegnata su una tela, come la disegna il browser */
+function rglGradTex(T, bi, w, h) {
+  const m = /^(linear|radial)-gradient\((.*)\)$/.exec(String(bi).trim()); if (!m) return null;
+  const parts = m[2].split(/,(?![^(]*\))/).map(v => v.trim()), col = /^(#[0-9a-f]{3,8}|rgba?\([^)]*\))/i;
+  const head = col.test(parts[0]) ? '' : parts.shift();
+  const S = parts.map(v => [(v.match(col) || [])[1], (v.match(/([\d.]+)%\s*$/) || [])[1]]).filter(v => v[0]).map(([c, p]) => [c, p == null ? null : +p / 100]);
+  if (S.length < 2) return null;
+  if (S[0][1] == null) S[0][1] = 0; if (S[S.length - 1][1] == null) S[S.length - 1][1] = 1;
+  for (let i = 1; i < S.length - 1; i++) if (S[i][1] == null) { let j = i; while (S[j][1] == null) j++; for (let k = i; k < j; k++) S[k][1] = S[i - 1][1] + (S[j][1] - S[i - 1][1]) * (k - i + 1) / (j - i + 1); }
+  const k = 256 / Math.max(w, h), cw = Math.max(4, Math.round(w * k)), ch = Math.max(4, Math.round(h * k));
+  const cv = document.createElement('canvas'); cv.width = cw; cv.height = ch; const x = cv.getContext('2d');
+  let g, sy = 1;
+  if (m[1] === 'linear') {
+    const a = (head.match(/(-?[\d.]+)deg/) ? parseFloat(head.match(/(-?[\d.]+)deg/)[1]) : 180) * Math.PI / 180, dx = Math.sin(a), dy = -Math.cos(a), L = Math.abs(cw * dx) + Math.abs(ch * dy);
+    g = x.createLinearGradient(cw / 2 - dx * L / 2, ch / 2 - dy * L / 2, cw / 2 + dx * L / 2, ch / 2 + dy * L / 2);
+  } else {
+    const at = head.match(/at\s+([\d.]+)%\s+([\d.]+)%/), px = (at ? +at[1] / 100 : 0.5) * cw, py = (at ? +at[2] / 100 : 0.5) * ch;
+    const fx = Math.max(px, cw - px), fy = Math.max(py, ch - py);
+    let rx, ry; if (/circle/.test(head)) rx = ry = Math.hypot(fx, fy); else { rx = fx * Math.SQRT2; ry = fy * Math.SQRT2; }   // ellisse fino all'angolo più lontano
+    sy = ry / rx; x.translate(px, py); x.scale(1, sy); g = x.createRadialGradient(0, 0, 0, 0, 0, rx);
+    x.fillStyle = g; S.forEach(([c, p]) => g.addColorStop(Math.max(0, Math.min(1, p)), c)); x.fillRect(-px, -py / sy, cw, ch / sy);
+    const t = new T.CanvasTexture(cv); t.encoding = T.sRGBEncoding; return t;
+  }
+  S.forEach(([c, p]) => g.addColorStop(Math.max(0, Math.min(1, p)), c)); x.fillStyle = g; x.fillRect(0, 0, cw, ch);
+  const t = new T.CanvasTexture(cv); t.encoding = T.sRGBEncoding; return t;
+}
+/* impiallacciato dei mobili (rovere, noce): tela di 120 × 60 cm, venatura lungo x con gli anelli che ondeggiano, fibre e pori.
+   Chiara (si moltiplica col colore della finitura), rilievo leggero e ruvidità che segue la venatura */
+let _wood = null;
+function woodMaps(T) {
+  if (_wood) return _wood;
+  const W = 1024, H = 512, h = new Float32Array(W * H);
+  let sd = 90211; const rnd = () => (sd = (sd * 16807) % 2147483647) / 2147483647;
+  const R = Float32Array.from({ length: 16384 }, rnd), K = 16383, sm = t => t * t * (3 - 2 * t);
+  const n1 = x => { const i = Math.floor(x), u = sm(x - i); return R[i & K] + (R[(i + 1) & K] - R[i & K]) * u; };
+  const n2 = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = sm(x - i), v = sm(y - j), a = R[(i + j * 157) & K], b = R[(i + 1 + j * 157) & K], c = R[(i + (j + 1) * 157) & K], d = R[(i + 1 + (j + 1) * 157) & K];
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v; };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const yy = y + 30 * (n2(x * 0.0025, y * 0.003) - 0.5) + 8 * (n2(x * 0.01, y * 0.012) - 0.5);   // gli anelli ondeggiano lungo la tavola
+    // anelli a distanza irregolare (1-3 cm), la riga più o meno marcata lungo la tavola; macchie larghe di tono; fibre; pori a trattini
+    const ring = yy * 0.055 + 4 * n1(yy * 0.008) + 1.2 * n1(yy * 0.05), f = ring - Math.floor(ring);
+    const late = Math.exp(-Math.pow((f - 0.8) / 0.05, 2)) * (0.55 + 0.45 * n2(x * 0.01, yy * 0.05));
+    const fib = (n1(yy * 1.7 + 31) - 0.5) * (0.5 + 0.5 * n2(x * 0.03, yy * 0.25));
+    h[y * W + x] = 0.9 - 0.1 * late - 0.09 * (n2(x * 0.0015, yy * 0.01) - 0.5) + 0.05 * fib - (R[((x >> 3) * 7 + (yy | 0) * 131) & K] > 0.986 ? 0.035 : 0);
+  }
+  const mk = (fn, srgb) => { const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const x = cv.getContext('2d'), im = x.createImageData(W, H);
+    for (let y = 0; y < H; y++) for (let x2 = 0; x2 < W; x2++) { const i = (y * W + x2) * 4, c = fn(x2, y); im.data[i] = c[0]; im.data[i + 1] = c[1]; im.data[i + 2] = c[2]; im.data[i + 3] = 255; }
+    x.putImageData(im, 0, 0); const t = new T.CanvasTexture(cv); t.wrapS = t.wrapT = T.RepeatWrapping; t.anisotropy = 8; if (srgb) t.encoding = T.sRGBEncoding; return t; };
+  const Hh = (x, y) => h[((y + H) % H) * W + ((x + W) % W)];
+  const map = mk((x, y) => { const v = Math.max(0, Math.min(255, Hh(x, y) * 255)); return [v, v, v]; }, true);
+  const normal = mk((x, y) => { const dx = (Hh(x + 1, y) - Hh(x - 1, y)) * 2.2, dy = (Hh(x, y + 1) - Hh(x, y - 1)) * 2.2, l = Math.hypot(dx, dy, 1);
+    return [(-dx / l * 0.5 + 0.5) * 255, (-dy / l * 0.5 + 0.5) * 255, (1 / l * 0.5 + 0.5) * 255]; }, false);
+  const rough = mk((x, y) => { const v = Math.max(150, Math.min(255, 255 - (Hh(x, y) - 0.75) * 260)); return [v, v, v]; }, false);
+  return (_wood = { map, normal, rough });
 }
 /* texture del metallo verniciato a polvere (nero opaco): rilievo fine e irregolare + ruvidità che varia appena. Ripetibile senza giunte. */
 let _powder = null;
