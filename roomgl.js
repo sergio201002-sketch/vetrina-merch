@@ -539,7 +539,7 @@ const RoomGL = {
     this.U = { uW2S: { value: new T.Matrix4() }, uAOMap: { value: white }, uAOBox: { value: new T.Vector4(0, 0, 1, 1) }, uAOOn: { value: 0 },
       tRefl: { value: null }, uTexMat: { value: new T.Matrix4() }, uRefl: { value: new T.Vector3() },
       tReflH: { value: white }, uRefl2: { value: new T.Vector2(0, 1e6) }, uReflS: { value: new T.Vector2() }, uEnvD: { value: 1 },
-      uGI: { value: 0 }, tGI: { value: white }, uGIBox: { value: new T.Vector4(0, 0, 1, 1) }, uGIN: { value: new T.Vector2(1, 1) }, uReflHDR: { value: 0 } };
+      uGI: { value: 0 }, tGI: { value: white }, uGIBox: { value: new T.Vector4(0, 0, 1, 1) }, uGIN: { value: new T.Vector2(1, 1) }, uReflHDR: { value: 0 }, uBev: { value: 0.45 } };
   },
   /* ── ombre di contatto (occlusione ambientale): il negozio visto dall'alto, con muri, colonne, scale ed espositori a
      terra che fanno buio intorno a sé (di più negli angoli, dove si sommano). Il pavimento la prende così com'è, pareti
@@ -1000,6 +1000,12 @@ const RoomGL = {
     S.environment = env; st.env = env;
     // specchio e metalli: la sala vera; lo specchio riflette quasi tutto
     this.meshes.forEach(m => { const t = m.material; if (t && t.userData && t.userData.metal && t.envMap) { st.mats.push([t, t.envMap, t.envMapIntensity]); t.envMap = env; if (t.userData.mir) t.envMapIntensity = 0.85; } });
+    // il nero degli espositori (verniciato a polvere): nel 3D che si gira la stanza dei riflessi gli dà anche luce diffusa, qui no
+    // (luce rimbalzata vera): col nero di prima (2,7%) restava nero pieno accanto alle lastre chiare. Un nero vero riflette il
+    // 4-5% e satinato prende la luce della sala; gli spigoli un poco più tondi la prendono di più
+    st.blk = []; const bk = new T.Color(0x3b3b3f).convertSRGBToLinear();
+    new Set(this.meshes.map(m => m.material)).forEach(t => { if (t && t.userData && t.userData.metal && !t.userData.mir && t.metalness === 0) { st.blk.push([t, t.color.clone(), t.roughness]); t.color.copy(bk); t.roughness = 0.4; } });
+    U.uBev.value = 0.6;
     // più faretti con l'ombra (uno per ogni campionatore libero nella scheda video, al massimo 8)
     if (!ph) {
       const max = Math.min(8, r.capabilities.maxTextures - 11), sp = (this.lights || []).map(q => q.l).filter(l => l.isSpotLight && l.userData.us != null);
@@ -1015,6 +1021,7 @@ const RoomGL = {
     const U = this.U, S = this.scene;
     st.hemi.forEach(([l, i]) => { l.intensity = i; });
     st.mats.forEach(([t, e, k]) => { t.envMap = e; t.envMapIntensity = k; });
+    (st.blk || []).forEach(([t, c, r]) => { t.color.copy(c); t.roughness = r; }); U.uBev.value = 0.45;
     st.sp.forEach(l => { l.castShadow = false; if (l.shadow.map) { l.shadow.map.dispose(); l.shadow.map = null; } });
     if (st.lp) S.remove(st.lp);
     S.environment = st.env0; if (st.env) st.env.dispose();
@@ -1147,7 +1154,9 @@ const RoomGL = {
     }
     // la media, poi la curva (contrasto, caldo) e gli angoli
     const lut = [0, 1, 2].map(ch => { const t = new Uint8ClampedArray(256), m = wb[ch];
-      for (let i = 0; i < 256; i++) { const x = i / 255, y = x + g * (x * x * (3 - 2 * x) - x); t[i] = Math.round(255 * Math.min(1, y * (g && o.warm !== false ? m : 1))); } return t; });
+      // il contrasto solo dai mezzitoni in su: sotto un quarto la curva non scurisce (come la spalla bassa di una foto), se no il
+      // nero degli espositori e le zone in ombra diventano nero pieno senza le facce
+      for (let i = 0; i < 256; i++) { const x = i / 255, k = Math.min(1, Math.max(0, (x - 0.1) / 0.3)), y = x + g * k * k * (3 - 2 * k) * (x * x * (3 - 2 * x) - x); t[i] = Math.round(255 * Math.min(1, y * (g && o.warm !== false ? m : 1))); } return t; });
     const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
     const cx = cv.getContext('2d'), im = cx.createImageData(w, h), d = im.data, inv = 1 / n, vg = g ? (o.vig != null ? o.vig : 0.1) : 0;
     for (let y = 0; y < h; y++) {
@@ -1233,18 +1242,18 @@ function crashGuard3d() {
    k: 'o' tutto il resto, 'f' pavimento, 'r' pavimento che riflette. vShop: il punto nelle misure del negozio (cm, y in giù) */
 function rglPatch(s, k) {
   const U = RoomGL.U, r = k === 'r', m = k === 'm';
-  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn', 'uEnvD', 'uGI', 'tGI', 'uGIBox', 'uGIN'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS', 'uReflHDR'] : []).forEach(n => { s.uniforms[n] = U[n]; });
+  ['uW2S', 'uAOMap', 'uAOBox', 'uAOOn', 'uEnvD', 'uGI', 'tGI', 'uGIBox', 'uGIN'].concat(r ? ['tRefl', 'uTexMat', 'uRefl', 'tReflH', 'uRefl2', 'uReflS', 'uReflHDR'] : []).concat(m ? ['uBev'] : []).forEach(n => { s.uniforms[n] = U[n]; });
   s.vertexShader = s.vertexShader
     .replace('#include <common>', '#include <common>\nuniform mat4 uW2S;\nvarying vec3 vShop;\nvarying vec3 vShopN;' + (r ? '\nuniform mat4 uTexMat;\nvarying vec4 vRefl;' : '')
       + (m ? '\nattribute vec2 aE;\nvarying vec2 vE;\nvarying vec3 vEX;\nvarying vec3 vEY;' : ''))
     .replace('#include <project_vertex>', '#include <project_vertex>\nvec4 sWp = modelMatrix * vec4(transformed, 1.0);\nvShop = (uW2S * sWp).xyz;\nvShopN = mat3(uW2S) * (mat3(modelMatrix) * objectNormal);' + (r ? '\nvRefl = uTexMat * sWp;' : '')
       + (m ? '\nvE = aE; vEX = normalize((modelViewMatrix * vec4(1.0, 0.0, 0.0, 0.0)).xyz); vEY = normalize((modelViewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);' : ''));
-  // metallo: spigoli appena tondi (0,6 cm al massimo): vicino al bordo la normale piega verso fuori e lo spigolo prende la luce
+  // metallo: spigoli appena tondi (uBev: 0,45 cm, nelle foto 0,6): vicino al bordo la normale piega verso fuori e lo spigolo prende la luce
   if (m) s.fragmentShader = s.fragmentShader
-    .replace('#include <common>', '#include <common>\nuniform vec2 uSz; varying vec2 vE; varying vec3 vEX; varying vec3 vEY;')
+    .replace('#include <common>', '#include <common>\nuniform vec2 uSz; uniform float uBev; varying vec2 vE; varying vec3 vEX; varying vec3 vEY;')
     .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
 {
-  float R = min(0.45, 0.3 * min(uSz.x, uSz.y));
+  float R = min(uBev, 0.3 * min(uSz.x, uSz.y));
   float dl = vE.x * uSz.x, dr = (1.0 - vE.x) * uSz.x, dt = (1.0 - vE.y) * uSz.y, db = vE.y * uSz.y;
   vec3 b = vEX * ((1.0 - smoothstep(0.0, R, dr)) - (1.0 - smoothstep(0.0, R, dl))) + vEY * ((1.0 - smoothstep(0.0, R, db)) - (1.0 - smoothstep(0.0, R, dt)));
   normal = normalize(normal + b * 0.85);
