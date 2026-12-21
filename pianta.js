@@ -1419,7 +1419,8 @@ function planDraw(dyn) {
 }
 const plPt = p => p[0].toFixed(1) + ',' + p[1].toFixed(1);
 const plNS = 'vector-effect="non-scaling-stroke"';
-function plStaticSVG(W, H) {
+/* o (per il PDF): noShots = senza le telecamere degli scatti; name(it, c, d) = un altro nome sull'espositore */
+function plStaticSVG(W, H, o = {}) {
   const { s, ox, oy } = plV, P = room.plan, px = 1 / s, J = plJoints(), info = plInfo = plTopology();
   let g = '';
   // griglia: 10 cm (da vicino), 50 o 100 cm; righe più scure ogni metro
@@ -1459,8 +1460,8 @@ function plStaticSVG(W, H) {
   // espositori
   room.items.slice().sort((a, b) => elevY(a) - elevY(b)).forEach(it => {
     const m = roomModels[it.id] || (roomModels[it.id] = roomModel(it)), c = comps[it.comp], d = DISP[it.disp], sel = it.id === roomSel, up = elevY(it) > 1;
-    const name = (c ? c.name : d ? d.name : '').slice(0, 40), fs = Math.min(m.P * 0.5, m.L / (0.62 * Math.max(3, name.length))), tri = Math.min(8, m.L / 4);
-    const body = d && d.mode === 'box' && c ? plBoxSVG(c, m, sel, name, s)
+    const name = ((o.name && o.name(it, c, d)) || (c ? c.name : d ? d.name : '')).slice(0, 40), fs = Math.min(m.P * 0.5, m.L / (0.62 * Math.max(3, name.length))), tri = Math.min(8, m.L / 4);
+    const body = d && d.mode === 'box' && c ? plBoxSVG(c, m, sel, name, s, it.rot || 0)
       : `<rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" rx="1.5" fill="${up ? '#6c6c72' : '#2a2a2d'}"${sel ? ` stroke="#c0102a" stroke-width="3" ${plNS}` : ''}/>
       ${fs * s >= 6 ? `<text x="0" y="0" font-size="${fs.toFixed(1)}" fill="#fff" text-anchor="middle" dominant-baseline="central" font-weight="700">${esc(name)}</text>` : ''}`;
     // girevoli: tratteggiato lo spazio che serve per aprirli (carrello fuori, misura aperta delle schede del catalogo)
@@ -1487,7 +1488,7 @@ function plStaticSVG(W, H) {
   });
   // scatti per la proposta PDF: la telecamera col numero della vista, cosa inquadra fino al punto guardato
   // (scelto: il pallino da trascinare e in rosso i muri che nella foto si abbassano)
-  (P.shots || []).forEach((v, i) => {
+  (o.noShots ? [] : P.shots || []).forEach((v, i) => {
     if (v.o) return; if (!v.id) v.id = uid();
     const sel = PLS.sel && PLS.sel.k === 'shot' && PLS.sel.id === v.id, st = sel ? '#c0102a' : '#1f6fd1', e = plShotEnd(v), tri = plShotTri(v);
     if (sel && v.cut !== 'none') { const T = [[[v.x, v.z], ...plShotTri(v, true)]]; P.walls.forEach(w => { if (v.tx != null && plWallIn(w, T)) g += `<path d="M${w.x1} ${w.z1}L${w.x2} ${w.z2}" stroke="#c0102a" stroke-width="${w.t + 6 * px}" opacity=".45"/>`; }); }
@@ -1511,7 +1512,7 @@ function plStaticSVG(W, H) {
 }
 /* box in posa nella pianta: il pavimento del colore della mattonella, le pareti del box (fondo e lati) e il nome;
    stesse misure del modello 3D in sala (boxModel, origine al centro dell'ingombro) */
-function plBoxSVG(c, m, sel, name, s) {
+function plBoxSVG(c, m, sel, name, s, rot = 0) {   // rot: come è girato, per scrivere il nome mai capovolto
   const was = LITE3D; let b, Pm; LITE3D = true;
   try { b = boxOf(c); Pm = boxDeep(c, b); } finally { LITE3D = was; }
   const t = BOX_T, wl = boxHas(c, 2), wr = boxHas(c, 3), [x0, x1] = boxWallX(c, b), cx = (x0 + x1) / 2, cz = (Pm - t) / 2;
@@ -1523,7 +1524,8 @@ function plBoxSVG(c, m, sel, name, s) {
   if (wl) h += `<rect x="${X(-t)}" y="${Z(0)}" width="${t}" height="${b.P2}" fill="${wc}"/>`;
   if (wr) h += `<rect x="${X(b.L)}" y="${Z(0)}" width="${t}" height="${b.P3}" fill="${wc}"/>`;
   if (sel) h += `<rect x="${-m.L / 2}" y="${-m.P / 2}" width="${m.L}" height="${m.P}" fill="none" stroke="#c0102a" stroke-width="2" stroke-dasharray="6 4" ${plNS}/>`;
-  if (fs * s >= 6) h += `<text x="${X(b.L / 2)}" y="${Z(b.P / 2)}" font-size="${fs.toFixed(1)}" fill="#2c2b28" text-anchor="middle" dominant-baseline="central" font-weight="800" stroke="rgba(255,255,255,.75)" stroke-width="${(3 / s).toFixed(2)}" paint-order="stroke">${esc(name)}</text>`;
+  const ra = ((-rot % 360) + 360) % 360, flip = ra >= 90 && ra < 270;
+  if (fs * s >= 6) h += `<text x="${X(b.L / 2)}" y="${Z(b.P / 2)}"${flip ? ` transform="rotate(180 ${X(b.L / 2)} ${Z(b.P / 2)})"` : ''} font-size="${fs.toFixed(1)}" fill="#2c2b28" text-anchor="middle" dominant-baseline="central" font-weight="800" stroke="rgba(255,255,255,.75)" stroke-width="${(3 / s).toFixed(2)}" paint-order="stroke">${esc(name)}</text>`;
   return h;
 }
 function plDoorSVG(w, g, d) {

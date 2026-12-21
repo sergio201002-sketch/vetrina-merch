@@ -1066,7 +1066,8 @@ async function ppPlanSVG(mk) {   // mk: le quote da mettere sopra nel PDF (allor
     const w = Math.max(100, room.w), d = Math.max(100, room.d), s = Math.min(W * 0.84 / w, H * 0.84 / d);
     plV = { s, ox: (W - w * s) / 2, oy: (H - d * s) / 2 }; PLS.sel = null; roomSel = null; PLS.quote = !mk; if (bg) bg.hide = true;
     const pts = mk ? mk.pts.map(([x, , z]) => [(plV.ox + x * s) / W, (plV.oy + z * s) / H]) : [];
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${plStaticSVG(W, H)}</svg>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Helvetica, Arial, sans-serif"><rect width="${W}" height="${H}" fill="#fff"/>${plStaticSVG(W, H,
+      { noShots: 1, name: (it, c, d) => d && d.mode === 'box' && c && ppBoxNo(c) ? 'Box ' + ppBoxNo(c) : '' })}</svg>`;   // nel PDF niente telecamere; i box «Box 1», «Box 2»…
     const im = await schLoadImg('data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg)); if (!im) return null;
     const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, W, H); g.drawImage(im, 0, 0, W, H);
     return { url: cv.toDataURL('image/jpeg', 0.9), w: W, h: H, pts, marks: mk || { pts: [], dims: [], notes: [], open: [] } };
@@ -1575,6 +1576,7 @@ async function plPropExport(o) {
       if (named && (o.cmp || o.cmpOnly)) for (const p of P) {
         step.textContent = `Confronto: ${p.name}…`;
         if (p.id !== room.propCur) { ppPropSwap(p.id); renderRoom(); await new Promise(r => setTimeout(r, 150)); }
+        ppBoxes().forEach(ppBoxNo);
         cmp.push({ name: p.name, st: ppCmpData(), mini: await ppPlanSVG({ pts: [], dims: [], notes: [], open: [] }) });
       }
       for (const [pi, id] of ids.entries()) {
